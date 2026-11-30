@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FOLIO — Carrier Inspection Bench (Illustrative Design Data)</title>
+<meta name="description" content="A design mockup: dense carrier ledger, expandable dossiers and an evidence rail. All carriers, identifiers and figures are fictional, explicitly labelled illustrative. No live factual claims.">
+<meta name="robots" content="noindex, nofollow">
+<style>
+.search label,.search>span{pointer-events:none}
+button,select,input[type="checkbox"]{min-width:24px;min-height:24px}
+.mast-no{white-space:normal}
+/* ============================================================
+   FOLIO 2 — warm ivory Swiss editorial workbench
+   Ink typography · cobalt highlights · orange annotations
+   Zero external dependencies. All data illustrative.
+   ============================================================ */
+:root{
+  --ivory:#f7f2e7;
+  --ivory-2:#f2ecdd;
+  --paper:#fbf8f0;
+  --ink:#1b1710;
+  --ink-2:#4a4438;
+  --ink-3:#625b4c;
+  --rule:#d8cfba;
+  --rule-strong:#a89b7e;
+  --cobalt:#17318f;
+  --cobalt-soft:#dfe4f4;
+  --cobalt-ink:#0e2a86;
+  --orange:#a63d08;
+  --orange-soft:#f9e8d8;
+  --ok:#2c6e49;
+  --ok-soft:#e2eee4;
+  --warn:#705700;
+  --warn-soft:#f1ead0;
+  --none:#625b4c;
+  --none-soft:#eee8da;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  background:var(--ivory);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:14px;
+  line-height:1.45;
+  -webkit-font-smoothing:antialiased;
+  background-image:
+    linear-gradient(rgba(27,23,16,.028) 1px,transparent 1px);
+  background-size:100% 28px;
+}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px;border-radius:1px}
+::selection{background:var(--cobalt);color:#fff}
+
+/* ---------- Masthead ---------- */
+.mast{border-bottom:2px solid var(--ink);padding:18px 28px 14px;display:flex;gap:24px;align-items:flex-end;background:var(--ivory);flex-wrap:wrap}
+.mast-no{font-family:var(--mono);font-size:11px;letter-spacing:.14em;color:var(--ink-3);white-space:nowrap}
+.mast h1{font-family:var(--serif);font-weight:600;font-size:clamp(26px,4vw,40px);letter-spacing:-.01em;line-height:1.05}
+.mast h1 em{font-style:italic;color:var(--cobalt)}
+.mast-sub{margin-left:auto;text-align:right;max-width:34ch}
+.mast-sub .k{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--ink-3);display:block;margin-bottom:2px}
+.mast-sub .v{font-family:var(--serif);font-size:13px;color:var(--ink-2)}
+
+/* ---------- Illustrative banner ---------- */
+.banner{
+  background:var(--orange-soft);border-bottom:1px solid var(--orange);
+  padding:8px 28px;font-size:12px;color:var(--ink);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap
+}
+.banner .mark{font-family:var(--serif);font-weight:700;color:var(--orange);font-size:14px}
+.banner b{font-weight:700}
+.banner a{color:var(--cobalt-ink);text-decoration:underline;text-underline-offset:2px}
+
+/* ---------- Toolbar ---------- */
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 28px;border-bottom:1px solid var(--rule-strong);background:var(--paper)}
+.search{position:relative;flex:1;min-width:220px;max-width:420px}
+.search input{
+  width:100%;padding:7px 10px 7px 30px;border:1px solid var(--rule-strong);background:#fff;
+  font:13px var(--sans);color:var(--ink);border-radius:0
+}
+.search label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.field{display:flex;align-items:center;gap:6px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-2)}
+.field select{padding:6px 8px;border:1px solid var(--rule-strong);background:#fff;font:13px var(--sans);color:var(--ink)}
+.btn{
+  font:600 11px/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--ink);
+  background:var(--ivory-2);border:1px solid var(--ink);padding:8px 12px;cursor:pointer;white-space:nowrap
+}
+.btn:hover{background:var(--cobalt-soft);border-color:var(--cobalt);color:var(--cobalt-ink)}
+.btn[aria-pressed="true"]{background:var(--cobalt);border-color:var(--cobalt);color:#fff}
+.btn-export{background:var(--ink);color:var(--ivory)}
+.btn-export:hover{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{
+  font:500 11px var(--sans);padding:4px 9px;border:1px solid var(--rule-strong);background:#fff;
+  cursor:pointer;color:var(--ink-2);user-select:none
+}
+.chip:hover{border-color:var(--cobalt)}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--ivory);border-color:var(--ink)}
+.count-live{font-family:var(--mono);font-size:11px;color:var(--ink-3)}
+
+/* ---------- Split layout ---------- */
+.split{display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:0;align-items:start}
+.ledger-col{border-right:1px solid var(--rule-strong);min-width:0}
+
+/* ---------- Ledger ---------- */
+.tablewrap{overflow-x:auto;max-width:100%}
+table{border-collapse:collapse;width:100%;min-width:880px}
+caption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+thead th{
+  position:sticky;top:0;z-index:2;background:var(--ivory);border-bottom:2px solid var(--ink);
+  font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.09em;color:var(--ink-2);
+  text-align:left;padding:9px 12px;white-space:nowrap;user-select:none
+}
+thead th[role="button"]{cursor:pointer}
+thead th[role="button"]:hover{color:var(--cobalt-ink)}
+thead th .arr{font-family:var(--mono);font-size:10px;color:var(--orange);margin-left:3px}
+tbody tr.row{border-bottom:1px solid var(--rule);cursor:pointer;transition:background .08s}
+tbody tr.row:hover,tbody tr.row:focus-visible{background:#fbf5e6}
+tbody tr.row.is-active{background:var(--cobalt-soft);box-shadow:inset 3px 0 0 var(--cobalt)}
+tbody tr.row.is-watched .wstar{color:var(--orange)}
+td{padding:8px 12px;vertical-align:middle;font-size:13px;color:var(--ink-2)}
+td .prime{font:600 13px var(--sans);color:var(--ink);display:block}
+td .sub{font-size:11px;color:var(--ink-3);display:block;margin-top:1px;font-family:var(--mono);letter-spacing:.02em}
+.dotno{font-family:var(--mono);font-size:12.5px;color:var(--ink);font-variant-numeric:tabular-nums}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--ink)}
+
+/* cell widgets */
+.state{display:inline-flex;align-items:center;gap:5px;font:600 11px var(--sans);letter-spacing:.05em;padding:2px 7px;border:1px solid;white-space:nowrap}
+.state .glyph{font-size:9px;line-height:1}
+.state-on{color:var(--ok);border-color:var(--ok);background:var(--ok-soft)}
+.state-null{color:var(--none);border-color:var(--none);background:var(--none-soft)}
+.state-pend{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
+.authchip{display:inline-block;font:600 10.5px var(--mono);letter-spacing:.04em;padding:2px 6px;margin:2px 3px 2px 0;border:1px solid var(--rule-strong);color:var(--cobalt-ink);background:#fff}
+.authchip.no{color:var(--none);border-style:dashed}
+.vbar{display:flex;height:6px;width:86px;border:1px solid var(--rule-strong);margin-top:3px}
+.vbar i{display:block;height:100%}
+.vbar i.ok{background:var(--ok)}
+.vbar i.warn{background:var(--warn)}
+.vbar i.oos{background:var(--orange)}
+.wstar{background:none;border:none;font-size:15px;line-height:1;cursor:pointer;color:var(--rule-strong);padding:2px 4px}
+.wstar:hover,.wstar:focus-visible{color:var(--orange)}
+.wnote{font-size:10.5px;color:var(--orange);font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.anno{color:var(--orange);font-family:var(--serif);font-size:12px;cursor:help}
+
+/* ---------- Tooltips (hover + focus) ---------- */
+[data-tip]{position:relative;cursor:help;border-bottom:1px dotted var(--ink-3)}
+[data-tip]::after{
+  content:attr(data-tip);position:absolute;z-index:30;left:0;bottom:calc(100% + 8px);
+  width:min(340px,72vw);background:var(--ink);color:var(--ivory);
+  font:12px/1.5 var(--sans);padding:9px 11px;opacity:0;pointer-events:none;
+  transform:translateY(4px);transition:opacity .12s,transform .12s;text-align:left;box-shadow:0 4px 14px rgba(27,23,16,.3)
+}
+[data-tip]::before{
+  content:"";position:absolute;z-index:31;left:12px;bottom:calc(100% + 3px);border:6px solid transparent;
+  border-top-color:var(--ink);opacity:0;pointer-events:none;transition:opacity .12s
+}
+[data-tip]:hover::after,[data-tip]:focus-visible::after,[data-tip]:hover::before,[data-tip]:focus-visible::before{opacity:1;transform:translateY(0)}
+.tip-strong{border-bottom-color:var(--cobalt)}
+.tip-strong::after{background:var(--cobalt-ink)}
+.tip-strong::before{border-top-color:var(--cobalt-ink)}
+
+thead th:focus-visible [data-tip]::after,
+thead th:focus-visible [data-tip]::before{opacity:1;transform:translateY(0)}
+
+/* ---------- Expandable dossier (inline sub-row) ---------- */
+tr.dossier td{background:var(--paper);border-left:3px solid var(--cobalt);padding:0}
+.dossier-body{display:grid;grid-template-columns:1.1fr .9fr 1fr;gap:0;animation:fadeIn .14s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+.dossier-sec{padding:14px 16px;border-right:1px solid var(--rule)}
+.dossier-sec:last-child{border-right:none}
+.dossier-sec h3{font:600 11px var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--cobalt-ink);margin-bottom:8px;display:flex;justify-content:space-between;align-items:baseline}
+.dossier-sec h3 .tag{color:var(--orange);font-weight:700}
+.kv{display:grid;grid-template-columns:118px 1fr;gap:3px 10px;font-size:12px}
+.kv dt{font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.07em;color:var(--ink-3);padding-top:1px}
+.kv dd{color:var(--ink);font-variant-numeric:tabular-nums}
+.kv dd.na{color:var(--none);font-style:italic}
+.timeline{list-style:none;position:relative;margin-left:8px}
+.timeline li{position:relative;padding:0 0 9px 16px;font-size:12px;color:var(--ink-2)}
+.timeline li::before{content:"";position:absolute;left:0;top:5px;width:7px;height:7px;background:var(--cobalt);border:1px solid var(--ivory)}
+.timeline li:last-child::before{background:var(--orange)}
+.timeline time{font-family:var(--mono);font-size:10.5px;color:var(--ink-3);display:block}
+.dossier-foot{grid-column:1/-1;border-top:1px dashed var(--rule);padding:8px 16px;font-size:11px;color:var(--ink-3)}
+.dossier-foot mark{background:var(--orange-soft);color:var(--ink);padding:0 3px}
+
+/* ---------- Evidence rail ---------- */
+.rail{position:sticky;top:0;max-height:100vh;display:flex;flex-direction:column;background:var(--paper)}
+.rail-head{padding:14px 18px 10px;border-bottom:2px solid var(--ink)}
+.rail-head .k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.rail-head h2{font-family:var(--serif);font-size:19px;font-weight:600;margin-top:2px}
+.rail-head .rh-meta{font-family:var(--mono);font-size:11px;color:var(--orange);margin-top:2px}
+.rail-tabs{display:flex;border-bottom:1px solid var(--rule-strong)}
+.rail-tabs button{
+  flex:1;font:600 10.5px var(--sans);letter-spacing:.1em;text-transform:uppercase;padding:9px 4px;
+  background:var(--ivory);border:none;border-right:1px solid var(--rule);color:var(--ink-3);cursor:pointer
+}
+.rail-tabs button:last-child{border-right:none}
+.rail-tabs button[aria-selected="true"]{background:var(--paper);color:var(--cobalt-ink);box-shadow:inset 0 -3px 0 var(--cobalt)}
+.rail-tabs button:hover{color:var(--cobalt-ink)}
+.rail-body{overflow:auto;padding:14px 18px 20px}
+.rail-body .provenance-card{border-left:2px solid var(--rule-strong);padding:2px 0 2px 12px;margin-bottom:12px}
+.rail-body .provenance-card .pc-f{font:600 11px var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+.rail-body .provenance-card .pc-v{font-size:12px;color:var(--ink-2);margin:1px 0 2px;font-variant-numeric:tabular-nums}
+.rail-body .provenance-card .pc-src{font-family:var(--mono);font-size:10.5px;color:var(--ink-3);line-height:1.5}
+.rail-body .provenance-card .pc-src em{color:var(--cobalt-ink);font-style:normal}
+.rail-empty{color:var(--ink-3);font-size:12.5px;font-family:var(--serif);font-style:italic;padding:8px 0}
+.rail-legend{margin-top:14px;border-top:1px dashed var(--rule);padding-top:10px;font-size:11px;color:var(--ink-3)}
+.rail-legend .leg-row{display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.legend-state{margin-left:0}
+.foot-ref{color:var(--orange);font-family:var(--serif);font-weight:700}
+
+/* ---------- Compare drawer ---------- */
+.drawer{border:0;display:none;position:fixed;inset:0;z-index:60;background:rgba(27,23,16,.45)}
+.drawer[open],.drawer[data-open="true"]{display:block}
+.drawer-inner{
+  position:absolute;top:0;right:0;height:100%;width:min(920px,100vw);
+  background:var(--ivory);border-left:3px solid var(--cobalt);overflow:auto;
+  box-shadow:-12px 0 40px rgba(27,23,16,.25)
+}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:2px solid var(--ink);position:sticky;top:0;background:var(--ivory);z-index:2}
+.drawer-head h2{font-family:var(--serif);font-size:21px;font-weight:600}
+.drawer-head h2 .k{display:block;font:600 10.5px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--orange)}
+.xbtn{background:var(--ivory);border:1px solid var(--ink);font:600 11px var(--sans);padding:7px 11px;cursor:pointer;letter-spacing:.08em}
+.xbtn:hover{background:var(--ink);color:var(--ivory)}
+.cmp{width:calc(100% - 48px);min-width:0;border-collapse:collapse;margin:0 24px 24px}
+.cmp table{min-width:0}
+.cmp td,.cmp th{border:1px solid var(--rule);padding:8px 12px;font-size:12.5px;vertical-align:top;width:auto}
+.cmp thead th{font:700 12px var(--serif);background:var(--cobalt-soft);color:var(--cobalt-ink);border-bottom:2px solid var(--cobalt)}
+.cmp th[scope="row"]{font:600 10.5px var(--sans);text-transform:uppercase;letter-spacing:.08em;background:var(--ivory-2);color:var(--ink-2);width:150px}
+.cmp td.na{color:var(--none);font-style:italic}
+.cmp-note{padding:0 24px 12px;font-size:11.5px;color:var(--ink-3)}
+
+/* ---------- Footnotes ---------- */
+.footnotes{padding:16px 28px 26px;border-top:2px solid var(--ink);background:var(--ivory)}
+.footnotes h2{font-family:var(--serif);font-size:14px;font-weight:600;margin-bottom:6px;color:var(--ink-2)}
+.footnotes li{font-size:11.5px;color:var(--ink-3);margin-bottom:3px;list-style:none}
+.footnotes .fr{color:var(--orange);font-family:var(--serif);font-weight:700;margin-right:4px}
+
+/* ---------- Footer nav ---------- */
+.nav-foot{display:flex;gap:14px;align-items:center;padding:12px 28px;border-top:1px solid var(--rule-strong);background:var(--paper);flex-wrap:wrap}
+.nav-foot a{
+  font:600 11px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--cobalt-ink);
+  text-decoration:none;padding:6px 10px;border:1px solid var(--rule-strong);background:#fff
+}
+.nav-foot a:hover,.nav-foot a:focus-visible{border-color:var(--cobalt);background:var(--cobalt-soft)}
+.nav-foot a[aria-current="page"]{background:var(--ink);color:var(--ivory);border-color:var(--ink)}
+.nav-foot .home{margin-left:auto;border-color:var(--ink)}
+
+/* ---------- Responsive ---------- */
+@media (max-width:1400px){
+  .split{grid-template-columns:1fr}
+  .ledger-col{border-right:none}
+  .rail{position:static;max-height:none;border-top:2px solid var(--ink)}
+  .dossier-body{grid-template-columns:1fr}
+  .dossier-sec{border-right:none;border-bottom:1px solid var(--rule)}
+}
+@media (max-width:640px){
+  .mast{padding:14px 16px 10px}
+  .mast-sub{margin-left:0;text-align:left}
+  .toolbar{padding:10px 16px}
+  .search{max-width:none}
+  .footnotes{padding:14px 16px 20px}
+  .nav-foot{padding:10px 16px}
+  .drawer-inner{width:100vw;border-left:none}
+  .cmp{width:calc(100% - 32px);margin:0 16px 20px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+  html{scroll-behavior:auto}
+}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+</style>
+</head>
+<body>
+
+<!-- ===================== Masthead ===================== -->
+<header class="mast">
+  <div>
+    <span class="mast-no">FOLIO · BENCH 02 / LEDGER VARIANT — IVORY</span>
+    <h1>Carrier <em>Inspection Bench</em></h1>
+  </div>
+  <div class="mast-sub">
+    <span class="k">Sheet</span>
+    <span class="v">A dense field ledger with expandable dossiers and a tabbed evidence rail. Ink on ivory, annotations in orange, structure in cobalt.</span>
+  </div>
+</header>
+
+<!-- ===================== Illustrative banner ===================== -->
+<div class="banner" role="note" aria-label="Illustrative design data notice">
+  <span class="mark">§</span>
+  <span>
+    <b>Illustrative design data.</b> Every carrier, identifier, date and count on this sheet is
+    <b>fictional</b> and exists to exercise the interface. This page makes <b>no live factual claims</b>,
+    publishes <b>no risk scores</b>, and is not connected to any federal dataset or any real company.
+    Absent fields render as <b>NOT&nbsp;ON&nbsp;FILE</b>, never as a negative.
+  </span>
+</div>
+
+<!-- ===================== Toolbar ===================== -->
+<div class="toolbar">
+  <div class="search">
+    <label class="sr-only" for="q">Search carrier rows by name, identifier or note</label>
+    <span aria-hidden="true" style="position:absolute;left:9px;top:8px;color:var(--ink-3);font-size:12px">⌕</span>
+    <input id="q" type="search" autocomplete="off"
+      placeholder="Name, ledger line, note…"
+      aria-label="Search carrier rows by name, identifier or note">
+  </div>
+
+  <button class="btn" id="clearSearch" type="button" aria-label="Clear carrier search">Clear search</button>
+  <div class="field">
+    <label for="fstatus">Filed state</label>
+    <select id="fstatus">
+      <option value="all">All</option>
+      <option value="reg">Registration on file</option>
+      <option value="pend">Pending row</option>
+      <option value="absent">NOT_ON_FILE</option>
+    </select>
+  </div>
+
+  <div class="field">
+    <label for="fauth">Authority chips</label>
+    <select id="fauth">
+      <option value="all">All</option>
+      <option value="COMMON">COMMON</option>
+      <option value="CONTRACT">CONTRACT</option>
+      <option value="BROKER">BROKER</option>
+      <option value="none">No authority chips</option>
+    </select>
+  </div>
+
+  <div class="chips" role="group" aria-label="Quick filters">
+    <button class="chip" id="chipWatch" aria-pressed="false">Watched only <span class="wnote">※</span></button>
+  </div>
+
+  <div class="field">
+    <label class="sr-only" for="sortsel">Sort rows</label>
+    <select id="sortsel" aria-label="Sort order">
+      <option value="name">A→Z name</option>
+      <option value="filedPu">Filed PU ↑</option>
+      <option value="filedPu,desc">Filed PU ↓</option>
+      <option value="vinObs">Vin-Obs ↑</option>
+      <option value="vinObs,desc">Vin-Obs ↓</option>
+      <option value="vintage">Newest sheet</option>
+    </select>
+  </div>
+
+  <button class="btn" id="cmpBtn" aria-pressed="false" aria-haspopup="dialog" disabled>Compare <span id="cmpN">0</span>/3</button>
+  <button class="btn btn-export" id="expBtn">Export sample JSON</button>
+  <span class="count-live" id="liveCount" role="status" aria-live="polite"></span>
+</div>
+
+<!-- ===================== Split: ledger + evidence rail ===================== -->
+<main class="split">
+
+  <!-- ---- LEFT: ledger ---- -->
+  <section class="ledger-col" aria-label="Carrier ledger">
+    <div class="tablewrap">
+      <table id="ledger">
+        <caption>Illustrative carrier ledger — fictional rows, expandable dossier sub-row per carrier</caption>
+        <thead>
+          <tr>
+            <th scope="col"><span class="sr-only">Select for comparison</span></th>
+            <th scope="col"><span class="sr-only">Watch</span></th>
+            <th scope="col" role="button" tabindex="0" id="th-name"  aria-sort="ascending"  data-key="name">Carrier</th>
+            <th scope="col" role="button" tabindex="0" id="th-pu"    aria-sort="none" data-key="filedPu">
+              <span tabindex="0" role="note" aria-label="Filed PU: a power-unit count recorded on a registration field. Illustrative value; registration data, not a fleet observation."
+                    data-tip="FILED PU — a power-unit count recorded on a registration field. Illustrative value. This is filed registration data, not a fleet observation." class="tip-strong">Filed&nbsp;PU&nbsp;<span class="anno" aria-hidden="true">†</span></span>
+            </th>
+            <th scope="col" role="button" tabindex="0" id="th-obs"   aria-sort="none" data-key="vinObs">
+              <span tabindex="0" role="note" aria-label="Historical VIN observations: dated inspection observations from a stated fictional window. Not proof of current ownership or authority."
+                    data-tip="HIST. VIN-OBS — dated historical inspection observations linked to a VIN or USDOT. Illustrative window. A historical observation is not proof of current ownership, authority, or who is at a dock today." class="tip-strong">Hist.&nbsp;VIN-Obs&nbsp;<span class="anno" aria-hidden="true">‡</span></span>
+            </th>
+            <th scope="col" id="th-auth">
+              <span tabindex="0" role="note" aria-label="Authority chips list which authority classes appear on the illustrative registration row. Their absence is NOT ON FILE, not a verdict."
+                    data-tip="Authority chips list which authority classes appear on the illustrative registration row. Their absence here is NOT_ON_FILE, not a verdict.">Authority</span>
+            </th>
+            <th scope="col" id="th-mail">
+              <span tabindex="0" role="note" aria-label="Contact address field on the illustrative record. NOT ON FILE means the field is absent, never that the carrier is unreachable."
+                    data-tip="Contact address field on the illustrative record. NOT_ON_FILE means the field is absent — it never means the carrier is unreachable in reality.">Contact</span>
+            </th>
+            <th scope="col" id="th-insp">
+              <span tabindex="0" role="note" aria-label="Illustrative inspection distribution bar: clean, minor and out-of-service counts within a stated fictional window. A distribution shape, not a score."
+                    data-tip="Illustrative inspection distribution bar: clean / minor / Out-of-Service within a stated historical window. Fictional numbers; a bar is a distribution shape, not a score.">Insp&nbsp;Dist.</span>
+            </th>
+            <th scope="col" id="th-state">
+              <span tabindex="0" role="note" aria-label="Registration row state. A registration field alone cannot answer whether a carrier may operate today; no operating verdict is claimed."
+                    data-tip="Registration row state. A registration field cannot by itself answer whether a carrier is allowed to operate today — no operating verdict is claimed on this sheet.">State</span>
+            </th>
+            <th scope="col" role="button" tabindex="0" id="th-vint" aria-sort="none" data-key="vintage">Vintage</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"><!-- rows rendered by script --></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ---- RIGHT: evidence rail ---- -->
+  <aside class="rail" aria-label="Evidence inspector rail">
+    <div class="rail-head">
+      <span class="k">Evidence rail</span>
+      <h2 id="railTitle">— no row focused —</h2>
+      <p class="rh-meta" id="railMeta">Select a ledger row to load its dossier</p>
+    </div>
+    <div class="rail-tabs" role="tablist" aria-label="Evidence inspector tabs">
+      <button role="tab" id="tab-rec" aria-controls="panel-rec" aria-selected="true">Fields</button>
+      <button role="tab" id="tab-prov" aria-controls="panel-prov" aria-selected="false">Provenance</button>
+      <button role="tab" id="tab-chrono" aria-controls="panel-chrono" aria-selected="false">Chronology</button>
+    </div>
+    <div class="rail-body">
+      <div id="panel-rec" role="tabpanel" aria-labelledby="tab-rec" tabindex="0"></div>
+      <div id="panel-prov" role="tabpanel" aria-labelledby="tab-prov" tabindex="0" hidden></div>
+      <div id="panel-chrono" role="tabpanel" aria-labelledby="tab-chrono" tabindex="0" hidden></div>
+      <div class="rail-legend">
+        <div class="leg-row"><span class="state state-on legend-state"><span class="glyph">●</span>ON&nbsp;FILE</span> field present on the (illustrative) record</div>
+        <div class="leg-row"><span class="state state-pend legend-state"><span class="glyph">◔</span>PENDING</span> row awaiting completion in the mock system</div>
+        <div class="leg-row"><span class="state state-null legend-state"><span class="glyph">∅</span>NOT&nbsp;ON&nbsp;FILE</span> field absent — <em>never</em> a negative or a score</div>
+        <p style="margin-top:8px">Provenance here is stated as <span class="foot-ref">FICT-MOCK</span> sources on purpose: this sheet demonstrates the <em>form</em> of a receipt — field → value → source → vintage — using invented inputs only.</p>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- ===================== Compare drawer ===================== -->
+<div class="drawer" id="cmpDrawer" role="dialog" aria-modal="true" aria-labelledby="cmpTitle">
+  <div class="drawer-inner">
+    <div class="drawer-head">
+      <h2 id="cmpTitle"><span class="k">Side-by-side</span>Comparison panel</h2>
+      <button class="xbtn" id="cmpClose">Close (Esc)</button>
+    </div>
+    <p class="cmp-note" tabindex="0" role="note"
+        aria-label="Comparison shows raw illustrative fields only. It deliberately computes no score, no rating and no verdict — absent fields are stated as NOT ON FILE."
+        data-tip="Comparison shows raw illustrative fields only. It deliberately computes no score, no rating and no verdict — a side-by-side of facts on file, plus absent fields stated as NOT_ON_FILE.">
+      Raw illustrative fields only — <strong>no score is computed</strong>, because a score is not on this sheet. Absent fields remain NOT_ON_FILE. <span class="foot-ref">§</span>
+    </p>
+    <div id="cmpBody"></div>
+  </div>
+</div>
+
+<!-- ===================== Footnotes ===================== -->
+<footer class="footnotes">
+  <h2>Sheet annotations</h2>
+  <ul>
+    <li><span class="fr">§</span> All rows, identifiers (USDOT/MC-style codes, names, addresses), dates and counts are <strong>fictional design data</strong>. Coincidence is not implied; this sheet is not about any real carrier, broker, or dataset.</li>
+    <li><span class="fr">†</span> <strong>FILED PU</strong> is distinct from a physical fleet observation: it is a count on a registration-style field. It never tells you the truck at the gate.</li>
+    <li><span class="fr">‡</span> <strong>HIST. VIN-OBS</strong> is a dated historical inspection observation at a past event. It does not establish current ownership, current authority, or the identity of anyone at a dock today.</li>
+    <li><span class="fr">※</span> <strong>Watch / pin</strong> is stored only in this browser's localStorage, on your device. It is a personal notebook mark, not a published flag.</li>
+    <li><span class="fr">∅</span> Absence is rendered <strong>NOT_ON_FILE</strong> by design. A missing field is never converted into a colour, a zero, or an accusation.</li>
+    <li><span class="fr">⇩</span> <strong>Export</strong> writes the currently filtered fictional rows as a JSON sample, tagged <code>"illustrative": true</code>, so no downstream file can masquerade as real data.</li>
+  </ul>
+</footer>
+
+<!-- ===================== Footer nav ===================== -->
+<nav class="nav-foot" aria-label="Demo navigation">
+  <a href="1.html">Demo 1</a>
+  <a href="2.html" aria-current="page">Demo 2 — FOLIO</a>
+  <a href="3.html">Demo 3</a>
+  <a href="index.html" class="home">← Design lab</a>
+</nav>
+
+<script>
+/* ============================================================
+   FOLIO 2 — bench logic (no dependencies)
+   ============================================================ */
+"use strict";
+
+/* ---------- Data: FICTIONAL design rows ---------- */
+const CARRIERS = [
+  {
+    id:"ivory-ridge", name:"Ivory Ridge Freight LLC", line:"LEDGER 0412-A",
+    dot:"812046", mc:"412889", state:"reg",
+    filedPu:12, puNote:"(field, illustrative)",
+    vinObs:9, obsWindow:"2019–2024 (window, illustrative)",
+    auth:["COMMON","CONTRACT"], email:"dispatch@ivoryridge.example (fictional)", emailState:"on",
+    bond:"BMC-84 style bond — on file (illustrative)", bondState:"on",
+    insp:{clean:62,minor:31,oos:7},
+    vintage:"2026-10-26 mock snapshot",
+    note:"Registration field shows 12 filed PU; separate sheet tracks gate-observation counts.",
+    provenance:[
+      ["Filed PU","812046-style row, field “filedPu”","FICT-MOCK · registry extract (invented) · vintage 2026-10-26","Illustrative number. Filed registration fields are not fleet observations."],
+      ["Hist. VIN-Obs","9 observations, 2019–2024","FICT-MOCK · inspection extract (invented) · vintage 2026-10-26","Historical event log; no current ownership or authority claim."],
+      ["Authority chips","COMMON · CONTRACT","FICT-MOCK · authority table (invented)","Chip presence mirrors the mock row; absence elsewhere stays NOT_ON_FILE."],
+      ["Contact","dispatch@…example","FICT-MOCK · contact field (invented)","Correspondence-layer data only: it answers nothing about control or mandate."]
+    ],
+    chronology:[
+      ["2024-11-02", "VIN-tagged inspection observation recorded (illustrative)"],
+      ["2023-06-14", "Authority chip COMMON added to mock row"],
+      ["2021-08-30", "Filed PU figure updated on registration-style field"],
+      ["2019-03-11", "Earliest VIN-linked observation inside the stated window"]
+    ]
+  },
+  {
+    id:"cobalt-plains", name:"Cobalt Plains Express Inc.", line:"LEDGER 0655-B",
+    dot:"930118", mc:"704442", state:"pend",
+    filedPu:31, puNote:"(field, illustrative)",
+    vinObs:24, obsWindow:"2017–2025 (window, illustrative)",
+    auth:["CONTRACT"], email:null, emailState:"na",
+    bond:"—", bondState:"na",
+    insp:{clean:48,minor:44,oos:8},
+    vintage:"2026-10-26 mock snapshot",
+    note:"Mock row pending completion; several fields deliberately left as NOT_ON_FILE.",
+    provenance:[
+      ["Filed PU","930118-style row, field “filedPu”","FICT-MOCK · registry extract (invented) · vintage 2026-10-26","Pending-row example; number is fictional."],
+      ["Hist. VIN-Obs","24 observations, 2017–2025","FICT-MOCK · inspection extract (invented) · vintage 2026-10-26","Count is of events, not of vehicles owned today."],
+      ["Contact","NOT_ON_FILE","FICT-MOCK · contact field (invented, absent)","Absence renders as NOT_ON_FILE — no negative is inferred."]
+    ],
+    chronology:[
+      ["2025-09-08", "Latest inspection observation in window (illustrative)"],
+      ["2024-01-22", "Mock registry extraction tagged row PENDING"],
+      ["2017-05-03", "Earliest VIN-linked observation inside the stated window"]
+    ]
+  },
+  {
+    id:"meridian-ink", name:"Meridian Ink Haulage", line:"LEDGER 1188-C",
+    dot:"447260", mc:null, state:"reg",
+    filedPu:3, puNote:"(field, illustrative)",
+    vinObs:1, obsWindow:"2022–2022 (window, illustrative)",
+    auth:null, email:"ops@meridianink.example (fictional)", emailState:"on",
+    bond:"BMC-84 style bond — on file (illustrative)", bondState:"on",
+    insp:{clean:100,minor:0,oos:0},
+    vintage:"2026-10-26 mock snapshot",
+    note:"One-truck-scale mock row — sample-size context belongs to the reader, not to a score.",
+    provenance:[
+      ["Filed PU","447260-style row, field “filedPu”","FICT-MOCK · registry extract (invented) · vintage 2026-10-26","Small filed counts make denominators matter; this sheet publishes no derived rate."],
+      ["Hist. VIN-Obs","1 observation, 2022","FICT-MOCK · inspection extract (invented)","A single historical event cannot be extrapolated."],
+      ["MC identifier","NOT_ON_FILE","FICT-MOCK · identifier field (invented, absent)","A missing MC is absence, not guilt (mock rule: absence ≠ negative)."]
+    ],
+    chronology:[
+      ["2022-10-19", "Single VIN-linked observation recorded (illustrative)"]
+    ]
+  },
+  {
+    id:"sawmill-quill", name:"Sawmill & Quill Cargo Co-op", line:"LEDGER 1591-D",
+    dot:"204635", mc:"881203", state:"reg",
+    filedPu:47, puNote:"(field, illustrative)",
+    vinObs:66, obsWindow:"2015–2025 (window, illustrative)",
+    auth:["COMMON","CONTRACT","BROKER"], email:"clerk@sawquill.example (fictional)", emailState:"on",
+    bond:"BMC-84 style bond — on file (illustrative)", bondState:"on",
+    insp:{clean:71,minor:22,oos:7},
+    vintage:"2026-10-26 mock snapshot",
+    note:"All three authority chips present in the mock row; densest dossier on the sheet.",
+    provenance:[
+      ["Filed PU","204635-style row, field “filedPu”","FICT-MOCK · registry extract (invented) · vintage 2026-10-26","Illustrative; not a live count."],
+      ["Hist. VIN-Obs","66 observations, 2015–2025","FICT-MOCK · inspection extract (invented)","Window stated; observations dated."],
+      ["Authority chips","COMMON · CONTRACT · BROKER","FICT-MOCK · authority table (invented)","Three chips describe the mock registration row, not permission for any load."],
+      ["Bond","bond record present","FICT-MOCK · bond table (invented)","A filed bond answers neither honesty nor present operation."]
+    ],
+    chronology:[
+      ["2025-02-27", "Recent inspection observation (illustrative)"],
+      ["2023-11-15", "BROKER chip added to mock authority table"],
+      ["2020-04-09", "Bond record inserted (mock)"],
+      ["2015-06-01", "Earliest observation inside the stated window"]
+    ]
+  },
+  {
+    id:"northern-ledger", name:"Northern Ledger Lines Freight", line:"LEDGER 2104-E",
+    dot:"771904", mc:"335977", state:"absent",
+    filedPu:0, puNote:"field NOT_ON_FILE", filedPuNull:true,
+    vinObs:null, obsWindow:"—", vinObsNull:true,
+    auth:null, email:null, emailState:"na",
+    bond:"—", bondState:"na",
+    insp:null,
+    vintage:"2026-10-26 mock snapshot",
+    note:"Deliberate NOT_ON_FILE exemplar: almost every field absent, no negative derived.",
+    provenance:[
+      ["Filed PU","NOT_ON_FILE","FICT-MOCK · registry extract (invented, field absent)","Absence is rendered as text, never as a zero or a red mark."],
+      ["Hist. VIN-Obs","NOT_ON_FILE","FICT-MOCK · inspection extract (invented, field absent)","No observation recorded in the mock window; nothing is inferred."],
+      ["Registration state","row absent from mock table","FICT-MOCK · registry table (invented)","Absence of a row is a coverage fact, not a verdict on the carrier."]
+    ],
+    chronology:[
+      ["2026-10-26", "Mock snapshot taken; carrier appeared in no mock table"]
+    ]
+  },
+  {
+    id:"vermeil-cartage", name:"Vermeil Cartage Co.", line:"LEDGER 2730-F",
+    dot:"560831", mc:"557310", state:"reg",
+    filedPu:8, puNote:"(field, illustrative)",
+    vinObs:14, obsWindow:"2018–2024 (window, illustrative)",
+    auth:["COMMON"], email:"hello@vermeil.example (fictional)", emailState:"on",
+    bond:"BMC-84 style bond — on file (illustrative)", bondState:"on",
+    insp:{clean:55,minor:38,oos:7},
+    vintage:"2026-10-26 mock snapshot",
+    note:"Mid-density row; used to exercise comparison with Cobalt Plains.",
+    provenance:[
+      ["Filed PU","560831-style row, field “filedPu”","FICT-MOCK · registry extract (invented) · vintage 2026-10-26","Illustrative value."],
+      ["Hist. VIN-Obs","14 observations, 2018–2024","FICT-MOCK · inspection extract (invented)","Dated observations, stated window."],
+      ["Contact","hello@…example","FICT-MOCK · contact field (invented)","Correspondence field only."]
+    ],
+    chronology:[
+      ["2024-07-21", "Latest inspection observation in window (illustrative)"],
+      ["2021-12-05", "COMMON chip added to mock row"],
+      ["2018-09-30", "Earliest observation inside the stated window"]
+    ]
+  }
+];
+
+/* ---------- State ---------- */
+const LS_WATCH = "folio2.watch.v1";
+let watch;
+try { watch = new Set(JSON.parse(localStorage.getItem(LS_WATCH) || "[]")); }
+catch { watch = new Set(); }
+const state = {
+  q:"", fstatus:"all", fauth:"all", watchedOnly:false,
+  sort:"name", dir:1,
+  expanded:"cobalt-plains",     // open dossier on first view
+  activeId:"cobalt-plains",     // evidence rail loaded on first view
+  cmp:new Set(),           // compare selection (max 3)
+  cmpOpen:false
+};
+
+const $ = (s, el) => (el || document).querySelector(s);
+const tbody = $("#tbody");
+$("#clearSearch").addEventListener("click",()=>{state.q="";$("#q").value="";render();$("#q").focus();});
+
+/* ---------- Filtering / sorting ---------- */
+function rows(){
+  let out = CARRIERS.filter(c=>{
+    if (state.watchedOnly && !watch.has(c.id)) return false;
+    if (state.fstatus !== "all"){
+      if (state.fstatus === "reg"   && !(c.state==="reg")) return false;
+      if (state.fstatus === "pend"  && !(c.state==="pend")) return false;
+      if (state.fstatus === "absent"&& !(c.state==="absent")) return false;
+    }
+    if (state.fauth !== "all"){
+      if (state.fauth === "none"){ if (c.auth && c.auth.length) return false; }
+      else if (!c.auth || !c.auth.includes(state.fauth)) return false;
+    }
+    if (state.q){
+      const hay = [c.name,c.line,c.dot,c.mc,c.note,
+        (c.email||""), (c.provenance||[]).map(p=>p.join(" ")).join(" "),
+        (c.chronology||[]).map(e=>e.join(" ")).join(" ")
+      ].join(" ").toLowerCase();
+      if (!hay.includes(state.q)) return false;
+    }
+    return true;
+  });
+  const key = state.sort, dir = state.dir;
+  out.sort((a,b)=>{
+    let va, vb;
+    if (key === "name"){ va = a.name.toLowerCase(); vb = b.name.toLowerCase(); }
+    else if (key === "filedPu"){ va = a.filedPuNull ? -1 : a.filedPu; vb = b.filedPuNull ? -1 : b.filedPu; }
+    else if (key === "vinObs"){ va = a.vinObsNull ? -1 : a.vinObs; vb = b.vinObsNull ? -1 : b.vinObs; }
+    else { va = a.vintage; vb = b.vintage; } // vintage strings share the same mock date; secondary by name
+    if (va === vb && key === "vintage")
+      return dir * a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    if (typeof va === "string") return dir * va.localeCompare(vb);
+    return dir * (va - vb);
+  });
+  return out;
+}
+
+/* ---------- Tiny widgets ---------- */
+function stateBadge(c){
+  if (c.state === "reg")
+    return `<span class="state state-on"><span class="glyph">●</span>ON FILE</span>`;
+  if (c.state === "pend")
+    return `<span class="state state-pend"><span class="glyph">◔</span>PENDING</span>`;
+  return `<span class="state state-null"><span class="glyph">∅</span>NOT ON FILE</span>`;
+}
+function authChips(c){
+  if (!c.auth || !c.auth.length)
+    return `<span class="state state-null"><span class="glyph">∅</span>NOT ON FILE</span>`;
+  return c.auth.map(a=>`<span class="authchip">${a}</span>`).join("");
+}
+function emailCell(c){
+  if (c.emailState === "na")
+    return `<span class="state state-null"><span class="glyph">∅</span>NOT&nbsp;ON&nbsp;FILE</span>`;
+  return `<span class="sub" tabindex="0"
+         aria-label="Contact field on the illustrative record: ${c.email}. Correspondence data alone answers nothing about who controls the mailbox right now."
+         data-tip="Contact field on the illustrative record. Correspondence data alone answers nothing about who controls the mailbox right now.">` +
+         c.email.replace("<","&lt;") + `</span>`;
+}
+function inspBar(c){
+  if (!c.insp)
+    return `<span class="state state-null"><span class="glyph">∅</span>NOT&nbsp;ON&nbsp;FILE</span>`;
+  const t = c.insp.clean + c.insp.minor + c.insp.oos;
+  return `
+    <span class="num">${t} obs</span>
+    <span class="vbar" role="img"
+      aria-label="Illustrative inspection distribution: ${c.insp.clean} clean, ${c.insp.minor} minor, ${c.insp.oos} out-of-service, within the stated fictional window">
+      <i class="ok"   style="width:${(c.insp.clean/t*100).toFixed(1)}%"  title="clean ${c.insp.clean}"></i>
+      <i class="warn" style="width:${(c.insp.minor/t*100).toFixed(1)}%"  title="minor ${c.insp.minor}"></i>
+      <i class="oos"  style="width:${(c.insp.oos /t*100).toFixed(1)}%" title="OOS ${c.insp.oos}"></i>
+    </span>`;
+}
+
+/* ---------- Row rendering ---------- */
+function rowHtml(c){
+  const isActive = state.activeId === c.id;
+  const isExp = state.expanded === c.id;
+  const w = watch.has(c.id);
+  return `
+  <tr class="row${isActive?" is-active":""}${w?" is-watched":""}" data-id="${c.id}" tabindex="0"
+      aria-expanded="${isExp}" aria-label="Open dossier for ${c.name} (illustrative)">
+    <td class="cmpcell">
+      <input type="checkbox" class="ck" data-id="${c.id}"
+             ${state.cmp.has(c.id)?"checked":""}
+             aria-label="Select ${c.name} for comparison"/>
+    </td>
+    <td>
+      <button class="wstar" data-id="${c.id}" aria-pressed="${w}"
+              aria-label="${w?"Remove":"Add"} ${c.name} ${w?"from":"to"} local watchlist"
+              data-tip="Local watch mark — stored only in this browser (localStorage). A personal pin, not a published flag. ※">★</button>
+    </td>
+    <td>
+      <span class="prime">${c.name}</span>
+      <span class="sub">${c.line} · ${c.note}</span>
+    </td>
+    <td class="num">${c.filedPuNull
+        ? `<span class="state state-null"><span class="glyph">∅</span>NOT ON FILE</span>`
+        : `${String(c.filedPu).padStart(2,"0")} <span style="color:var(--ink-3);font-size:11px">PU</span>`}</td>
+    <td class="num">${c.vinObsNull
+        ? `<span class="state state-null"><span class="glyph">∅</span>NOT ON FILE</span>`
+        : `${String(c.vinObs).padStart(2,"0")} <span style="color:var(--ink-3);font-size:11px">obs · ${c.obsWindow}</span>`}</td>
+    <td>${authChips(c)}</td>
+    <td>${emailCell(c)}</td>
+    <td>${inspBar(c)}</td>
+    <td>${stateBadge(c)}</td>
+    <td class="num" style="font-size:11.5px">${c.vintage}</td>
+  </tr>`;
+}
+
+/* ---------- Inline dossier sub-row ---------- */
+function dossierHtml(c){
+  return `
+  <tr class="dossier" data-dossier="${c.id}"><td colspan="10">
+    <div class="dossier-body">
+      <div class="dossier-sec">
+        <h3>Record fields</h3>
+        <dl class="kv">
+          <dt>USDOT-style</dt><dd class="dotno">${c.dot ?? "NOT_ON_FILE"}</dd>
+          <dt>MC-style</dt><dd class="${c.mc?"":"na"}">${c.mc ?? "NOT_ON_FILE"}</dd>
+          <dt>Filed PU †</dt><dd>${c.filedPuNull ? '<span class=\'na\'>NOT_ON_FILE</span>' : (c.filedPu + " " + c.puNote)}</dd>
+          <dt>Hist. VIN-Obs ‡</dt><dd>${c.vinObsNull ? '<span class=\'na\'>NOT_ON_FILE</span>' : (c.vinObs + " · " + c.obsWindow)}</dd>
+          <dt>Authority</dt><dd>${c.auth ? c.auth.join(" · ") : "<span class='na'>NOT_ON_FILE</span>"}</dd>
+          <dt>Bond</dt><dd class="${c.bondState==="on"?"":"na"}">${c.bondState==="on" ? c.bond : "NOT_ON_FILE"}</dd>
+          <dt>Sheet vintage</dt><dd>${c.vintage}</dd>
+        </dl>
+      </div>
+      <div class="dossier-sec">
+        <h3>Read boundaries</h3>
+        <ul class="timeline">
+          <li>Filed PU is registration-layer data — not the truck at the gate.</li>
+          <li>VIN-Obs are dated events — no current ownership or authority follows.</li>
+        </ul>
+      </div>
+      <div class="dossier-sec">
+        <h3>Clerk's note</h3>
+        <p style="font-family:var(--serif);font-size:13px;line-height:1.6">${c.note}</p>
+        <p style="margin-top:8px;font-size:11px;color:var(--ink-3)">
+          Dossier expands inline; the same record loads into the right-hand evidence rail with full provenance.
+        </p>
+      </div>
+      <div class="dossier-foot">
+        mark: rows marked <mark>illustrative</mark> cannot be read as research output — the export stamps
+        <mark>"illustrative": true</mark> so the sample JSON can never pass as real data. <span class="foot-ref">⇩</span>
+      </div>
+    </div>
+  </td></tr>`;
+}
+
+/* ---------- Render ledger ---------- */
+function render(){
+  const rs = rows();
+  let html = "";
+  for (const c of rs){
+    html += rowHtml(c);
+    if (state.expanded === c.id) html += dossierHtml(c);
+  }
+  tbody.innerHTML = html || `<tr class="row" tabindex="0"><td colspan="10" style="padding:18px 12px;font-family:var(--serif);font-style:italic;color:var(--ink-3)">No rows match the current filters — adjust the sheet controls above.</td></tr>`;
+  $("#liveCount").textContent = `${rs.length} of ${CARRIERS.length} rows shown`;
+  $("#cmpN").textContent = state.cmp.size;
+  $("#cmpBtn").disabled = state.cmp.size < 2;
+  $("#cmpBtn").setAttribute("aria-pressed", state.cmpOpen ? "true":"false");
+  $("#chipWatch").setAttribute("aria-pressed", state.watchedOnly ? "true":"false");
+  renderRail();
+}
+
+/* ---------- Evidence rail (tabs) ---------- */
+const TAB_KEYS = ["rec","prov","chrono"];
+function renderRail(){
+  const c = CARRIERS.find(x=>x.id === state.activeId);
+  const title = $("#railTitle"), meta = $("#railMeta");
+  if (!c){
+    title.textContent = "— no row focused —";
+    meta.textContent = "Select a ledger row to load its dossier";
+  } else {
+    title.textContent = c.name;
+    meta.textContent = `${c.line} · ${c.vintage} · mock record`;
+  }
+  const body = $("#panel-prov");
+  if (c){
+    body.innerHTML = c.provenance.map(p=>`
+      <div class="provenance-card">
+        <div class="pc-f">${p[0]}</div>
+        <div class="pc-v">${p[1]}</div>
+        <div class="pc-src">source: <em>${p[2]}</em><br>scope: ${p[3]}</div>
+      </div>`).join("");
+    $("#panel-chrono").innerHTML =
+      `<ul class="timeline">` + c.chronology.map(e=>`<li><time>${e[0]}</time>${e[1]}</li>`).join("") + `</ul>`;
+    $("#panel-rec").innerHTML = `
+      <dl class="kv">
+        <dt>USDOT-style</dt><dd class="dotno">${c.dot ?? "NOT_ON_FILE"}</dd>
+        <dt>MC-style</dt><dd class="${c.mc?"":"na"}">${c.mc ?? "NOT_ON_FILE"}</dd>
+        <dt>Filed PU †</dt><dd>${c.filedPuNull ? "<span class='na'>NOT_ON_FILE</span>" : c.filedPu + " " + c.puNote}</dd>
+        <dt>Hist. VIN-Obs ‡</dt><dd>${c.vinObsNull ? "<span class='na'>NOT_ON_FILE</span>" : c.vinObs + " · " + c.obsWindow}</dd>
+        <dt>Authority</dt><dd>${c.auth ? c.auth.join(" · ") : "<span class='na'>NOT_ON_FILE</span>"}</dd>
+        <dt>Contact</dt><dd>${c.email ? c.email : "<span class='na'>NOT_ON_FILE</span>"}</dd>
+        <dt>Bond</dt><dd class="${c.bondState==="on"?"":"na"}">${c.bondState==="on" ? c.bond : "NOT_ON_FILE"}</dd>
+        <dt>Insp. dist.</dt><dd>${c.insp ? `clean ${c.insp.clean} · minor ${c.insp.minor} · OOS ${c.insp.oos}` : "<span class='na'>NOT_ON_FILE</span>"}</dd>
+      </dl>`;
+  } else {
+    body.innerHTML = `<p class="rail-empty">No row focused. Fields, provenance and chronology load here per record.</p>`;
+    $("#panel-rec").innerHTML = `<p class="rail-empty">Pick a row from the ledger.</p>`;
+    $("#panel-chrono").innerHTML = `<p class="rail-empty">Chronology appears after a row is focused.</p>`;
+  }
+}
+function selectTab(k){
+  TAB_KEYS.forEach(t=>{
+    const btn = $("#tab-" + t), panel = $("#panel-" + t);
+    const sel = (t === k);
+    btn.setAttribute("aria-selected", sel ? "true":"false");
+    panel.hidden = !sel;
+  });
+}
+selectTab("rec");
+["rec","prov","chrono"].forEach(k=>{
+  $("#tab-"+k).addEventListener("click", ()=>selectTab(k));
+});
+
+/* ---------- Ledger events (delegated) ---------- */
+tbody.addEventListener("click", e=>{
+  const star = e.target.closest(".wstar");
+  if (star){
+    const id = star.dataset.id;
+    if (watch.has(id)) watch.delete(id); else watch.add(id);
+    try { localStorage.setItem(LS_WATCH, JSON.stringify([...watch])); } catch {}
+    render();
+    return;
+  }
+  const ck = e.target.closest(".ck");
+  if (ck){
+    const id = ck.dataset.id;
+    if (ck.checked){
+      if (!state.cmp.has(id)){
+        if (state.cmp.size >= 3){ ck.checked = false; return; }
+        state.cmp.add(id);
+      }
+    } else state.cmp.delete(id);
+    $("#cmpN").textContent = state.cmp.size;
+    $("#cmpBtn").disabled = state.cmp.size < 2;
+    return;
+  }
+  const row = e.target.closest("tr.row");
+  if (!row || !row.dataset.id) return;
+  const id = row.dataset.id;
+  state.activeId = id;
+  state.expanded = (state.expanded === id) ? null : id;
+  render();
+  if (typeof row.scrollIntoView === "function") row.scrollIntoView({block:"nearest"});
+});
+tbody.addEventListener("keydown", e=>{
+  const row = e.target === tbody ? null : e.target;
+  if (row && row.tagName === "TR" && row.classList.contains("row") && row.dataset.id &&
+      (e.key === "Enter" || e.key === " ")){
+    e.preventDefault();
+    state.activeId = row.dataset.id;
+    state.expanded = (state.expanded === row.dataset.id) ? null : row.dataset.id;
+    render();
+  }
+});
+
+/* ---------- Sort headers ---------- */
+document.querySelectorAll("thead th[role='button']").forEach(th=>{
+  const act = ()=>{
+    const k = th.dataset.key;
+    if (state.sort === k) state.dir *= -1;
+    else { state.sort = k; state.dir = 1; } // default: A→Z for name, ascending for numerics
+    document.querySelectorAll("thead th[role='button']").forEach(t=>{
+      t.setAttribute("aria-sort", t === th ? (state.dir === 1 ? "ascending":"descending") : "none");
+      const arr = t.querySelector(".arr"); if (arr) arr.remove();
+    });
+    th.insertAdjacentHTML("beforeend", `<span class="arr" aria-hidden="true">${state.dir === 1 ? "▲":"▼"}</span>`);
+    render();
+  };
+  th.addEventListener("click", act);
+  th.addEventListener("keydown", e=>{ if (e.key === "Enter" || e.key === " "){ e.preventDefault(); act(); }});
+});
+
+/* ---------- Toolbar ---------- */
+$("#q").addEventListener("input", e=>{ state.q = e.target.value.trim().toLowerCase(); render(); });
+$("#fstatus").addEventListener("change", e=>{ state.fstatus = e.target.value; render(); });
+$("#fauth").addEventListener("change", e=>{ state.fauth = e.target.value; render(); });
+$("#sortsel").addEventListener("change", e=>{
+  const [k, d] = e.target.value.split(",");
+  state.sort = k === "vintage" ? "vintage" : k;
+  state.dir = d === "desc" ? -1 : (k === "vintage" ? -1 : 1);
+  document.querySelectorAll("thead th[role='button']").forEach(t=>{
+    t.setAttribute("aria-sort","none"); const a=t.querySelector(".arr"); if(a)a.remove();
+  });
+  render();
+});
+$("#chipWatch").addEventListener("click", ()=>{
+  state.watchedOnly = !state.watchedOnly;
+  render();
+  $("#chipWatch").setAttribute("aria-pressed", state.watchedOnly ? "true":"false");
+});
+
+/* ---------- Export sample JSON ---------- */
+$("#expBtn").addEventListener("click", ()=>{
+  const payload = {
+    schema:"folio-carrier-sample-v2",
+    illustrative:true,
+    disclaimer:"Every record, identifier and figure below is fictional design data. No live factual claims; no risk scores. Absent fields are stamped NOT_ON_FILE.",
+    generated_at:new Date().toISOString(),
+    filters:{ q:state.q, fstatus:state.fstatus, fauth:state.fauth, watchedOnly:state.watchedOnly },
+    watched_ids:[...watch],
+    rows:rows().map(c=>({
+      id:c.id, name:c.name + " (fictional)", ledger_line:c.line,
+      usdot_style:c.filedPuNull && !c.dot ? "NOT_ON_FILE" : c.dot,
+      mc_style:c.mc ?? "NOT_ON_FILE",
+      registration_state:c.state === "absent" ? "NOT_ON_FILE" : c.state,
+      filed_pu:c.filedPuNull ? "NOT_ON_FILE" : c.filedPu,
+      hist_vin_observations:c.vinObsNull
+        ? "NOT_ON_FILE"
+        : { count:c.vinObs, window:c.obsWindow, note:"dated historical observations; not current ownership or authority" },
+      authority_chips:c.auth ?? "NOT_ON_FILE",
+      contact:c.email ?? "NOT_ON_FILE",
+      inspection_distribution:c.insp ?? "NOT_ON_FILE",
+      sheet_vintage:c.vintage,
+      clerk_note:c.note
+    }))
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "folio2-carrier-sample.json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 400);
+});
+
+/* ---------- Compare drawer ---------- */
+const drawer = $("#cmpDrawer");
+let lastFocus = null;
+function openCompare(){
+  if (state.cmp.size < 2) return;
+  const cs = [...state.cmp].map(id => CARRIERS.find(c => c.id === id));
+  const field = (label, fn) => ({label, cells:cs.map(fn)});
+  const F = [
+    field("Ledger line", c=>c.line),
+    field("USDOT-style", c=>c.dot ?? null),
+    field("MC-style", c=>c.mc ?? null),
+    field("Registration state", c=>c.state === "absent" ? null : c.state.toUpperCase()),
+    field("Filed PU †", c=>c.filedPuNull ? null : String(c.filedPu)),
+    field("Hist. VIN-Obs ‡", c=>c.vinObsNull ? null : `${c.vinObs} · ${c.obsWindow}`),
+    field("Authority chips", c=>c.auth ? c.auth.join(" · ") : null),
+    field("Contact", c=>c.email ?? null),
+    field("Bond", c=>c.bondState === "on" ? c.bond : null),
+    field("Insp. dist.", c=>c.insp ? `clean ${c.insp.clean} / minor ${c.insp.minor} / OOS ${c.insp.oos}` : null),
+    field("Sheet vintage", c=>c.vintage)
+  ];
+  $("#cmpBody").innerHTML = `
+    <table class="cmp">
+      <thead><tr><th scope="col">Field</th>${cs.map(c=>`<th scope="col">${c.name}</th>`).join("")}</tr></thead>
+      <tbody>
+        ${F.map(f=>`
+          <tr>
+            <th scope="row">${f.label}</th>
+            ${f.cells.map(v=> v === null
+                ? `<td class="na">NOT_ON_FILE</td>`
+                : `<td>${v}</td>`).join("")}
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
+  state.cmpOpen = true;
+  drawer.dataset.open = "true";
+  lastFocus = document.activeElement;
+  $("#cmpClose").focus();
+  render();
+}
+function closeCompare(){
+  state.cmpOpen = false;
+  drawer.dataset.open = "false";
+  if (lastFocus) lastFocus.focus();
+}
+$("#cmpBtn").addEventListener("click", openCompare);
+$("#cmpClose").addEventListener("click", closeCompare);
+drawer.addEventListener("click", e=>{ if (e.target === drawer) closeCompare(); });
+drawer.addEventListener("keydown", e=>{
+  if (e.key === "Tab"){
+    const focusables = [...drawer.querySelectorAll("a[href], button:not([disabled]), input, [tabindex='0']")]
+      .filter(el => el.offsetParent !== null || el === document.activeElement);
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  }
+});
+
+/* ---------- Escape closes topmost drawer, then dossier ---------- */
+document.addEventListener("keydown", e=>{
+  if (e.key !== "Escape") return;
+  if (state.cmpOpen){ closeCompare(); return; }
+  if (document.activeElement && document.activeElement.matches("[data-tip]")){
+    document.activeElement.blur(); return;
+  }
+  if (state.expanded){ state.expanded = null; render(); return; }
+});
+
+/* ---------- Boot ---------- */
+render();
+</script>
+</body>
+</html>

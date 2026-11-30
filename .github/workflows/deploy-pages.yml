@@ -1,0 +1,142 @@
+name: Deploy Nuxt 4 Web App to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        working-directory: ./web
+        run: bun install --frozen-lockfile
+
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Download latest static FMCSA datasets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p public/data
+          gh release download data-latest \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'carriers_details.parquet' \
+            --pattern 'safety.parquet' \
+            --pattern 'changes.parquet' \
+            --pattern 'change-feed-meta.json' \
+            --pattern 'stats-scopes.tar.gz' \
+            --dir public/data \
+            --clobber || true
+          gh release download data-latest \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'meta.json' \
+            --pattern 'fuel_latest.json' \
+            --pattern 'fuel_history.json' \
+            --pattern 'inspection_analytics.json' \
+            --pattern 'footer_stats.json' \
+            --dir public/data \
+            --clobber || true
+          # The trailing `|| true` above is deliberate: a missing data-latest
+          # release must not die here with a cryptic shell syntax error — the
+          # explicit presence check below fails loudly with the artifact name.
+          for artifact in carriers_details.parquet safety.parquet changes.parquet change-feed-meta.json meta.json stats-scopes.tar.gz; do
+            if [ ! -s "public/data/$artifact" ]; then
+              echo "::error::Required FMCSA artifact missing or empty: $artifact"
+              exit 1
+            fi
+          done
+
+      - name: Extract on-demand statistics
+        run: |
+          if [ -f public/data/stats-scopes.tar.gz ]; then
+            tar -xzf public/data/stats-scopes.tar.gz -C public/data
+            rm public/data/stats-scopes.tar.gz
+          fi
+
+      - name: Build static site
+        working-directory: ./web
+        run: |
+          mkdir -p public/data && cp -R ../public/data/. public/data/
+          # release stats scopes have been extracted to public/data/stats above; preserve them while copying checked-in fallback data
+          BASE_URL="${{ steps.pages.outputs.base_url }}"
+          python3 ../scripts/generate_seo_files.py "$BASE_URL" public
+          BASE_PATH=$(python3 -c "from urllib.parse import urlparse; import sys; p = urlparse(sys.argv[1]).path.strip('/'); print('/' + p + '/' if p else '/')" "$BASE_URL")
+          echo "Building with NUXT_APP_BASE_URL=$BASE_PATH"
+          NODE_OPTIONS="--max-old-space-size=6144" NUXT_APP_BASE_URL="$BASE_PATH" bun run build
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./web/.output/public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Post-deploy byte probe (served files are real JSON, not SPA-fallback HTML)
+        # GH Pages' SPA fallback can serve HTML with HTTP 200 for missing
+        # files — a green deploy that actually serves broken data. This probe
+        # parses the served bytes: real JSON with the expected schema fields,
+        # never the 404/500 HTML shell. Failure here fails the deploy loudly.
+        # Phase 2: also range-probes the main parquet blobs (magic bytes check
+        # on the first 16 bytes) — previous coverage (3 JSONs) left the large
+        # fragile parquets under a green that hid partial coverage.
+        run: |
+          BASE="${{ steps.deployment.outputs.page_url }}"
+          for f in data/fuel_latest.json data/footer_stats.json data/meta.json; do
+            BODY=$(curl -fsSL --max-time 20 "${BASE}${f}" 2>/dev/null) || {
+              echo "::error::post-deploy probe: ${f} unreachable at ${BASE}${f}"; exit 1
+            }
+            # 1) content-type must be JSON (HTML fallback here = SPA mask)
+            CTYPE=$(curl -fsSL -o /dev/null -w '%{content_type}' --max-time 20 "${BASE}${f}")
+            case "$CTYPE" in
+              application/json*|text/json*) ;;
+              *) echo "::error::post-deploy probe: ${f} served as '${CTYPE}' (expected JSON) — SPA fallback masking a 404!"; exit 1 ;;
+            esac
+            # 2) body must parse as JSON (HTML fallback would fail parse here)
+            echo "$BODY" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) else 'root not an object')" || {
+              echo "::error::post-deploy probe: ${f} body is not parseable JSON"; exit 1
+            }
+            echo "  ✅ ${f} — real JSON, ${CTYPE}"
+          done
+          # Parquet magic validation on the large blobs: fetch first 4 bytes via
+          # HTTP Range request; real parquet = "PAR1". Ranged request downloads
+          # kilobytes, not gigabytes, so the probe is cheap.
+          for p in carriers_details safety changes; do
+            MAG=$(curl -fsSL --max-time 20 -r 0-3 "${BASE}data/${p}.parquet" 2>/dev/null) || {
+              echo "::error::post-deploy probe: ${p}.parquet unreachable at ${BASE}"; exit 1
+            }
+            # curl may render binary; compare via python in one line
+            printf '%s' "$MAG" | python3 -c "import sys; data=sys.stdin.buffer.read(); sys.exit(0 if data[:4]==b'PAR1' else 1)" || {
+              echo "::error::post-deploy probe: ${p}.parquet failed PAR1 magic check (SPA fallback or corruption)"; exit 1
+            }
+            echo "  ✅ ${p}.parquet — PAR1 magic verified (range probe)"
+          done
+          echo "  ✅ post-deploy probe passed: served artifacts are genuine"

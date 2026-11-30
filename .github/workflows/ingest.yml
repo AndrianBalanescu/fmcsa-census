@@ -1,0 +1,313 @@
+name: Smart Polling & FMCSA Freshness Watcher
+
+concurrency:
+  group: ingest-and-r2-publish
+  cancel-in-progress: false
+
+on:
+  schedule:
+    # Ruleaza din ora in ora intre 08:00 AM si 05:00 PM Eastern Time (12:00 - 22:00 UTC)
+    # Luni pana Vineri (cand FMCSA proceseaza si publica noile batch-uri zilnice)
+    - cron: '0 12-22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  cost-gate:
+    name: CI Cost Budget Gate (alert-only)
+    runs-on: ubuntu-latest
+    # ALERT-ONLY, not blocking: a budget breach notifies loudly but must never
+    # stop data refresh — fiscal policy gates nothing here. Compass correction:
+    # "needs: cost-gate" would punish the site's users for operators' spending.
+    steps:
+      - name: Measure trailing-24h Actions minutes against budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The billing API needs user-admin scopes absent here, so we measure
+        # the burn we control: this repo's own workflow runs in the trailing
+        # 24h, estimated from started_at/completed_at (wall minutes per run,
+        # Linux x1). Budget: 240 run-minutes/day (~2/3 of the 2000/month
+        # free-tier share). Sustained exceeds => fail loud BEFORE the free
+        # tier silently converts to an invoice. Debug loops were the most
+        # expensive day on record (Nov 26: 299 min); this gate catches them.
+        run: |
+          BUDGET_MINUTES=240
+          RUNS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" \
+            --paginate --jq '.workflow_runs[] | select(.created_at > (now - 86400 | todateiso8601)) | "\(.id) \(.created_at) \(.conclusion)"' 2>/dev/null || true)
+          if [ -z "$RUNS" ]; then echo "  ✅ no runs in trailing 24h"; exit 0; fi
+          TOTAL=0
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            RID=$(echo "$line" | awk '{print $1}')
+            DUR=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RID}/timing" --jq '.run_duration_ms // 0' 2>/dev/null || echo 0)
+            TOTAL=$((TOTAL + DUR / 60000))
+          done <<EOF
+          $RUNS
+          EOF
+          echo "Trailing-24h Actions minutes: $TOTAL (budget $BUDGET_MINUTES)"
+          if [ "$TOTAL" -gt "$BUDGET_MINUTES" ]; then
+            echo "::warning::CI burn ${TOTAL} min/24h exceeds budget ${BUDGET_MINUTES} — investigate failed-run loops before billing starts (alert-only; refresh continues)."
+            exit 0
+          fi
+          echo "  ✅ within budget"
+
+  check-and-refresh:
+    name: Poll SODA Metadata & Trigger ETL
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install duckdb xlrd==2.0.2
+
+      - name: Restore previous release state and static baseline data
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p data/export
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" \
+            --pattern 'carrier_snapshot.parquet' \
+            --pattern 'carrier_snapshot.parquet.all-status' \
+            --pattern 'changes.parquet' \
+            --pattern 'source_versions.json' \
+            --pattern 'change-feed-meta.json' \
+            --pattern 'carriers_details.parquet' \
+            --pattern 'safety.parquet' \
+            --pattern 'stats-scopes.tar.gz' \
+            --dir data/export --clobber || echo 'No prior data release; first ETL establishes a baseline.'
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" \
+            --pattern 'meta.json' \
+            --dir data/export --clobber \
+          || echo 'No meta.json in the prior release; this run generates it.'
+
+      # Scriptul verifica metadatele (~2KB) in 0.5s. Daca rowsUpdatedAt nu s-a schimbat, iese instant cu status 0 (zero costuri de banda).
+      # Daca guvernul a publicat noul batch zilnic, declanseaza pipeline-ul complet si actualizeaza Parquet-urile.
+      - name: Check SODA Metadata & Run ETL if Fresh
+        id: freshness
+        run: python ingest/pipeline.py --check-freshness
+
+      # Everything below runs ONLY when an FMCSA source actually changed: an
+      # unchanged hourly poll (~1.5 min) must not re-upload ~150 MB of release
+      # assets, re-upload artifacts, or redeploy the site (was ~4,100 min/month
+      # and ~$14/month on the private-repo free tier; gated: ~1,300 min → $0).
+      - name: Run Integrity & Parity Audit
+        id: audit
+        if: steps.freshness.outputs.changed == 'true'
+        env:
+          FMCSA_WEBKEY: ${{ secrets.FMCSA_WEBKEY }}
+        run: |
+          # audit_health.py exits 0 = all green, 2 = "invariants passed,
+          # parity unverified" (FMCSA_WEBKEY secret absent), 1 = real defect.
+          # A missing secret must not silently pass, but it must not block the
+          # data-latest publish forever either: exit 2 proceeds with a loud
+          # ::warning, exit 1 still blocks the release below.
+          rc=0
+          python scripts/audit_health.py || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning title=Parity unverified::audit_health invariants PASSED but live QCMobile parity did not run (FMCSA_WEBKEY secret not set on this repository)."
+            exit 0
+          fi
+          echo "::error::audit_health failed with exit $rc — invariant defect, release blocked."
+          exit "$rc"
+
+      - name: Upload previous snapshot and rolling ledger for next ingest
+        uses: actions/upload-artifact@v4
+        if: steps.freshness.outputs.changed == 'true'
+        with:
+          name: change-feed-state
+          path: |
+            data/export/carrier_snapshot.parquet
+            data/export/carrier_snapshot.parquet.all-status
+            data/export/changes.parquet
+            data/export/source_versions.json
+            data/export/change-feed-meta.json
+          retention-days: 7
+
+      - name: Regenerate EIA diesel benchmark & history (weekly cadence)
+        # Runs on every scheduled ingest regardless of FMCSA change status:
+        # EIA publishes weekly (Mondays), independently of FMCSA's rowsUpdatedAt.
+        # Fails the run loudly on parse drift instead of shipping stale prices.
+        run: |
+          mkdir -p web/public/data
+          python scripts/fuel_price.py
+
+      - name: Stage generated analytics for footer stats
+        if: steps.freshness.outputs.changed == 'true'
+        run: |
+          mkdir -p web/public/data
+          cp data/export/inspection_analytics.json web/public/data/inspection_analytics.json
+
+      - name: Generate compact footer stats artifact
+        # ~0.5KB pulse (inspections + changes count) so page visitors don't
+        # download the 987KB analytics artifact for two footer numbers.
+        if: steps.freshness.outputs.changed == 'true'
+        run: python scripts/footer_stats.py
+
+      - name: Stage static browser data assets
+        if: steps.freshness.outputs.changed == 'true'
+        run: |
+          mkdir -p web/public/data
+          cp data/export/carriers_details.parquet data/export/safety.parquet data/export/changes.parquet data/export/vin_plate_index.parquet web/public/data/
+          cp data/export/change-feed-meta.json web/public/data/change-feed-meta.json
+          cp data/export/meta.json web/public/data/meta.json
+          cp -R data/export/stats web/public/data/stats
+
+      - name: Publish Updated Datasets to GitHub Release
+        id: release
+        uses: softprops/action-gh-release@v2
+        if: steps.freshness.outputs.changed == 'true'
+        with:
+          tag_name: data-latest
+          files: |
+            data/export/carriers_details.parquet
+            data/export/safety.parquet
+            data/export/changes.parquet
+            data/export/vin_plate_index.parquet
+            data/export/source_versions.json
+            data/export/change-feed-meta.json
+            data/export/meta.json
+            data/export/stats-scopes.tar.gz
+            data/export/carrier_snapshot.parquet
+            data/export/carrier_snapshot.parquet.all-status
+            web/public/data/fuel_latest.json
+            web/public/data/fuel_history.json
+            web/public/data/inspection_analytics.json
+            web/public/data/footer_stats.json
+
+      - name: Publish updated datasets to Cloudflare R2
+        if: >-
+          always() && steps.freshness.outcome == 'success' &&
+          (steps.audit.outcome == 'success' || steps.audit.outcome == 'skipped') &&
+          ((steps.freshness.outputs.changed == 'true' && steps.release.outcome == 'success') ||
+           (steps.freshness.outputs.changed != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::R2 publishing is not configured. Add CLOUDFLARE_R2_ACCESS_KEY_ID, CLOUDFLARE_R2_SECRET_ACCESS_KEY, and CLOUDFLARE_ACCOUNT_ID Actions secrets."
+            exit 1
+          fi
+
+          export AWS_EC2_METADATA_DISABLED=true
+          mkdir -p "$RUNNER_TEMP/r2-publish/data"
+          patterns=(
+            carriers_details.parquet safety.parquet changes.parquet vin_plate_index.parquet
+            change-feed-meta.json meta.json stats-scopes.tar.gz inspection_analytics.json
+            fuel_latest.json fuel_history.json footer_stats.json
+          )
+          pattern_args=()
+          for pattern in "${patterns[@]}"; do pattern_args+=(--pattern "$pattern"); done
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" "${pattern_args[@]}" --dir "$RUNNER_TEMP/r2-publish/data" --clobber
+
+          # Fuel is refreshed independently of FMCSA and comes from this run, not the older release copy.
+          cp web/public/data/fuel_latest.json "$RUNNER_TEMP/r2-publish/data/fuel_latest.json"
+          if [ -s web/public/data/fuel_history.json ]; then
+            cp web/public/data/fuel_history.json "$RUNNER_TEMP/r2-publish/data/fuel_history.json"
+          fi
+          tar -xzf "$RUNNER_TEMP/r2-publish/data/stats-scopes.tar.gz" -C "$RUNNER_TEMP/r2-publish/data"
+          rm "$RUNNER_TEMP/r2-publish/data/stats-scopes.tar.gz"
+          for artifact in carriers_details.parquet safety.parquet changes.parquet vin_plate_index.parquet change-feed-meta.json meta.json inspection_analytics.json footer_stats.json stats/index.json fuel_latest.json fuel_history.json; do
+            test -s "$RUNNER_TEMP/r2-publish/data/$artifact" || { echo "::error::Missing required artifact: $artifact"; exit 1; }
+          done
+          python - "$RUNNER_TEMP/r2-publish/data/meta.json" "$RUNNER_TEMP/r2-publish/data" <<'PY'
+          import hashlib, json, pathlib, sys
+          manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+          root = pathlib.Path(sys.argv[2])
+          for key, expected in manifest.get("sha256", {}).items():
+              path = root / f"{key}.parquet"
+              if not path.exists():
+                  continue
+              digest = hashlib.sha256()
+              with path.open("rb") as source:
+                  for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              if digest.hexdigest() != expected:
+                  raise SystemExit(f"Release artifact hash mismatch: {path.name}")
+          print("Release parquet hashes verified against meta.json")
+          PY
+
+          endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          public_meta="$RUNNER_TEMP/r2-publish/public-meta.json"
+          if curl --fail --silent --show-error --retry 2 --retry-delay 2 \
+            "https://pub-366a076ee6bc4251ae69923c1c69c802.r2.dev/data/meta.json?verify=$(date +%s)" \
+            -o "$public_meta"; then
+            dataset_changed=$(python - "$RUNNER_TEMP/r2-publish/data/meta.json" "$public_meta" <<'PY'
+          import json, sys
+          expected = json.load(open(sys.argv[1], encoding="utf-8"))
+          actual = json.load(open(sys.argv[2], encoding="utf-8"))
+          changed = expected.get("generated_at") != actual.get("generated_at") or expected.get("sha256") != actual.get("sha256")
+          print(str(changed).lower())
+          PY
+            )
+          else
+            dataset_changed=true
+          fi
+
+          if [ "$dataset_changed" = true ]; then
+            echo "Public R2 generation differs from the latest validated release; syncing data artifacts."
+            aws s3 sync "$RUNNER_TEMP/r2-publish/data/" "s3://transparentdot/data/" \
+              --endpoint-url "$endpoint" --exclude 'meta.json' --exclude 'fuel_latest.json' --exclude 'fuel_history.json' --no-progress
+            # Manifest is the publication pointer; upload it after all generation objects.
+            aws s3 cp "$RUNNER_TEMP/r2-publish/data/meta.json" "s3://transparentdot/data/meta.json" \
+              --endpoint-url "$endpoint" --content-type application/json --no-progress
+          else
+            echo "Public R2 already serves this dataset generation; skipping the large-file sync."
+          fi
+
+          # EIA has an independent weekly cadence and must publish even when FMCSA did not change.
+          aws s3 cp "$RUNNER_TEMP/r2-publish/data/fuel_latest.json" "s3://transparentdot/data/fuel_latest.json" \
+            --endpoint-url "$endpoint" --content-type application/json --no-progress
+          aws s3 cp "$RUNNER_TEMP/r2-publish/data/fuel_history.json" "s3://transparentdot/data/fuel_history.json" \
+            --endpoint-url "$endpoint" --content-type application/json --no-progress
+
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 \
+            "https://pub-366a076ee6bc4251ae69923c1c69c802.r2.dev/data/meta.json?verify=$(date +%s)" \
+            -o "$RUNNER_TEMP/r2-publish/served-meta.json"
+          for parquet in carriers_details safety changes vin_plate_index; do
+            curl --fail --silent --show-error --retry 2 --retry-delay 2 -r 0-3 \\
+              "https://pub-366a076ee6bc4251ae69923c1c69c802.r2.dev/data/${parquet}.parquet?verify=$(date +%s)" \\
+              -o "$RUNNER_TEMP/r2-publish/${parquet}.magic"
+            python - "$RUNNER_TEMP/r2-publish/${parquet}.magic" "$parquet" <<'PY'
+          import pathlib, sys
+          if pathlib.Path(sys.argv[1]).read_bytes() != b"PAR1":
+              raise SystemExit(f"Public R2 range probe failed: {sys.argv[2]}.parquet")
+          print(f"Public range probe verified: {sys.argv[2]}.parquet")
+          PY
+          done
+          python - "$RUNNER_TEMP/r2-publish/data/meta.json" "$RUNNER_TEMP/r2-publish/served-meta.json" <<'PY'
+          import json, sys
+          expected = json.load(open(sys.argv[1], encoding="utf-8"))
+          actual = json.load(open(sys.argv[2], encoding="utf-8"))
+          if actual.get("generated_at") != expected.get("generated_at") or actual.get("sha256") != expected.get("sha256"):
+              raise SystemExit("Published R2 manifest does not match the release manifest")
+          print(f"R2 manifest verified: {actual['generated_at']}")
+          PY
+
+      - name: Deploy static site to GitHub Pages on ingest updates
+        if: steps.freshness.outputs.changed == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              ref: context.ref.replace('refs/heads/', '')
+            })

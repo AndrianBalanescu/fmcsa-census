@@ -1,0 +1,77 @@
+# data & artifacts
+data/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.csv
+!registry/**/*.csv
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# rust
+target/
+src-tauri/target/
+src-tauri/gen/
+Cargo.lock
+
+# local derived-artifact validation staging
+.insights-staging/
+
+# internal research & benchmarks (private to team)
+.wrangler
+research/
+docs/personal/
+
+# node
+node_modules/
+dist/
+.output/
+.nuxt/
+
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# debates & session artifacts (not part of the product)
+DEBATE_*.md
+DEBATE_*.json
+SESSION_RAW.md
+debate-*.log
+.audit_meta/
+keys/
+
+site/
+
+*.log
+
+# Internal working artifacts must never be committed.
+#
+# IMPORTANT — the privacy story, stated honestly:
+# This platform publishes public-record FMCSA data BY DESIGN. The shipped
+# artifacts in web/public/data/ (and the data-latest release) contain carrier
+# legal names, physical addresses, phone numbers and contact emails exactly as
+# FMCSA publishes them; the app's whole purpose is to let anyone query them.
+# "insight_phone_key" / "insight_email_key" / "insight_address_key" are NOT
+# anonymised — they are normalised join keys (see ingest/carrier_insights.py)
+# used for the shared-identifier drill-down, and they carry the same raw values
+# as the adjacent phone/email/street columns.
+#
+# What is excluded here is the *forensic working layer* — evidence bundles,
+# graph exports, suppression lists and indexnow pings — because those assemble
+# derived per-entity judgements that the raw records do not contain. The code
+# that makes them is public; those intermediate judgements are not.
+registry/evidence/
+registry/graph/
+registry/suppression/
+registry/indexnow/
+registry/evidence-1-*.json
+# Manifests ARE tracked on purpose: they are the lineage layer. Each is a few KB
+# of hashes, row counts and timestamps - no personal data. git log on this
+# directory is the public record of every ingest run.
+
+# person-case dossiers & counsel correspondence — local only, never published
+private/

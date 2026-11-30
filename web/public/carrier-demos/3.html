@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ORBIT — Carrier View (Demo)</title>
+<!--
+  ORBIT demo — web/public/carrier-demos/3.html
+  Standalone, zero external dependencies. All records below are FICTIONAL,
+  explicitly labeled illustrative. Absent safety ratings render as neutral
+  "NOT ON FILE" tokens (no color verdict, no risk score). Filed power units
+  and historical VIN observations are kept in separate, clearly labeled
+  sections per the data-integrity rules in AGENTS.md / docs/DATA_INTEGRITY.md.
+-->
+<style>
+.cockpit>*{min-width:0}
+.idbox{max-width:100%;flex-wrap:wrap;overflow-wrap:anywhere}
+.idbox .val{min-width:0;overflow-wrap:anywhere}
+.contactline>*{min-width:0;overflow-wrap:anywhere}
+.pinrow .pn{min-width:0;overflow-wrap:anywhere}
+.unpin{min-width:28px;min-height:28px}
+@media(max-width:600px){.navlinks{flex-wrap:wrap}.vinpanel{overflow-x:auto}.tabs{overflow-x:auto}.dos-actions{position:static;margin-top:12px}}
+  :root{
+    --bg:#070716;
+    --bg2:#0c0c24;
+    --ink:#e9e9f8;
+    --ink-dim:#9a9ac4;
+    --ink-faint:#a3a3ca;
+    --violet:#8b5cf6;
+    --violet-hot:#b78bff;
+    --violet-deep:#4c1d95;
+    --ice:#8fd6ff;
+    --ice-dim:#91c7e8;
+    --amber:#f0c674;
+    --line:rgba(139,92,246,.18);
+    --line-soft:rgba(143,214,255,.10);
+    --glass:rgba(139,92,246,.055);
+    --glass2:rgba(143,214,255,.045);
+    --radius:14px;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --pad-row:14px;
+    --pad-card:16px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:var(--sans);
+    background:
+      radial-gradient(1200px 700px at 85% -10%, rgba(76,29,149,.35), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgba(90,167,214,.12), transparent 55%),
+      linear-gradient(180deg,var(--bg) 0%,var(--bg2) 100%);
+    color:var(--ink);
+    min-height:100vh;
+    letter-spacing:.01em;
+  }
+  body.comfortable{--pad-row:19px;--pad-card:19px}
+
+  /* ---------- geometric SVG backdrop ---------- */
+  .bg-svg{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.55}
+  .bg-svg circle.orbit-ring{fill:none;stroke:rgba(139,92,246,.10);stroke-width:1}
+  .bg-svg circle.orbit-ring.ice{stroke:rgba(143,214,255,.08)}
+
+  /* ---------- focus ---------- */
+  :focus-visible{outline:2px solid var(--ice);outline-offset:2px;border-radius:4px}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  /* ---------- header ---------- */
+  header.top{
+    position:relative;z-index:2;
+    display:flex;flex-wrap:wrap;align-items:center;gap:12px;
+    padding:14px 20px;
+    border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg,rgba(76,29,149,.28),rgba(76,29,149,.05));
+    backdrop-filter:blur(8px);
+  }
+  .brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+  .brand h1{font-size:15px;font-weight:700;letter-spacing:.22em;text-transform:uppercase}
+  .brand h1 em{font-style:normal;color:var(--violet-hot)}
+  .brand .sub{font-size:11px;color:var(--ink-faint);letter-spacing:.14em;text-transform:uppercase}
+  .demo-badge{
+    display:inline-flex;align-items:center;gap:7px;
+    font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--amber);
+    border:1px solid rgba(240,198,116,.4);
+    background:rgba(240,198,116,.07);
+    padding:5px 10px;border-radius:999px;
+  }
+  .demo-badge svg{flex:none}
+  .demo-note{font-size:11px;color:var(--ink-dim)}
+  .navlinks{display:flex;gap:6px;align-items:center}
+  .navlinks a{
+    font-size:11px;font-family:var(--mono);color:var(--ice-dim);
+    text-decoration:none;padding:7px 10px;border:1px solid var(--line-soft);
+    border-radius:8px;transition:.15s;
+  }
+  .navlinks a[aria-current="page"]{color:var(--violet-hot);border-color:var(--line);background:var(--glass)}
+  .navlinks a:hover{color:var(--ink);border-color:var(--line)}
+
+  .ctl{
+    appearance:none;border:1px solid var(--line);background:var(--glass);
+    color:var(--ink);border-radius:9px;cursor:pointer;
+    font:inherit;font-size:12px;padding:8px 12px;
+    display:inline-flex;align-items:center;gap:7px;
+    min-height:36px;transition:.15s;
+  }
+  .ctl:hover{border-color:var(--violet);color:var(--violet-hot)}
+  .ctl.ice:hover{border-color:var(--ice-dim);color:var(--ice)}
+  .ctl[aria-pressed="true"]{background:var(--violet-deep);border-color:var(--violet);color:#fff}
+
+  /* ---------- layout shell ---------- */
+  .cockpit{
+    position:relative;z-index:1;
+    display:grid;
+    grid-template-columns:318px minmax(0,1fr) 320px;
+    grid-template-areas:ribbon dossier widgets;
+    gap:14px;
+    padding:16px 20px 40px;
+    max-width:1720px;margin:0 auto;
+    align-items:start;
+  }
+
+  .panel{
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    background:linear-gradient(180deg,var(--glass),var(--glass2));
+    backdrop-filter:blur(10px);
+    box-shadow:0 10px 40px rgba(0,0,10,.45), inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .panel-head{
+    display:flex;align-items:center;gap:8px;
+    padding:10px var(--pad-card);
+    border-bottom:1px solid var(--line-soft);
+    font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--ink-dim);
+  }
+  .panel-head .dotpulse{width:7px;height:7px;border-radius:50%;background:var(--violet);box-shadow:0 0 8px var(--violet);flex:none}
+  .panel-head .count{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--ice-dim);letter-spacing:0}
+
+  /* ---------- ribbon ---------- */
+  .ribbon{grid-area:ribbon;position:sticky;top:12px;max-height:calc(100vh - 24px);display:flex;flex-direction:column}
+  .ribbon .panel-head{flex: none}
+  .searchwrap{padding:10px var(--pad-card);border-bottom:1px solid var(--line-soft)}
+  .searchwrap input{
+    width:100%;background:rgba(7,7,22,.6);border:1px solid var(--line-soft);
+    border-radius:9px;color:var(--ink);font-family:var(--mono);font-size:12.5px;
+    padding:9px 12px 9px 32px;min-height:40px;transition:.15s;
+  }
+  .searchwrap input::placeholder{color:var(--ink-faint)}
+  .searchwrap input:focus{border-color:var(--ice-dim);outline:none}
+  .searchwrap{position:relative}
+  .searchwrap svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);opacity:.5}
+  #searchClear{position:absolute;right:8px;top:calc(50% + 5px);transform:translateY(-50%);
+    appearance:none;background:none;border:0;color:var(--ink-faint);cursor:pointer;
+    font-size:15px;padding:6px;line-height:1;border-radius:6px;display:none}
+  #searchClear:hover{color:var(--ink)}
+  #searchClear.on{display:block}
+  .ribbon-list{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px;scrollbar-width:thin;scrollbar-color:var(--violet-deep) transparent}
+  .ribbon-list::-webkit-scrollbar{width:8px}
+  .ribbon-list::-webkit-scrollbar-thumb{background:var(--violet-deep);border-radius:8px}
+
+  /* carrier ribbon rows — horizontal strips */
+  .c-row{
+    position:relative;display:grid;
+    grid-template-columns:auto 1fr auto;
+    grid-template-rows:auto auto;
+    gap:2px 10px;align-items:center;
+    width:100%;text-align:left;font:inherit;color:var(--ink);
+    background:transparent;border:1px solid transparent;
+    border-radius:11px;padding:var(--pad-row) 12px;
+    cursor:pointer;transition:.13s;margin-bottom:6px;
+  }
+  .c-row:hover{background:rgba(139,92,246,.09)}
+  .c-row .orbitdot{grid-row:1 / 3;align-self:center}
+  .c-row .meta{grid-row:1 / 3;align-self:center;text-align:right;display:flex;flex-direction:column;gap:3px}
+  .c-row .nm{font-size:13px;font-weight:650;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .c-row .nm span{color:var(--ink-faint);font-weight:500}
+  .c-row .kx{font-family:var(--mono);font-size:11px;color:var(--ice-dim);display:flex;gap:8px;flex-wrap:wrap}
+  .c-row .kx b{color:var(--ink-dim);font-weight:600}
+  .c-row .chip{
+    font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+    border:1px solid var(--line-soft);border-radius:6px;padding:3px 6px;color:var(--ice-dim);
+  }
+  .c-row .chip.nof{color:var(--ink-faint);border-style:dashed}
+  .c-row[aria-selected="true"]{
+    background:linear-gradient(90deg,rgba(139,92,246,.16),rgba(139,92,246,.04));
+    border-color:var(--violet);
+  }
+  .c-row[aria-selected="true"]::before{
+    content:"";position:absolute;left:-4px;top:16%;bottom:16%;width:3px;border-radius:3px;
+    background:linear-gradient(180deg,var(--violet-hot),var(--ice));box-shadow:0 0 10px var(--violet);
+  }
+  .c-row .orbitdot .halo{transition:.15s}
+  .c-row[aria-selected="true"] .orbitdot .halo{filter:drop-shadow(0 0 4px var(--violet-hot)) saturate(1.4)}
+  .ribbon .empty{padding:22px 14px;color:var(--ink-faint);font-size:12px;text-align:center;font-family:var(--mono)}
+
+  /* ---------- dossier ---------- */
+  .dossier{grid-area:dossier;min-width:0;overflow:hidden}
+  .dos-hero{
+    position:relative;padding:18px var(--pad-card) 14px;
+    border-bottom:1px solid var(--line-soft);
+    background:
+      radial-gradient(430px 150px at 78% -20%, rgba(139,92,246,.22), transparent 70%),
+      radial-gradient(280px 120px at 5% 120%, rgba(143,214,255,.10), transparent 70%);
+  }
+  .dos-hero .tagline{
+    display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:9px;
+    font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ice-dim);
+  }
+  .dos-hero h2{font-size:22px;font-weight:750;letter-spacing:.01em;line-height:1.15}
+  .dos-hero h2 small{font-size:12.5px;font-weight:500;color:var(--ink-dim);margin-left:8px}
+  .dos-hero .idrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+  .idbox{
+    display:inline-flex;align-items:center;gap:9px;
+    border:1px solid var(--line);border-radius:10px;padding:7px 10px;
+    font-family:var(--mono);font-size:12px;color:var(--ink);
+    background:rgba(7,7,22,.45);min-height:36px;
+  }
+  .idbox .lbl{color:var(--ink-faint);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+  .idbox .val{color:var(--ice)}
+  .idbox.missing .val{color:var(--ink-faint);font-style:italic}
+  .iconbtn{
+    appearance:none;border:1px solid var(--line-soft);background:rgba(7,7,22,.5);
+    color:var(--ink-dim);border-radius:8px;cursor:pointer;padding:8px;
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    min-width:36px;min-height:36px;transition:.15s;font-size:11px;
+  }
+  .iconbtn:hover{border-color:var(--violet);color:var(--violet-hot)}
+  .iconbtn.pinned{border-color:var(--violet);color:var(--violet-hot);background:var(--violet-deep)}
+  .dos-actions{position:absolute;top:14px;right:14px;display:flex;gap:8px}
+
+  /* tabs */
+  .tabs{display:flex;gap:2px;padding:0 var(--pad-card);border-bottom:1px solid var(--line-soft);background:rgba(7,7,22,.35)}
+  .tab{
+    appearance:none;background:none;border:0;border-bottom:2px solid transparent;
+    color:var(--ink-dim);font:inherit;font-size:12.5px;font-weight:600;letter-spacing:.05em;
+    padding:12px 16px;cursor:pointer;transition:.13s;display:inline-flex;gap:8px;align-items:center;
+    min-height:44px;
+  }
+  .tab:hover{color:var(--ink)}
+  .tab[aria-selected="true"]{color:var(--violet-hot);border-bottom-color:var(--violet)}
+  .tab .tick{font-family:var(--mono);font-size:11px;color:var(--ink-faint);letter-spacing:0}
+
+  .tabpanel{padding:var(--pad-card);display:none}
+  .tabpanel.on{display:block;animation:fadein .18s ease}
+  @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+  /* identity */
+  .idgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:10px}
+  .field{
+    border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;
+    background:rgba(7,7,22,.35);
+  }
+  .field .k{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:5px;font-weight:700}
+  .field .v{font-size:13px;font-family:var(--mono);color:var(--ink);word-break:break-word}
+  .field .v.ice{color:var(--ice)}
+  .field .v.dim{color:var(--ink-faint);font-style:italic}
+  .band{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--glass)}
+  .band h3{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--ice-dim);margin-bottom:9px;display:flex;align-items:center;gap:8px}
+  .authmatrix{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+  .authcell{border:1px solid var(--line-soft);border-radius:9px;padding:9px 11px;background:rgba(7,7,22,.4)}
+  .authcell .an{font-size:11.5px;font-weight:650;color:var(--ink)}
+  .authcell .as{font-family:var(--mono);font-size:11px;margin-top:3px;color:var(--ice-dim)}
+  .authcell.none .as{color:var(--ink-faint);font-style:italic}
+
+  /* equipment: filed vs observations */
+  .sec-label{
+    display:flex;align-items:center;gap:10px;margin:4px 0 10px;
+    font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
+  }
+  .sec-label.a{color:var(--violet-hot)}
+  .sec-label.b{color:var(--ice-dim)}
+  .sec-label .note{font-weight:500;letter-spacing:.03em;text-transform:none;color:var(--ink-faint);font-size:11px;margin-left:auto;text-align:right}
+  .eqgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:6px}
+  .eqcard{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:linear-gradient(180deg,rgba(139,92,246,.10),rgba(139,92,246,.02));position:relative;overflow:hidden}
+  .eqcard::after{content:"";position:absolute;right:-18px;top:-18px;width:56px;height:56px;border-radius:50%;border:1px solid var(--line-soft)}
+  .eqcard .n{font-size:24px;font-weight:750;font-family:var(--mono);color:var(--violet-hot);line-height:1;margin-bottom:6px}
+  .eqcard .t{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-dim)}
+  .divider-vin{border:0;border-top:1px dashed var(--line-soft);margin:16px 0}
+  .vinpanel{border:1px solid var(--line-soft);border-radius:11px;padding:13px 14px;background:rgba(143,214,255,.03)}
+  .vinpanel .disclaimer{font-size:11px;color:var(--ink-dim);margin-bottom:10px;line-height:1.5}
+  .table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11.5px}
+  .table th{text-align:left;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-faint);padding:6px 8px;border-bottom:1px solid var(--line-soft);font-weight:700}
+  .table td{padding:8px;border-bottom:1px solid rgba(139,92,246,.06);color:var(--ink-dim)}
+  .table td:first-child{color:var(--ice)}
+  .table tr:last-child td{border-bottom:0}
+
+  /* evidence tab */
+  .ev-list{display:flex;flex-direction:column;gap:8px}
+  .ev-item{
+    display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;
+    border:1px solid var(--line-soft);border-radius:11px;padding:11px 13px;
+    background:rgba(7,7,22,.35);transition:.13s;
+  }
+  .ev-item:hover{border-color:var(--line)}
+  .ev-item .et{font-size:13px;font-weight:650}
+  .ev-item .em{font-family:var(--mono);font-size:11px;color:var(--ink-faint);margin-top:3px;display:flex;gap:10px;flex-wrap:wrap}
+  .open-sheet{min-width:92px;justify-content:center}
+
+  /* ---------- widgets column ---------- */
+  .widgets{grid-area:widgets;display:flex;flex-direction:column;gap:14px;position:sticky;top:12px}
+  .widget{padding-bottom:var(--pad-card)}
+  .widget .wbody{padding:12px var(--pad-card) 0}
+  .w-orbit{display:flex;justify-content:center;padding:6px 0 2px}
+  .w-orbit svg{max-width:100%}
+  .w-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .wstat{border:1px solid var(--line-soft);border-radius:9px;padding:9px 11px;background:rgba(7,7,22,.4)}
+  .wstat .n{font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ice);line-height:1}
+  .wstat .t{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-faint);margin-top:4px}
+  .wstat.v .n{color:var(--violet-hot)}
+
+  .neutral-note{
+    border:1px dashed var(--line-soft);border-radius:9px;padding:10px 12px;
+    font-size:11.5px;color:var(--ink-dim);line-height:1.55;background:rgba(7,7,22,.3);
+  }
+  .neutral-note b{color:var(--ink);font-weight:650}
+  .neutral-note .notf{
+    display:inline-block;font-family:var(--mono);font-size:11px;letter-spacing:.1em;
+    border:1px solid var(--line-soft);border-style:dashed;border-radius:5px;
+    padding:2px 6px;margin:0 2px;color:var(--ink-faint);
+  }
+
+  .pinlist{display:flex;flex-direction:column;gap:6px}
+  .pinlist .pinrow{
+    display:flex;align-items:center;gap:8px;border:1px solid var(--line-soft);
+    border-radius:8px;padding:7px 10px;font-size:12px;background:rgba(7,7,22,.35);
+  }
+  .pinlist .pinrow .pn{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pinlist .pinrow .unpin{appearance:none;background:none;border:0;color:var(--ink-faint);cursor:pointer;padding:6px;border-radius:6px;font-size:13px;line-height:1;min-width:30px;min-height:30px}
+  .pinlist .pinrow .unpin:hover{color:var(--amber)}
+  .pinlist .none{font-size:11.5px;color:var(--ink-faint);font-style:italic;padding:4px 0}
+
+  .contactline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11.5px;padding:6px 0;border-bottom:1px solid rgba(139,92,246,.07)}
+  .contactline:last-child{border-bottom:0}
+  .contactline .ck{color:var(--ink-faint);font-size:11px;letter-spacing:.1em;text-transform:uppercase;width:52px;flex:none}
+  .contactline .cv{color:var(--ice);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .contactline .cv.dim{color:var(--ink-faint);font-style:italic}
+  .contactline .iconbtn{min-width:30px;min-height:30px;padding:5px}
+
+  /* ---------- tooltips ---------- */
+  .tip{position:relative}
+  .tip::after{
+    content:attr(data-tip);
+    position:absolute;bottom:calc(100% + 7px);right:0;z-index:60;
+    background:#12122e;color:var(--ink);border:1px solid var(--line);
+    font-size:11px;font-family:var(--sans);letter-spacing:.02em;line-height:1.4;
+    padding:7px 10px;border-radius:8px;white-space:nowrap;max-width:300px;
+    box-shadow:0 8px 24px rgba(0,0,10,.6);
+    opacity:0;transform:translateY(3px);pointer-events:none;transition:.12s;
+  }
+  .tip:hover::after,.tip:focus-visible::after{opacity:1;transform:none}
+  .tip-below::after{bottom:auto;top:calc(100% + 7px);right:auto;left:0}
+
+  /* ---------- toast ---------- */
+  .toast{
+    position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);
+    z-index:200;background:#15153a;border:1px solid var(--line);border-radius:10px;
+    color:var(--ink);font-size:12px;padding:11px 16px;display:flex;gap:9px;align-items:center;
+    box-shadow:0 12px 40px rgba(0,0,10,.7);opacity:0;pointer-events:none;transition:.2s;
+    max-width:min(88vw,460px);
+  }
+  .toast.show{opacity:1;transform:translateX(-50%)}
+  .toast.err{border-color:var(--amber);color:var(--amber)}
+  .toast .tk{font-family:var(--mono)}
+
+  /* ---------- evidence sheet modal ---------- */
+  .sheet-wrap{
+    position:fixed;inset:0;z-index:150;display:none;
+    background:rgba(4,4,14,.7);backdrop-filter:blur(6px);
+  }
+  .sheet-wrap.open{display:flex;align-items:flex-end;justify-content:center;animation:fadein .15s}
+  @media(min-width:700px){.sheet-wrap.open{align-items:center}}
+  .sheet{
+    width:min(720px,94vw);max-height:88vh;overflow-y:auto;
+    border:1px solid var(--line);border-radius:16px 16px 8px 8px;
+    background:linear-gradient(180deg,#13132e,#0b0b20);
+    box-shadow:0 30px 90px rgba(0,0,10,.8);
+  }
+  @media(min-width:700px){.sheet{border-radius:16px}}
+  .sheet-head{
+    position:sticky;top:0;display:flex;align-items:center;gap:10px;
+    padding:14px 18px;background:#13132ee6;border-bottom:1px solid var(--line-soft);
+    font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--ice-dim);
+    z-index:2;
+  }
+  .sheet-head .close{margin-left:auto;position:relative}
+  .sheet-head .close::after{content:"esc"}
+  .sheet-body{padding:18px}
+  .sheet-body h3{font-size:17px;margin-bottom:4px}
+  .sheet-body .em{font-family:var(--mono);font-size:11px;color:var(--ink-faint);margin-bottom:14px}
+  .sheet-body p{font-size:13px;line-height:1.65;color:var(--ink-dim);margin-bottom:12px}
+  .sheet-body p b{color:var(--ink)}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:12px 0}
+  .sheet .demo-note2{
+    border:1px dashed rgba(240,198,116,.35);border-radius:9px;padding:9px 11px;
+    font-size:11px;color:var(--amber);background:rgba(240,198,116,.05);margin-top:8px;
+  }
+
+  /* ---------- responsive ---------- */
+  @media(max-width:1180px){
+    .cockpit{grid-template-columns:300px minmax(0,1fr);grid-template-areas:"ribbon dossier" "ribbon widgets"}
+    .widgets{position:static;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+  }
+  @media(max-width:860px){
+    .cockpit{grid-template-columns:minmax(0,1fr);grid-template-areas:"ribbon" "dossier" "widgets";padding:12px 12px 56px}
+    .ribbon{position:static;max-height:46vh}
+    .demo-note{display:none}
+  }
+  @media(max-width:390px){
+    header.top{padding:11px 12px;gap:8px}
+    .brand h1{font-size:13px}
+    .navlinks a{padding:8px 8px}
+    .dos-hero h2{font-size:18px}
+    .dos-hero h2 small{display:block;margin:4px 0 0}
+    .dos-actions{position:static;margin-top:12px}
+    .dos-hero{display:flex;flex-direction:column}
+    .tabs{overflow-x:auto}
+    .tab{white-space:nowrap;padding:12px 12px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body class="compact">
+
+<!-- geometric backdrop -->
+<svg class="bg-svg" width="100%" height="100%" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <g>
+    <circle class="orbit-ring" cx="1180" cy="120" r="180"/>
+    <circle class="orbit-ring ice" cx="1180" cy="120" r="260"/>
+    <circle class="orbit-ring ice" cx="1180" cy="120" r="340"/>
+    <circle class="orbit-ring" cx="80" cy="820" r="200"/>
+    <circle class="orbit-ring ice" cx="80" cy="820" r="290"/>
+    <circle cx="1180" cy="-40" r="2.5" fill="rgba(183,139,255,.5)"/>
+    <circle cx="1350" cy="260" r="2" fill="rgba(143,214,255,.4)"/>
+    <circle cx="255" cy="660" r="2" fill="rgba(183,139,255,.35)"/>
+    <circle cx="150" cy="620" r="1.8" fill="rgba(143,214,255,.3)"/>
+    <!-- faint vector grid -->
+    <path d="M0 90 H1440 M0 90 V0" stroke="none"/>
+  </g>
+</svg>
+
+<header class="top">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+      <circle cx="15" cy="15" r="13.5" fill="none" stroke="#8b5cf6" stroke-width="1.4"/>
+      <ellipse cx="15" cy="15" rx="13.5" ry="5.5" fill="none" stroke="#8fd6ff" stroke-width="1" transform="rotate(-24 15 15)"/>
+      <circle cx="15" cy="15" r="3.4" fill="#b78bff"/>
+      <circle cx="24.5" cy="9.4" r="1.7" fill="#8fd6ff"/>
+    </svg>
+    <div>
+      <h1>ORBIT <em>/ CARRIER VIEW</em></h1>
+      <div class="sub">modular cockpit · demo build</div>
+    </div>
+  </div>
+  <span class="demo-badge" id="demoBadge">
+    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.4" fill="none" stroke="currentColor"/><path d="M6 3.4v3.4M6 8.4v.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+    Illustrative demo data
+  </span>
+  <span class="demo-note">Not live federal data · not verified · fictional records</span>
+  <nav class="navlinks" aria-label="Demo navigation">
+    <a href="1.html">1 · TERMINAL</a>
+    <a href="2.html">2 · IVORY</a>
+    <a href="3.html" aria-current="page">3 · ORBIT</a>
+    <a href="index.html">MAIN</a>
+  </nav>
+</header>
+
+<div class="cockpit">
+
+  <!-- ===================== RIBBON ===================== -->
+  <section class="ribbon" aria-labelledby="ribbonTitle">
+    <div class="panel-head" id="ribbonTitle"><span class="dotpulse"></span> Carrier ribbon
+      <span class="count" id="ribbonCount"></span>
+      <button class="ctl ice tip tip-below" id="densityBtn" data-tip="Toggle row density: compact or comfortable reading" aria-pressed="false" style="margin-left:8px;padding:5px 9px;min-height:30px">⇕ Density</button>
+    </div>
+    <div class="searchwrap">
+      <label class="sr-only" for="search">Search fictional carriers</label>
+      <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.4 9.4 13 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      <input id="search" type="search" placeholder="name · usdot · state…" autocomplete="off" spellcheck="false">
+      <button id="searchClear" class="tip tip-below" data-tip="Clear search" aria-label="Clear search">×</button>
+    </div>
+    <div class="ribbon-list" id="ribbonList" role="listbox" aria-label="Fictional carrier rows /w illustrative demo data"></div>
+  </section>
+
+  <!-- ===================== DOSSIER ===================== -->
+  <section class="dossier" aria-labelledby="dosName">
+    <div class="dos-hero">
+      <div class="tagline">
+        <span class="chip" id="heroChip" style="border:1px solid var(--line-soft);border-radius:6px;padding:3px 7px"></span>
+        <span id="heroLoc"></span>
+        <span>·</span><span>DEMO SNAPSHOT</span>
+      </div>
+      <h2 id="dosName"></h2>
+      <div class="idrow" id="idRow"></div>
+      <div class="dos-actions">
+        <button class="iconbtn tip" id="copyBtn" data-tip="Copy USDOT identifier to clipboard">
+          <svg width="14" height="14" viewBox="0 0 15 15" fill="none" aria-hidden="true"><rect x="4.5" y="4.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.2"/><path d="M10.5 4.5V3.3A1.3 1.3 0 0 0 9.2 2H3.3A1.3 1.3 0 0 0 2 3.3v5.9a1.3 1.3 0 0 0 1.3 1.3h1.2" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button class="iconbtn tip" id="pinBtn" data-tip="Pin carrier to local pin tray (demo-local only)">
+          <svg width="14" height="14" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="M7.5 1.5v6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M4.5 7.5h6l1.6 3.4H2.9L4.5 7.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M7.5 10.9v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span>Pin</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Dossier sections">
+      <button class="tab" role="tab" id="tab-identity" aria-controls="panel-identity" aria-selected="true">Identity <span class="tick">01</span></button>
+      <button class="tab" role="tab" id="tab-equipment" aria-controls="panel-equipment" aria-selected="false">Equipment <span class="tick">02</span></button>
+      <button class="tab" role="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected="false">Evidence <span class="tick">03</span></button>
+    </div>
+
+    <div class="tabpanel on" id="panel-identity" role="tabpanel" aria-labelledby="tab-identity" tabindex="0">
+      <div class="idgrid" id="identityGrid"></div>
+      <div class="band">
+        <h3><svg width="12" height="12" viewBox="0 0 13 13" aria-hidden="true"><path d="M6.5 1 12 3v4c0 3-2.4 4.6-5.5 5.4C3.4 11.6 1 10 1 7V3l5.5-2Z" fill="none" stroke="currentColor" stroke-width="1.1"/></svg> Operating authority — filing status (demo)</h3>
+        <div class="authmatrix" id="authMatrix"></div>
+      </div>
+      <div class="band" style="border-color:var(--line-soft);background:rgba(143,214,255,.03)">
+        <h3 style="color:var(--ink-faint)">ⓘ what this demo does NOT claim</h3>
+        <p style="font-size:11.5px;line-height:1.6;color:var(--ink-dim)">
+          Everything here is <b style="color:var(--amber)">fictional illustrative data</b> typed for a design demo — no live
+          federal source was queried, nothing is verified, and no carrier named here exists.
+          Missing values are rendered neutrally as <span class="notf" style="font-family:var(--mono);font-size:11px;border:1px dashed var(--line-soft);border-radius:4px;padding:1px 5px">NOT ON FILE</span>,
+          never as negatives, and there is deliberately <b>no risk score</b>.
+        </p>
+      </div>
+    </div>
+
+    <div class="tabpanel" id="panel-equipment" role="tabpanel" aria-labelledby="tab-equipment" tabindex="0">
+      <div class="sec-label a">Filed power units
+        <span class="note">self-reported registration filing · demo</span>
+      </div>
+      <div class="eqgrid" id="filedGrid"></div>
+      <hr class="divider-vin">
+      <div class="sec-label b">Historical VIN inspection observations
+        <span class="note">separate source · not ownership proof</span>
+      </div>
+      <div class="vinpanel">
+        <p class="disclaimer">A historical VIN-to-carrier inspection link is an observation recorded at that past event.
+        It does <b style="color:var(--ink)">not</b> establish current ownership, present operating authority, employment,
+        or the identity of a driver at any dock. Kept deliberately separate from filed fleet counts (demo data).</p>
+        <table class="table" id="vinTable"><thead>
+          <tr><th scope="col">VIN (truncated, fictional)</th><th scope="col">Observed</th><th scope="col">Type</th><th scope="col">Result token</th></tr>
+        </thead><tbody></tbody></table>
+      </div>
+    </div>
+
+    <div class="tabpanel" id="panel-evidence" role="tabpanel" aria-labelledby="tab-evidence" aria-selected="false" tabindex="0">
+      <div class="ev-list" id="evList"></div>
+      <p style="margin-top:12px;font-size:11px;color:var(--ink-faint);line-height:1.6">
+        Evidence items are fictional samples for layout. In the real product an evidence sheet
+        carries source, vintage, and a reproducible query — never a verdict.
+      </p>
+    </div>
+  </section>
+
+  <!-- ===================== WIDGET MATRIX ===================== -->
+  <aside class="widgets" aria-label="Widget matrix">
+    <section class="widget" aria-labelledby="w1t">
+      <div class="panel" style="background:none;border:0;box-shadow:none">
+        <div class="panel panel-head" style="border:1px solid var(--line);border-bottom:0;border-radius:14px 14px 0 0;background:var(--glass)">
+          <span class="dotpulse"></span><span id="w1t">Orbital snapshot</span><span class="count">local demo</span>
+        </div>
+        <div class="panel" style="border-radius:0 0 14px 14px;border-top:0">
+          <div class="wbody">
+            <div class="w-orbit" id="orbitWidget" aria-hidden="true"></div>
+            <div class="w-stats" id="orbitStats"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="widget" aria-labelledby="w2t">
+      <div class="panel">
+        <div class="panel-head"><span class="dotpulse" style="background:var(--ice);box-shadow:0 0 8px var(--ice)"></span><span id="w2t">Rating — neutral</span><span class="count">no score</span></div>
+        <div class="wbody"><div class="neutral-note" id="ratingNote"></div></div>
+      </div>
+    </section>
+
+    <section class="widget" aria-labelledby="w3t">
+      <div class="panel">
+        <div class="panel-head"><span class="dotpulse"></span><span id="w3t">Pin tray</span><span class="count" id="pinCount">0</span></div>
+        <div class="wbody"><div class="pinlist" id="pinList"></div></div>
+      </div>
+    </section>
+
+    <section class="widget" aria-labelledby="w4t">
+      <div class="panel">
+        <div class="panel-head"><span class="dotpulse" style="background:var(--ice);box-shadow:0 0 8px var(--ice)"></span><span id="w4t">Contact channels</span></div>
+        <div class="wbody" id="contactBody"></div>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<!-- ===================== EVIDENCE SHEET ===================== -->
+<div class="sheet-wrap" id="sheetWrap" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+  <div class="sheet">
+    <div class="sheet-head">
+      <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2h8l2 2v8H2V2Z" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M4.5 6h5M4.5 8.5h5M4.5 11h3" stroke="currentColor" stroke-width="1"/></svg>
+      Evidence sheet · demo
+      <button class="iconbtn close" id="sheetClose" aria-label="Close evidence sheet">✕</button>
+    </div>
+    <div class="sheet-body" id="sheetBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span></div>
+
+<script>
+"use strict";
+/* ============================================================
+   ORBIT demo — fictional carriers only. Nothing is live.
+   ============================================================ */
+const NOT = "NOT ON FILE";
+
+const CARRIERS = [
+  {
+    dot:"D-410822", mc:"MC-118842", name:"Asterline Freight Collective", dba:"Asterline",
+    city:"Elyria", state:"OH", status:"A",
+    email:"dispatch@asterline-demo.example", phone:"+1 (555) 014-2211",
+    authored:"2021-03-14",
+    auth:{common:"A", contract:"A", broker:null},
+    filed:{tractors:14, trailers:22, vans:22, reefers:6},
+    vinObs:[
+      {vin:"1FUJGLDR*LS4421", date:"2023-05-11", type:"Vehicle", res:"Pass"},
+      {vin:"3AKJHHDR*MS8830", date:"2024-02-02", type:"Vehicle", res:"Pass"},
+      {vin:"5KKNAPBE*kP2177", date:"2022-09-27", type:"Vehicle", res:"Pass"},
+    ],
+    rating:null,
+    evidence:[
+      {id:"EV-441", title:"Census contact correspondence (demo)", src:"Fictional census extract · 2026-10-26 vintage", detail:"Layer-1 correspondence sample: on-file email matches the domain used in the fictional tender thread. Correspondence only — no control, authority or binding claim is made.", fields:{Source:"Demo dataset", Vintage:"2026-10-26", Query:"email_on_file = sender_domain (fictional)", Verdict:"Correspondence PASS · everything else NOT_ON_FILE"}},
+      {id:"EV-442", title:"Power-unit filing delta (demo)", src:"Illustrative filing extract", detail:"Filed tractor count moved 11 → 14 between two demo snapshots. A filing delta is an observation; what it means operationally requires the source documents this demo fabricates by design.", fields:{Baseline:"11 filed tractors (demo)", Current:"14 filed tractors (demo)", Meaning:"Filing observation only", Risk:"None asserted"}},
+      {id:"EV-443", title:"VIN observation pair (demo)", src:"Fictional inspection rows", detail:"Two historical VIN inspection rows link to this fictional DOT. Observation at those past events only; carries no present-day meaning in this demo.", fields:{Rows:"2 fictional", Window:"2022–2024", Ownership:"NOT asserted", Authority:"NOT asserted"}},
+    ],
+  },
+  {
+    dot:"D-559307", mc:null, name:"Bluegum Logistics LLC", dba:null,
+    city:"Fresno", state:"CA", status:"A",
+    email:null, phone:"+1 (555) 017-8090",
+    authored:"2019-11-02",
+    auth:{common:"A", contract:null, broker:null},
+    filed:{tractors:3, trailers:5, vans:5, reefers:0},
+    vinObs:[
+      {vin:"1HSDJSJR*RL1155", date:"2021-08-19", type:"Vehicle", res:"Pass"},
+    ],
+    rating:null,
+    evidence:[
+      {id:"EV-551", title:"Absent MC number (demo)", src:"Fictional census extract", detail:"No MC number on file for this fictional record. Absence is rendered neutrally: it is not guilt, not ineligibility, and not a risk signal — it is simply NOT ON FILE in this demo's invented snapshot.", fields:{MC:"NOT ON FILE", Interpretation:"Neutral · absence ≠ negative", Demo:"Fictional snapshot"}},
+      {id:"EV-552", title:"Single VIN observation (demo)", src:"Fictional inspection row", detail:"One historical observation exists. Sample-size honesty: with one fictional row, no pattern is claimed, and none should be inferred from a real one-row window either.", fields:{Rows:"1 fictional", Window:"2021", Pattern:"None claimable"}},
+    ],
+  },
+  {
+    dot:"D-607411", mc:"MC-204419", name:"Cortes & Voss Regional Haul", dba:"C&V Haul",
+    city:"Topeka", state:"KS", status:"P",
+    email:"ops@cvhaul-demo.example", phone:"+1 (555) 081-6640",
+    authored:"2024-08-23",
+    auth:{common:null, contract:"A", broker:null},
+    filed:{tractors:1, trailers:2, vans:2, reefers:0},
+    vinObs:[],
+    rating:null,
+    evidence:[
+      {id:"EV-601", title:"Pending-status field (demo)", src:"Fictional census extract", detail:"The invented STATUS field reads P (pending). A table value is a string, not an operating verdict; this demo renders it verbatim with its fictional vintage and nothing more.", fields:{STATUS:"P (pending, fictional)", "Verdict rendered":"None · string only", Vintage:"Demo 2026"}},
+      {id:"EV-602", title:"Zero VIN observations (demo)", src:"Fictional inspection extract", detail:"No inspection rows exist in the fictional corpus. Zero rows means no evidence available in this demo — not a clean record, not an unsafe one.", fields:{Rows:"0", Meaning:"No data available", Color:"None assigned"}},
+    ],
+  },
+  {
+    dot:"D-774102", mc:"MC-330955", name:"Dovetail Intermodal Partners", dba:"Dovetail IMO",
+    city:"Newark", state:"NJ", status:"A",
+    email:"team@dovetail-demo.example", phone:"+1 (555) 022-3388",
+    authored:"2018-05-30",
+    auth:{common:"A", contract:"A", broker:"A"},
+    filed:{tractors:37, trailers:61, vans:48, reefers:13},
+    vinObs:[
+      {vin:"1M1AN07Y*MN2344", date:"2020-01-15", type:"Vehicle", res:"Pass"},
+      {vin:"4V4NC9EH*PN9871", date:"2023-11-08", type:"Vehicle", res:"Pass"},
+      {vin:"1XKYDP9X*KL5540", date:"2025-03-04", type:"Vehicle", res:"Pass"},
+      {vin:"3HSDJSJR*TL2001", date:"2019-06-21", type:"Vehicle", res:"Pass"},
+      {vin:"1FYGCSXR*RP6312", date:"2024-07-30", type:"Vehicle", res:"Pass"},
+    ],
+    rating:null,
+    evidence:[
+      {id:"EV-771", title:"Three-authority filing (demo)", src:"Fictional census extract", detail:"This fictional record files common, contract and broker authorities. A filing is paperwork, not a verified capability; the demo displays the letters verbatim with a fictional vintage.", fields:{Common:"A (fictional)", Contract:"A (fictional)", Broker:"A (fictional)", Verified:"No — demo only"}},
+      {id:"EV-772", title:"Five VIN observations (demo)", src:"Fictional inspection extract", detail:"Five historical rows across 2019–2025. Fleet-observation counts are records of events, not reliability ratings; this demo declines to rank or score them.", fields:{Rows:"5 fictional", Window:"2019–2025", Ranking:"Refused by design"}},
+      {id:"EV-773", title:"Contact-channel note (demo)", src:"Invented email header sample", detail:"The fictional on-file address appears in an invented thread. Correspondence answers layer 1 only; who currently controls the mailbox, who may commit loads, and which transaction is approved all remain unknown — by design, and labeled such.", fields:{Layer1:"Match (fictional)", "Layer2 Control":"NOT_ON_FILE", "Layer3 Authority":"NOT_ON_FILE", "Layer4 Binding":"NOT_ON_FILE"}},
+    ],
+  },
+  {
+    dot:"D-838450", mc:null, name:"Hollis Grain Cartage", dba:null,
+    city:"Salina", state:"KS", status:"A",
+    email:"hollis.grain@freemail-demo.example", phone:"+1 (555) 041-0056",
+    authored:"2012-02-17",
+    auth:{common:"A", contract:null, broker:null},
+    filed:{tractors:2, trailers:4, vans:1, reefers:3},
+    vinObs:[
+      {vin:"1XKYDP9X*KL8899", date:"2026-01-12", type:"Vehicle", res:"Pass"},
+    ],
+    rating:null,
+    evidence:[
+      {id:"EV-831", title:"Freemail provider on file (demo)", src:"Fictional census extract", detail:"The on-file contact uses a freemail domain. Provider choice is a proxy, not a mechanism: this demo shows the string on file and refuses to convert it into an identity judgment or a fraud flag.", fields:{Provider:"Freemail (fictional)", "Inference drawn":"None", Correspondence:"Address is what's on file · demo only"}},
+    ],
+  },
+  {
+    dot:"D-992188", mc:"MC-412007", name:"Juniper Ridge Carriers Inc.", dba:"Juniper Ridge",
+    city:"Boise", state:"ID", status:"A",
+    email:"freight@juniper-demo.example", phone:"+1 (555) 067-1122",
+    authored:"2016-10-08",
+    auth:{common:null, contract:"A", broker:null},
+    filed:{tractors:9, trailers:12, vans:10, reefers:2},
+    vinObs:[
+      {vin:"4V4NC9EH*PN1188", date:"2022-12-05", type:"Vehicle", res:"Pass"},
+      {vin:"3AKJHHDR*MS4410", date:"2024-09-18", type:"Vehicle", res:"Pass"},
+    ],
+    rating:null,
+    evidence:[
+      {id:"EV-991", title:"Contract authority only (demo)", src:"Fictional census extract", detail:"This fictional record files contract authority; common and broker fields were invented as absent (NULL). The demo mirrors bulk-data behavior: absent fields are shown as NOT ON FILE, never interpolated into a verdict.", fields:{Contract:"A (fictional)", Common:"NULL → NOT ON FILE", Broker:"NULL → NOT ON FILE"}},
+      {id:"EV-992", title:"Filing-to-observation gap (demo)", src:"Derived demo arithmetic", detail:"Filed tractors (9) vs. two historical VIN observations across two years. The gap is presented without interpretation: filed counts and inspection links measure different things and are never merged here.", fields:{"Filed tractors":"9 (fictional)", Observations:"2 (fictional)", Interpretation:"Refused — different instruments"}},
+    ],
+  },
+];
+
+/* ---------- state ---------- */
+let selected = 0;
+const pinned = new Set();
+let currentEvidence = null;
+
+/* ---------- helpers ---------- */
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+const chipState = (c) => c.status === "A" ? "STATUS A · demo" : "STATUS P · demo";
+const orNot = (v, italic=false) => v == null || v === ""
+  ? `<span class="${italic?'dim':''}" style="font-family:var(--mono);font-size:.92em;border:1px dashed var(--line-soft);border-radius:4px;padding:1px 5px;color:var(--ink-faint)">${NOT}</span>`
+  : esc(v);
+
+let toastTimer = null;
+function toast(msg, err=false){
+  const t = $("#toast");
+  $("#toastMsg").innerHTML = msg;
+  t.classList.toggle("err", err);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove("show"), 2600);
+}
+
+/* ---------- ribbon ---------- */
+function orbitDotSvg(active){
+  return `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" class="orbitdot">
+    <circle cx="11" cy="11" r="9" fill="none" stroke="${active?'#4c1d95':'rgba(143,214,255,.25)'}" stroke-width="1.2"/>
+    <circle class="halo" cx="11" cy="11" r="3.2" fill="${active?'#b78bff':'rgba(143,214,255,.5)'}"/>
+    <circle cx="17.2" cy="5.6" r="1.4" fill="#8fd6ff" opacity="${active?1:.4}"/>
+  </svg>`;
+}
+function matchesQuery(c, q){
+  if(!q) return true;
+  q = q.toLowerCase();
+  return c.name.toLowerCase().includes(q) || c.dot.toLowerCase().includes(q) ||
+         c.state.toLowerCase().includes(q) || (c.city||"").toLowerCase().includes(q) ||
+         (c.dba||"").toLowerCase().includes(q);
+}
+function renderRibbon(){
+  const q = $("#search").value.trim();
+  const list = $("#ribbonList");
+  const hits = CARRIERS.map((c,i)=>({c,i})).filter(x=>matchesQuery(x.c,q));
+  if(hits.length === 0){
+    list.innerHTML = `<div class="empty">No fictional carrier matches “${esc(q)}” in this demo set.</div>`;
+    $("#ribbonCount").textContent = "0 / " + CARRIERS.length;
+    return;
+  }
+  list.innerHTML = hits.map(({c,i}) => `
+    <button class="c-row" role="option" aria-selected="${i===selected}" data-i="${i}"
+      aria-label="${esc(c.name)}, fictional demo carrier, USDOT ${esc(c.dot)}, ${esc(c.city)} ${esc(c.state)}">
+      ${orbitDotSvg(i===selected)}
+      <span class="nm">${esc(c.name)}<span> · ${esc(c.city)}</span></span>
+      <span class="kx"><b>D- ${esc(c.dot.replace(/^D-/,""))}</b> · ${esc(c.state)}
+        · <b>${c.filed.tractors}</b> filed PU
+        · ${c.vinObs.length} vin-obs</span>
+      <span class="meta">
+        ${c.rating==null?`<span class="chip nof">${NOT}</span>`:`<span class="chip">${esc(c.rating)}</span>`}
+        <span class="chip">${chipState(c)}</span>
+      </span>
+    </button>`).join("");
+  $("#ribbonCount").textContent = hits.length + " / " + CARRIERS.length;
+}
+
+/* ---------- dossier ---------- */
+function renderIdRow(c){
+  $("#idRow").innerHTML = `
+    <span class="idbox"><span class="lbl">USDOT</span><span class="val">${esc(c.dot)}</span></span>
+    <span class="idbox ${c.mc==null?'missing':''}"><span class="lbl">MC</span><span class="val">${orNot(c.mc)}</span></span>
+    <span class="idbox"><span class="lbl">Vintage</span><span class="val" style="color:var(--ink-dim)">demo · fictional</span></span>
+    <span class="idbox ${c.email==null?'missing':''}"><span class="lbl">Email</span><span class="val">${orNot(c.email)}</span></span>`;
+}
+function renderIdentity(){
+  const c = CARRIERS[selected];
+  const fields = [
+    ["Name", c.name, "ice"],
+    ["DBA", c.dba, c.dba ? "ice" : ""],
+    ["USDOT", c.dot, "ice"],
+    ["MC number", c.mc],
+    ["Filed status", c.status === "A" ? "A — per fictional snapshot" : "P — per fictional snapshot"],
+    ["Location", `${c.city}, ${c.state}`],
+    ["First filed (demo)", c.authored],
+    ["Safety rating", null],
+  ];
+  $("#identityGrid").innerHTML = fields.map(([k,v,cls]) => `
+    <div class="field"><div class="k">${esc(k)}</div>
+      <div class="v ${cls||''}">${v==null? orNot(null) : esc(v)}</div></div>`).join("");
+
+  const A = c.auth;
+  $("#authMatrix").innerHTML = ["common","contract","broker"].map(k => `
+    <div class="authcell ${A[k]==null?'none':''}">
+      <div class="an">${k} authority</div>
+      <div class="as">${A[k]==null ? NOT + " · field invented NULL" : A[k]+" · fictional filing"}</div>
+    </div>`).join("");
+}
+function renderEquipment(){
+  const c = CARRIERS[selected];
+  const f = c.filed;
+  $("#filedGrid").innerHTML = `
+    <div class="eqcard"><div class="n">${f.tractors}</div><div class="t">Filed tractors</div></div>
+    <div class="eqcard"><div class="n">${f.trailers}</div><div class="t">Filed trailers</div></div>
+    <div class="eqcard"><div class="n">${f.vans}</div><div class="t">Filed dry vans</div></div>
+    <div class="eqcard"><div class="n">${f.reefers}</div><div class="t">Filed reefers</div></div>`;
+  $("#vinTable tbody").innerHTML = c.vinObs.length
+    ? c.vinObs.map(o => `<tr><td>${esc(o.vin)}</td><td>${esc(o.date)}</td><td>${esc(o.type)}</td><td>${esc(o.res)} · historic</td></tr>`).join("")
+    : `<tr><td colspan="4" style="font-style:italic;color:var(--ink-faint)">No rows in the demo corpus — no data available (neutral).</td></tr>`;
+}
+function renderEvidenceTab(){
+  const c = CARRIERS[selected];
+  $("#evList").innerHTML = c.evidence.map(ev => `
+    <div class="ev-item">
+      <div>
+        <div class="et">${esc(ev.title)}</div>
+        <div class="em"><span>${esc(ev.id)}</span><span>${esc(ev.src)}</span></div>
+      </div>
+      <button class="ctl open-sheet" data-ev="${esc(ev.id)}">Open sheet →</button>
+    </div>`).join("");
+}
+
+/* ---------- widgets ---------- */
+function renderOrbitWidget(){
+  const c = CARRIERS[selected];
+  const activeAuth = Object.values(c.auth).filter(v=>v==="A").length;
+  const sweep = Math.min(320, (c.vinObs.length%8)*20 + 40, 360);
+  $("#orbitWidget").innerHTML = `
+    <svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label="Fictional orbit ring: ${esc(c.name)} demo">
+      <circle cx="75" cy="75" r="62" fill="none" stroke="rgba(139,92,246,.16)" stroke-width="1"/>
+      <circle cx="75" cy="75" r="48" fill="none" stroke="rgba(143,214,255,.10)" stroke-width="1"/>
+      <circle cx="75" cy="75" r="10" fill="rgba(139,92,246,.9)"/>
+      <circle cx="75" cy="75" r="10" fill="none" stroke="#b78bff" stroke-width="1" opacity=".7"/>
+      <circle cx="75" cy="75" r="62" fill="none" stroke="#8b5cf6" stroke-width="2"
+        stroke-dasharray="${sweep} 999" stroke-linecap="round" transform="rotate(-90 75 75)" opacity=".85"/>
+      <circle cx="137" cy="75" r="3.4" fill="#8fd6ff"/>
+      <text x="75" y="94" text-anchor="middle" fill="#9a9ac4" font-size="7.5" font-family="monospace" letter-spacing="1.5">DEMO</text>
+    </svg>`;
+  $("#orbitStats").innerHTML = `
+    <div class="wstat v"><div class="n">${activeAuth}/3</div><div class="t">Auth fields A · demo</div></div>
+    <div class="wstat"><div class="n">${c.vinObs.length}</div><div class="t">VIN obs</div></div>
+    <div class="wstat v"><div class="n">${c.filed.tractors}</div><div class="t">Filed PU · demo</div></div>
+    <div class="wstat"><div class="n" style="color:var(--ink-faint)">—</div><div class="t">Score: refused</div></div>`;
+}
+function renderRatingWidget(){
+  $("#ratingNote").innerHTML = CARRIERS[selected].rating == null
+    ? `Safety rating for the selected fictional record: <b>${NOT}</b>. Absence is a state, not a verdict.
+       This demo assigns <b>no color</b>, no score, and no inference. The widget exists to show neutrality.`:
+    `Published token in the invented snapshot: <b>${esc(CARRIERS[selected].rating)}</b> (fictional). Verbatim display only.`;
+}
+function renderPins(){
+  $("#pinCount").textContent = pinned.size;
+  if(pinned.size === 0){
+    $("#pinList").innerHTML = `<div class="none">No carriers pinned. Pin from the dossier header — stays in this browser only (demo-local).</div>`;
+    return;
+  }
+  $("#pinList").innerHTML = [...pinned].map(i => {
+    const c = CARRIERS[i]; if(!c) return "";
+    return `<div class="pinrow"><span class="pn">${esc(c.name)}</span>
+      <button class="unpin tip" data-tip="Remove from pin tray" data-unpin="${i}" aria-label="Unpin ${esc(c.name)}">✕</button></div>`;
+  }).join("");
+}
+function renderContacts(){
+  const c = CARRIERS[selected];
+  const line = (k, v, missing, copyable) => `
+    <div class="contactline"><span class="ck">${esc(k)}</span>
+      <span class="cv ${v==null?'dim':''}" id="cv-${esc(k)}">${v== null ? NOT : esc(v)}</span>
+      ${copyable && v!=null ? `<button class="iconbtn tip" data-tip="Copy ${esc(k)}" data-copy="${esc(v)}" aria-label="Copy ${esc(k)} ${esc(v)}">
+        <svg width="11" height="11" viewBox="0 0 15 15" fill="none" aria-hidden="true"><rect x="4.5" y="4.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.2"/><path d="M10.5 4.5V3.3A1.3 1.3 0 0 0 9.2 2H3.3A1.3 1.3 0 0 0 2 3.3v5.9a1.3 1.3 0 0 0 1.3 1.3h1.2" stroke="currentColor" stroke-width="1.2"/></svg>
+      </button>`:""}
+    </div>`;
+  $("#contactBody").innerHTML =
+    line("email", c.email, true, true) +
+    line("phone", c.phone, true, true) +
+    line("usdot", c.dot, false, true);
+}
+function renderHero(){
+  const c = CARRIERS[selected];
+  $("#heroChip").textContent = chipState(c);
+  $("#heroLoc").textContent = `${c.city}, ${c.state}`;
+  $("#dosName").innerHTML = `${esc(c.name)}${c.dba?`<small>dba ${esc(c.dba)}</small>`:""}`;
+  const isPinned = pinned.has(selected);
+  const pb = $("#pinBtn");
+  pb.classList.toggle("pinned", isPinned);
+  pb.setAttribute("aria-pressed", String(isPinned));
+  pb.querySelector("span").textContent = isPinned ? "Pinned" : "Pin";
+}
+function renderAll(){
+  renderHero();
+  renderIdRow(CARRIERS[selected]);
+  renderIdentity();
+  renderEquipment();
+  renderEvidenceTab();
+  renderOrbitWidget();
+  renderRatingWidget();
+  renderPins();
+  renderContacts();
+  renderRibbon();
+}
+
+/* ---------- interaction: dossier hero ---------- */
+$("#dosName").addEventListener("click", ()=>{});
+$("#copyBtn").addEventListener("click", async ()=>{
+  const c = CARRIERS[selected];
+  const ok = await copyText(c.dot);
+  if(ok) toast(`Copied USDOT <span class="tk">${esc(c.dot)}</span> — fictional demo identifier`);
+  else toast("Copy failed in this browser. Identifier on screen: " + esc(c.dot), true);
+});
+$("#pinBtn").addEventListener("click", ()=>{
+  const c = CARRIERS[selected];
+  if(pinned.has(selected)){
+    pinned.delete(selected);
+    toast(`Unpinned <b>${esc(c.name)}</b> from the local demo tray`);
+  } else {
+    pinned.add(selected);
+    toast(`Pinned <b>${esc(c.name)}</b> — demo-local only, not saved anywhere`);
+  }
+  renderHero(); renderPins();
+});
+
+async function copyText(text){
+  // navigator.clipboard (async) with execCommand fallback; never "succeeds" silently.
+  try{
+    if(navigator.clipboard && window.isSecureContext !== false){
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  }catch(e){ /* fall through to legacy path */ }
+  try{
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }catch(e){
+    return false; // caller renders an explicit error toast
+  }
+}
+
+/* ---------- ribbon events (delegated) ---------- */
+$("#ribbonList").addEventListener("click", (e)=>{
+  const row = e.target.closest(".c-row");
+  if(!row) return;
+  selected = Number(row.dataset.i);
+  renderAll();
+});
+$("#search").addEventListener("input", ()=>{ renderRibbon(); syncClear(); });
+$("#searchClear").addEventListener("click", ()=>{
+  $("#search").value=""; syncClear(); renderRibbon(); $("#search").focus();
+});
+function syncClear(){ $("#searchClear").classList.toggle("on", $("#search").value.length>0); }
+
+/* ---------- density ---------- */
+$("#densityBtn").addEventListener("click", ()=>{
+  const comfort = document.body.classList.toggle("comfortable");
+  document.body.classList.toggle("compact", !comfort);
+  $("#densityBtn").setAttribute("aria-pressed", String(comfort));
+  $("#densityBtn").lastChild.textContent = comfort ? " Comfortable" : " Compact";
+  toast(`Row density: <b>${comfort?"Comfortable":"Compact"}</b>`);
+});
+
+/* ---------- tabs ---------- */
+const TABS = ["identity","equipment","evidence"];
+TABS.forEach(t=>{
+  $("#tab-"+t).addEventListener("click", ()=>selectTab(t));
+});
+function selectTab(t){
+  TABS.forEach(x=>{
+    $("#tab-"+x).setAttribute("aria-selected", String(x===t));
+    $("#panel-"+x).classList.toggle("on", x===t);
+  });
+}
+
+/* ---------- evidence sheet ---------- */
+$("#evList").addEventListener("click", (e)=>{
+  const btn = e.target.closest("[data-ev]");
+  if(!btn) return;
+  const c = CARRIERS[selected];
+  openSheet(c.evidence.find(x=>x.id===btn.dataset.ev), c);
+});
+function openSheet(ev, c){
+  if(!ev) return;
+  currentEvidence = ev;
+  sheetReturnFocus = document.activeElement; // restore target when sheet closes
+  $("#sheetBody").innerHTML = `
+    <h3>${esc(ev.title)}</h3>
+    <div class="em">${esc(ev.id)} · ${esc(ev.src)}</div>
+    <p>${esc(ev.detail)}</p>
+    <div class="kv">${Object.entries(ev.fields||{}).map(([k,v])=>`
+      <div class="field"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
+    <p style="font-size:11px;color:var(--ink-faint)">Record ${esc(ev.id)} attaches to fictional carrier ${esc(c.name)} (${esc(c.dot)}). Nothing here is live or verified.</p>
+    <div class="demo-note2">This sheet is a local demo surface. It sends nothing anywhere and persists nothing; closing it discards the view.</div>`;
+  $("#sheetWrap").classList.add("open");
+  $("#sheetWrap").setAttribute("aria-hidden","false");
+  $("#sheetClose").focus();
+}
+let sheetReturnFocus = null;
+function closeSheet(){
+  $("#sheetWrap").classList.remove("open");
+  $("#sheetWrap").setAttribute("aria-hidden","true");
+  currentEvidence = null;
+  const back = sheetReturnFocus;
+  sheetReturnFocus = null;
+  if(back && document.contains(back) && typeof back.focus === "function") back.focus();
+}
+/* focus trap: keep Tab cycling inside the open sheet */
+$("#sheetWrap").addEventListener("keydown",(e)=>{
+  if(e.key !== "Tab" || !$("#sheetWrap").classList.contains("open")) return;
+  const focusables = $("#sheetWrap").querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+  if(!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length-1];
+  if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+});
+$("#sheetClose").addEventListener("click", closeSheet);
+$("#sheetWrap").addEventListener("click", (e)=>{ if(e.target === $("#sheetWrap")) closeSheet(); });
+document.addEventListener("keydown", (e)=>{
+  if(e.key === "Escape" && $("#sheetWrap").classList.contains("open")) closeSheet();
+});
+
+/* ---------- contact copy (delegated) ---------- */
+$("#contactBody").addEventListener("click", async (e)=>{
+  const btn = e.target.closest("[data-copy]");
+  if(!btn) return;
+  const val = btn.dataset.copy;
+  const label = (btn.getAttribute("aria-label")||"value").replace(/^Copy /,"");
+  const ok = await copyText(val);
+  if(ok) toast(`Copied ${esc(label)}: <span class="tk">${esc(val)}</span>`);
+  else toast(`Copy failed (${esc(label)}). Value shown on screen: ${esc(val)}`, true);
+});
+
+/* ---------- pin unpin (delegated) ---------- */
+$("#pinList").addEventListener("click",(e)=>{
+  const b = e.target.closest("[data-unpin]");
+  if(!b) return;
+  const i = Number(b.dataset.unpin);
+  if(pinned.delete(i)){
+    toast(`Unpinned <b>${esc(CARRIERS[i].name)}</b>`);
+    renderPins(); renderHero();
+  }
+});
+
+/* ---------- keyboard: arrows on ribbon ---------- */
+$("#ribbonList").addEventListener("keydown",(e)=>{
+  if(e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const rows = [...$("#ribbonList").querySelectorAll(".c-row")];
+  const idx = rows.findIndex(r=>r.getAttribute("aria-selected")==="true");
+  const next = e.key==="ArrowDown" ? Math.min(idx+1, rows.length-1) : Math.max(idx-1, 0);
+  if(rows[next] !== undefined){
+    e.preventDefault();
+    selected = Number(rows[next].dataset.i);
+    renderAll(); // re-renders ribbon; the old focused row is detached, re-focus by data-i
+    const fresh = $("#ribbonList").querySelector('.c-row[data-i="'+selected+'"]');
+    if(fresh) fresh.focus();
+  }
+});
+
+/* ---------- init: rich expanded record, evidence tab preselected ---------- */
+renderAll();
+selectTab("identity");
+</script>
+</body>
+</html>
