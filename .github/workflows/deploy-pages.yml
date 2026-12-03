@@ -1,0 +1,271 @@
+name: Deploy Nuxt 4 Web App to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      data_base_url:
+        description: Verified immutable generation URL prefix before data/
+        required: false
+        type: string
+      generation:
+        description: Immutable dataset generation identifier (resolved from latest verified release when omitted)
+        required: false
+        type: string
+      force_publish:
+        description: Publish a generation whose originating ingest run did not succeed (requires force_publish_reason; see OPERATIONS.md)
+        required: false
+        type: boolean
+        default: false
+      force_publish_reason:
+        description: Non-empty justification recorded in the run log when force_publish is used
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy-pages.yml'
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+  issues: write
+
+env:
+  NUXT_PUBLIC_DATA_BASE_URL: ${{ vars.NUXT_PUBLIC_DATA_BASE_URL }}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        working-directory: ./web
+        run: bun install --frozen-lockfile
+      - name: Resolve latest verified generation for push or manual dispatch
+        id: resolved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_DATA_BASE_URL: ${{ inputs.data_base_url }}
+          INPUT_GENERATION: ${{ inputs.generation }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISHED_DATA_BASE_URL: ${{ vars.PUBLISHED_DATA_BASE_URL }}
+          PUBLISHED_GENERATION: ${{ vars.PUBLISHED_GENERATION }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ -n "$INPUT_DATA_BASE_URL" ] && [ -n "$INPUT_GENERATION" ]; then
+            base="$INPUT_DATA_BASE_URL"; generation="$INPUT_GENERATION"
+          elif [ -n "$PUBLISHED_DATA_BASE_URL" ] && [ -n "$PUBLISHED_GENERATION" ]; then
+            base="$PUBLISHED_DATA_BASE_URL"; generation="$PUBLISHED_GENERATION"
+          else
+            mkdir -p "$RUNNER_TEMP/generation"
+            gh release download data-latest --repo "$GITHUB_REPOSITORY" --pattern generation.json --dir "$RUNNER_TEMP/generation" --clobber
+            python3 - "$RUNNER_TEMP/generation/generation.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          d=json.load(open(sys.argv[1], encoding='utf-8'))
+          if not d.get('generation') or not d.get('data_base_url') or not d.get('publication_manifest_sha256'):
+              raise SystemExit('data-latest generation.json is incomplete')
+          print(f"generation={d['generation']}")
+          print(f"data_base_url={d['data_base_url']}")
+          PY
+            exit 0
+          fi
+          test -n "$base" && test -n "$generation"
+          echo "generation=$generation" >> "$GITHUB_OUTPUT"
+          echo "data_base_url=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Block publish when the selected generation traces to an unsuccessful ingest run
+        id: ingest-conclusion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GENERATION: ${{ steps.resolved.outputs.generation }}
+          FORCE_PUBLISH: ${{ inputs.force_publish || 'false' }}
+          FORCE_PUBLISH_REASON: ${{ inputs.force_publish_reason || '' }}
+        run: |
+          set -euo pipefail
+          gen="$GENERATION"
+          # Three generation formats reach this guard. Classify before calling gh,
+          # so a non-run-id id is a clean refusal rather than an exception under -e.
+          if [[ "$gen" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$ ]]; then
+            # VM publication (scripts/portable/fetch_publish.sh) already verified
+            # full hashes, bytes and seven PAR1 ranges before writing this id.
+            echo "Generation $gen is a VM publication; its receipt checks ran in fetch_publish.sh. Originating GitHub ingest run: not applicable."
+            exit 0
+          fi
+          if [[ ! "$gen" =~ ^[0-9]+-[0-9]+$ ]]; then
+            echo "::error::Generation '$gen' is not a recognized format (<github-run-id>-<attempt> or VM timestamp-uuid). Originating run cannot be resolved; refusing to publish." >&2
+            exit 1
+          fi
+          run_id="${gen%%-*}"
+          if ! conclusion=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" \
+              --json status,conclusion \
+              --jq '.conclusion // "unknown"' 2>/dev/null); then
+            echo "::error::Generation $gen parses as GitHub run $run_id, but that run could not be resolved. Refusing to publish." >&2
+            exit 1
+          fi
+          echo "Generation $gen traces to ingest run $run_id; conclusion: $conclusion"
+          if [ "$run_id" != "$GITHUB_RUN_ID" ] && [ "$conclusion" != "success" ]; then
+            if [ "$FORCE_PUBLISH" = "true" ] && [ -n "$FORCE_PUBLISH_REASON" ]; then
+              echo "::warning::FORCED PUBLISH by $GITHUB_ACTOR: $FORCE_PUBLISH_REASON — generation $gen traces to run $run_id with conclusion '$conclusion'."
+              exit 0
+            fi
+            if [ "$FORCE_PUBLISH" = "true" ]; then
+              echo "::error::force_publish was set without force_publish_reason; the bypass must be auditable. Add a non-empty reason." >&2
+              exit 1
+            fi
+            echo "::error::The selected generation was produced by ingest run $run_id (conclusion: $conclusion). Refusing to publish a potentially partial dataset. Dispatch with force_publish=true AND a non-empty force_publish_reason only after verifying receipts (docs/OPERATIONS.md)." >&2
+            exit 1
+          fi
+
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Validate generation metadata and data origin
+        env:
+          DATA_BASE_URL: ${{ steps.resolved.outputs.data_base_url }}
+          GENERATION: ${{ steps.resolved.outputs.generation }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$DATA_BASE_URL" && test -n "$GENERATION"
+          python3 - "$DATA_BASE_URL" "$GENERATION" "$R2_PUBLIC_BASE_URL" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+          base, generation, root = sys.argv[1:]
+          parsed=urlparse(base)
+          if parsed.scheme != 'https' or not parsed.netloc or parsed.query or parsed.fragment:
+              raise SystemExit('Generation data URL must be HTTPS without query or fragment')
+          if not base.rstrip('/').endswith('/generations/'+generation):
+              raise SystemExit('Generation URL does not end with the selected immutable id')
+          if root and parsed.netloc != urlparse(root).netloc:
+              raise SystemExit('Generation URL origin differs from configured R2 public origin')
+          PY
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 "${DATA_BASE_URL%/}/data/generation.json" -o "$RUNNER_TEMP/generation.json"
+          python3 - "$RUNNER_TEMP/generation.json" "$DATA_BASE_URL" "$GENERATION" <<'PY'
+          import json, sys
+          d=json.load(open(sys.argv[1], encoding='utf-8'))
+          if d.get('data_base_url') != sys.argv[2] or d.get('generation') != sys.argv[3]: raise SystemExit('Immutable generation metadata does not match selection')
+          PY
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 "${DATA_BASE_URL%/}/data/publication-manifest.json" -o "$RUNNER_TEMP/publication-manifest.json"
+          python3 - "$RUNNER_TEMP/publication-manifest.json" "$RUNNER_TEMP/generation.json" <<'PY'
+          import hashlib, pathlib, sys, json
+          expected=json.load(open(sys.argv[2], encoding='utf-8'))['publication_manifest_sha256']
+          actual=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
+          if actual != expected: raise SystemExit('Immutable publication receipt does not match generation metadata')
+          PY
+          echo "NUXT_PUBLIC_DATA_BASE_URL=$DATA_BASE_URL" >> "$GITHUB_ENV"
+
+      - name: Typecheck application
+        working-directory: ./web
+        run: bun run typecheck
+
+      - name: Build static site
+        working-directory: ./web
+        env:
+          NUXT_PUBLIC_DATA_BASE_URL: ${{ steps.resolved.outputs.data_base_url }}
+        run: |
+          set -euo pipefail
+          python3 - public/data <<'PY'
+          import pathlib, shutil, sys
+          # Every runtime dataset request is pinned to external immutable data.
+          # Do not package ignored local data into the Pages artifact.
+          root=pathlib.Path(sys.argv[1])
+          if root.exists(): shutil.rmtree(root)
+          root.mkdir(parents=True)
+          PY
+          cp "$RUNNER_TEMP/generation.json" public/data/generation.json
+          BASE_URL="${{ steps.pages.outputs.base_url }}"
+          python3 ../scripts/generate_seo_files.py "$BASE_URL" public
+          BASE_PATH=$(python3 -c "from urllib.parse import urlparse; import sys; p = urlparse(sys.argv[1]).path.strip('/'); print('/' + p + '/' if p else '/')" "$BASE_URL")
+          NODE_OPTIONS="--max-old-space-size=6144" NUXT_APP_BASE_URL="$BASE_PATH" NUXT_PUBLIC_DATA_BASE_URL="$NUXT_PUBLIC_DATA_BASE_URL" bun run build
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./web/.output/public
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Verify deployed manifest and all seven parquet range responses
+        env:
+          BASE: ${{ steps.deployment.outputs.page_url }}
+          DATA_BASE: ${{ steps.resolved.outputs.data_base_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then echo '::error::GitHub Pages deployment URL is empty (Pages may be disabled).'; exit 1; fi
+          if [ -z "$DATA_BASE" ]; then echo '::error::No dataset base URL configured.'; exit 1; fi
+          base="${DATA_BASE%/}/data"
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 "$base/processed/truck_analytics.json" -o "$RUNNER_TEMP/truck-analytics.json"
+          python3 - "$RUNNER_TEMP/truck-analytics.json" "$RUNNER_TEMP/publication-manifest.json" <<'PY'
+          import hashlib, json, pathlib, sys
+          data=pathlib.Path(sys.argv[1]).read_bytes(); entry=json.load(open(sys.argv[2], encoding='utf-8'))['files']['processed/truck_analytics.json']
+          if len(data) != entry['bytes'] or hashlib.sha256(data).hexdigest() != entry['sha256']: raise SystemExit('Truck Analytics does not match selected receipt')
+          PY
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 "$base/meta.json" -o "$RUNNER_TEMP/deployed-meta.json"
+          python3 - "$RUNNER_TEMP/deployed-meta.json" "$RUNNER_TEMP/publication-manifest.json" <<'PY'
+          import hashlib, json, pathlib, sys
+          entry=json.load(open(sys.argv[2], encoding='utf-8'))['files']['meta.json']
+          data=pathlib.Path(sys.argv[1]).read_bytes()
+          if len(data) != entry['bytes'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
+              raise SystemExit('Post-deploy manifest differs from selected immutable publication receipt')
+          PY
+          python3 - "$RUNNER_TEMP/deployed-meta.json" <<'PY'
+          import json, sys
+          m=json.load(open(sys.argv[1], encoding='utf-8'))
+          required={'carriers_details','safety','changes','inspections_history','carrier_shippers','broker_bonds','vin_plate_index'}
+          for group in ('sha256','bytes'):
+              missing=required-set(m.get(group, {}))
+              if missing: raise SystemExit(f'deployed manifest missing {group}: {sorted(missing)}')
+          PY
+          for name in carriers_details safety changes inspections_history carrier_shippers broker_bonds vin_plate_index; do
+            headers="$RUNNER_TEMP/$name.headers"; body="$RUNNER_TEMP/$name.range"
+            status=$(curl --silent --show-error --max-time 30 -H 'Range: bytes=0-3' -D "$headers" -o "$body" -w '%{http_code}' "$base/$name.parquet")
+            [ "$status" = 206 ] || { echo "::error::${name}.parquet returned HTTP $status, expected 206"; exit 1; }
+            python3 - "$headers" "$body" "$RUNNER_TEMP/deployed-meta.json" "$name" <<'PY'
+          import json, pathlib, re, sys
+          headers=pathlib.Path(sys.argv[1]).read_text().lower(); body=pathlib.Path(sys.argv[2]).read_bytes(); m=json.load(open(sys.argv[3], encoding='utf-8')); name=sys.argv[4]
+          total=m['bytes'][name]; match=re.search(r'content-range:\s*bytes\s+0-3/(\d+)', headers)
+          if not match or int(match.group(1)) != total: raise SystemExit(f'{name}: Content-Range mismatch; expected total {total}')
+          if body != b'PAR1': raise SystemExit(f'{name}: range payload is not exact PAR1 magic')
+          PY
+          done
+
+      - name: Recover existing automation alert after successful Pages verification
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'pages-deployment-failure', per_page: 100 });
+            for (const issue of issues) await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+            if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body: `Pages deployment and artifact verification recovered in ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}.` });
+
+      - name: Notify Pages deployment failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const labelName = 'pages-deployment-failure';
+            let label;
+            try { label = await github.rest.issues.getLabel({ ...context.repo, name: labelName }); }
+            catch { label = await github.rest.issues.createLabel({ ...context.repo, name: labelName, color: 'd93f0b', description: 'GitHub Pages deployment failure' }); }
+            const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: labelName, per_page: 100 });
+            const body = `GitHub Pages build/deploy/verification failed. Run: ${url}`;
+            if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body });
+            else await github.rest.issues.create({ ...context.repo, title: 'GitHub Pages deployment failed', body, labels: [labelName] });

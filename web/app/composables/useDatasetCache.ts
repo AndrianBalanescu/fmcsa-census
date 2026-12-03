@@ -1,0 +1,267 @@
+import type * as DuckDB from '@duckdb/duckdb-wasm'
+import { siteUrl } from './useSiteUrl'
+
+// Local-first dataset cache (OPFS).
+//
+// When a user requests offline mode, the Parquet files they need are
+// downloaded explicitly into the browser's Origin Private File System. Queries then
+// read the local copies: no network range requests, and search keeps working
+// offline. Freshness is gated per file on data/meta.json's SHA-256:
+// a file whose sidecar hash does not match the current file is served
+// from the network instead, so results never mix dataset versions while online.
+// Cache unavailability degrades to the network path; query failures remain visible.
+
+const CACHE_DIR = 'tdot-cache'
+// These are only downloaded when a person explicitly asks for offline use.
+// search_index.parquet was dropped 2026-10-27: it was never queried (only
+// carriers_details, safety and changes are read), so caching it wasted 30.5 MB
+// of the offline download.
+const DATASET_FILES = [
+  'carriers_details.parquet',
+  'safety.parquet',
+  'changes.parquet',
+  'inspections_history.parquet',
+  'carrier_shippers.parquet',
+  'broker_bonds.parquet'
+] as const
+const REGISTERED_PREFIX = 'omc_cache_'
+
+type DatasetFile = (typeof DATASET_FILES)[number]
+
+async function cacheDir(): Promise<any | null> {
+  try {
+    const storage = (navigator as any).storage
+    if (!storage?.getDirectory) return null
+    const root = await storage.getDirectory()
+    return await root.getDirectoryHandle(CACHE_DIR, { create: true })
+  } catch {
+    return null // OPFS unavailable (old browser / insecure context)
+  }
+}
+
+async function writeTextFile(dir: any, name: string, text: string): Promise<void> {
+  const handle = await dir.getFileHandle(name, { create: true })
+  const writable = await handle.createWritable()
+  await writable.write(text)
+  await writable.close()
+}
+
+interface CacheManifest { sha256?: Record<string, string>; bytes?: Record<string, number> }
+let manifestRequest: Promise<CacheManifest | null> | null = null
+let manifestCheckedAt = 0
+function remoteMeta(refresh = false): Promise<CacheManifest | null> {
+  if (refresh || !manifestRequest || Date.now() - manifestCheckedAt > 60000) {
+    manifestCheckedAt = Date.now()
+    manifestRequest = fetch(siteUrl('data/meta.json'), { cache: 'no-cache' })
+      .then(res => { if (!res.ok) throw new Error(`Manifest HTTP ${res.status}`); return res.json() })
+      .catch(() => { manifestRequest = null; return null })
+  }
+  return manifestRequest!
+}
+const fileKey = (filename: string) => filename.replace(/\.parquet$/, '')
+async function remoteBytes(filename: string): Promise<number | null> {
+  const value = (await remoteMeta())?.bytes?.[fileKey(filename)]
+  return typeof value === 'number' && value > 0 ? value : null
+}
+
+async function removeDatasetFile(dir: any, filename: string): Promise<void> {
+  for (const name of [filename, `${filename}.version`, `${filename}.bytes`, `${filename}.sha256`]) {
+    try { await dir.removeEntry(name) } catch (error) {
+      if (!(error instanceof Error) || error.name !== 'NotFoundError') throw error
+    }
+  }
+}
+
+const registered = new Map<DuckDB.AsyncDuckDB, Set<string>>()
+function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
+  let files = registered.get(db)
+  if (!files) {
+    files = new Set<string>()
+    registered.set(db, files)
+  }
+  return files
+}
+
+/**
+ * Resolve where a query should read a dataset file from: the registered local
+ * OPFS copy when it is current (or when offline with any complete cached copy),
+ * otherwise the remote parquet URL.
+ */
+// vin_plate_index.parquet is fetched on demand for VIN/plate search but is not
+// part of DATASET_FILES (the offline bulk download set) — accept it here
+// without changing the offline plan.
+type ResolvableFile = DatasetFile | 'vin_plate_index.parquet'
+
+export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
+  const remote = siteUrl(`data/${filename}`)
+  const files = registrations(db)
+  try {
+    const isCustomScheme = remote.startsWith('tauri://') || remote.startsWith('file://') || remote.startsWith('app://')
+    if (isCustomScheme) {
+      const localName = `${REGISTERED_PREFIX}${filename}`
+      if (!files.has(localName)) {
+        const res = await fetch(remote)
+        if (!res.ok) throw new Error(`Failed to load ${remote}: ${res.status}`)
+        const buf = new Uint8Array(await res.arrayBuffer())
+        await db.registerFileBuffer(localName, buf)
+        files.add(localName)
+      }
+      return localName
+    }
+
+    const dir = await cacheDir()
+    if (!dir) return remote
+    const localHash = await readHash(dir, filename)
+    const manifest = await remoteMeta()
+    const expectedHash = manifest?.sha256?.[fileKey(filename)]
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false
+    if (!localHash || (expectedHash ? localHash !== expectedHash : online)) return remote
+
+    const localName = `${REGISTERED_PREFIX}${localHash}_${filename}`
+    if (!files.has(localName)) {
+      // Size validation: a truncated local file must never be served as a
+      // dataset ("too small to be a Parquet file" fails the whole query).
+      const expected = await remoteBytes(filename)
+      const handle = await dir.getFileHandle(filename)
+      const file = await handle.getFile()
+      if (file.size === 0 || (expected !== null && file.size !== expected)) {
+        await removeDatasetFile(dir, filename)
+        return remote
+      }
+      const { DuckDBDataProtocol } = await import('@duckdb/duckdb-wasm')
+      await db.registerFileHandle(localName, handle, DuckDBDataProtocol.BROWSER_FSACCESS, true)
+      files.add(localName)
+    }
+    return localName
+  } catch (err) {
+    if (err instanceof Error && (err.name === 'NotFoundError' || err.name === 'NotSupportedError')) {
+      console.warn('Local dataset cache unavailable, using network:', err)
+      return remote
+    }
+    throw err
+  }
+}
+
+/**
+ * Purge the cached dataset files entirely (e.g. after DuckDB reports a cached
+ * copy is unreadable). The next resolveDataSource goes back to the network.
+ */
+export async function purgeDatasetCache(): Promise<void> {
+  // FSACCESS holds an exclusive sync handle in the worker. Drop it before
+  // deleting OPFS entries, and only forget registrations that were released.
+  for (const [db, files] of registered) {
+    for (const name of files) {
+      await db.dropFile(name)
+      files.delete(name)
+    }
+    registered.delete(db)
+  }
+  const dir = await cacheDir()
+  if (dir) {
+    for (const filename of [...DATASET_FILES, 'vin_plate_index.parquet']) {
+      await removeDatasetFile(dir, filename)
+    }
+  }
+}
+
+/**
+ * Run a data-facing query fn; if it fails on a corrupt OPFS cache copy
+ * (the classic "File 'omc_cache_...' too small to be a Parquet file"), purge
+ * the cache and retry once against the network path.
+ */
+export async function withDatasetCacheFallback<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (err: any) {
+    const msg = String(err?.message || err || '')
+    if (!msg.includes(REGISTERED_PREFIX)) throw err
+    const looksCorrupt = msg.includes('too small') || msg.includes('Parquet') || msg.includes('invalid input') || msg.toLowerCase().includes('magic bytes')
+    if (!looksCorrupt) throw err
+    try {
+      await purgeDatasetCache()
+    } catch (purgeError) {
+      console.warn('Could not purge corrupt dataset cache:', purgeError)
+      throw err
+    }
+    try {
+      return await fn()
+    } catch {
+      throw err
+    }
+  }
+}
+
+async function readHash(dir: any, filename: string): Promise<string | null> {
+  try { return (await (await (await dir.getFileHandle(`${filename}.sha256`)).getFile()).text()).trim() || null }
+  catch { return null }
+}
+
+export interface OfflineDownloadPlan { totalBytes: number; downloadBytes: number; files: string[] }
+export interface OfflineDownloadProgress { phase: 'start' | 'file' | 'done'; file?: string; completedBytes: number; totalBytes: number; message: string }
+const formatBytes = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${(bytes / 1e6).toFixed(1)} MB`
+export async function getOfflineDownloadPlan(): Promise<OfflineDownloadPlan> {
+  const manifest = await remoteMeta(true)
+  if (!manifest) throw new Error('Dataset manifest unavailable. Cannot estimate offline download.')
+  const dir = await cacheDir()
+  if (!dir) throw new Error('Offline storage is not supported in this browser.')
+  let totalBytes = 0
+  let downloadBytes = 0
+  const files: string[] = []
+  for (const filename of DATASET_FILES) {
+    const key = fileKey(filename), hash = manifest.sha256?.[key], size = manifest.bytes?.[key]
+    if (!hash || size === undefined || size <= 0) throw new Error(`Missing integrity metadata for ${filename}`)
+    totalBytes += size
+    let current = false
+    if (await readHash(dir, filename) === hash) {
+      try { current = (await (await dir.getFileHandle(filename)).getFile()).size === size } catch { /* missing */ }
+    }
+    if (!current) { downloadBytes += size; files.push(filename) }
+  }
+  return { totalBytes, downloadBytes, files }
+}
+
+let downloadRequest: Promise<void> | null = null
+/** Explicit offline action only. Unchanged SHA-256 files are reused across releases. */
+export function downloadDatasetForOffline(onProgress?: (progress: OfflineDownloadProgress) => void): Promise<void> {
+  if (downloadRequest) return downloadRequest
+  downloadRequest = downloadDataset(onProgress).finally(() => { downloadRequest = null })
+  return downloadRequest
+}
+async function downloadDataset(onProgress?: (progress: OfflineDownloadProgress) => void): Promise<void> {
+  const dir = await cacheDir()
+  if (!dir) throw new Error('Offline storage is not supported in this browser.')
+  const plan = await getOfflineDownloadPlan()
+  const manifest = await remoteMeta()
+  if (!manifest) throw new Error('Dataset manifest unavailable; cannot safely cache offline dataset')
+  if (!plan.files.length) {
+    onProgress?.({ phase: 'done', completedBytes: 0, totalBytes: 0, message: 'All offline files are already current.' })
+    return
+  }
+  let completedBytes = 0
+  onProgress?.({ phase: 'start', completedBytes, totalBytes: plan.downloadBytes, message: `Downloading ${formatBytes(plan.downloadBytes)} across ${plan.files.length} changed files.` })
+  for (const filename of plan.files) {
+    const expectedHash = manifest.sha256![fileKey(filename)]
+    const expectedBytes = manifest.bytes?.[fileKey(filename)]
+    if (expectedBytes === undefined || expectedBytes <= 0) throw new Error(`Missing byte metadata for ${filename}`)
+    onProgress?.({ phase: 'file', file: filename, completedBytes, totalBytes: plan.downloadBytes, message: `Downloading ${filename}` })
+    const response = await fetch(siteUrl(`data/${filename}?v=${expectedHash}`))
+    if (!response.ok || !response.body) throw new Error(`Download failed: ${filename} (HTTP ${response.status})`)
+    // Never advertise a partially written cache file as valid.
+    await removeDatasetFile(dir, filename)
+    const handle = await dir.getFileHandle(filename, { create: true })
+    await response.body.pipeTo(await handle.createWritable())
+    const file = await handle.getFile()
+    if (file.size !== expectedBytes) throw new Error(`Download size mismatch: ${filename}`)
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    const hash = Array.from(new Uint8Array(digest)).map(v => v.toString(16).padStart(2, '0')).join('')
+    if (hash !== expectedHash) { await removeDatasetFile(dir, filename); throw new Error(`Download integrity mismatch: ${filename}`) }
+    await writeTextFile(dir, `${filename}.sha256`, hash)
+    completedBytes += expectedBytes
+  }
+  onProgress?.({ phase: 'done', completedBytes, totalBytes: plan.downloadBytes, message: `Offline dataset ready (${formatBytes(completedBytes)} downloaded).` })
+}
+
+export function formatDatasetBytes(bytes: number): string {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(2)} GB`
+  return `${(bytes / 1_000_000).toFixed(1)} MB`
+}

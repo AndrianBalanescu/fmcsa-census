@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>carrier-demos / 1 — SIGNAL (illustrative)</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="description" content="Standalone illustrative demo of a dense carrier terminal view. Fictional data. Not live, not verified, no production changes.">
+<style>
+.shell,.grid,.detail{min-width:0;max-width:100%}
+.dpanel{min-width:min(250px,100%)}
+@media(max-width:760px){.detail-inner{padding:12px;display:grid;grid-template-columns:minmax(0,1fr)}.dpanel{min-width:0}.kv{grid-template-columns:100px minmax(0,1fr)}.obs-list li{flex-wrap:wrap}}
+.tt-anchor:focus-within .tt{opacity:1}
+button{min-height:26px;min-width:26px}
+[hidden]{display:none!important}
+button:focus-visible,a:focus-visible{outline:2px solid #34e39a;outline-offset:3px}
+/* ============================================================
+   SIGNAL — dense carrier terminal demo (SIGNAL / dark emerald)
+   All data on this page is FICTIONAL & ILLUSTRATIVE.
+   ============================================================ */
+:root{
+  --bg:#020604;
+  --bg2:#04100a;
+  --panel:#06140d;
+  --panel2:#0a1c12;
+  --line:#0f2a1c;
+  --line-hi:#1d4a30;
+  --rule:#1a3d28;
+  --fg:#c8ead6;
+  --fg-dim:#6fa387;
+  --fg-mute:#85ad96;
+  --em:#34e39a;
+  --em-soft:#1f8f62;
+  --em-dim:#0f3a26;
+  --amber:#e0b64a;
+  --red:#e0604a;
+  --blue:#5ec8e0;
+  --violet:#b39cf0;
+  --mono:"SF Mono",SFMono-Regular,Menlo,Monaco,"Cascadia Mono","Roboto Mono",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{font-size:15px}
+body{
+  background:var(--bg);
+  color:var(--fg);
+  font-family:var(--mono);
+  min-height:100vh;
+  -webkit-font-smoothing:antialiased;
+  line-height:1.45;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(1200px 500px at 15% -10%, rgba(52,227,154,.07), transparent 60%),
+    radial-gradient(900px 500px at 110% 110%, rgba(52,227,154,.05), transparent 60%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.015) 0 1px, transparent 1px 3px);
+}
+::selection{background:rgba(52,227,154,.25)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:var(--line-hi);border:2px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:var(--em-soft)}
+
+.shell{position:relative;z-index:1;max-width:1400px;margin:0 auto;padding:0 20px 80px}
+
+/* ── top bar ─────────────────────────────────────── */
+header.top{
+  display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;
+  padding:20px 0 14px;
+  border-bottom:1px solid var(--rule);
+}
+.glyph{color:var(--em);font-weight:700;letter-spacing:.06em;font-size:17px}
+.title{font-size:17px;font-weight:700;letter-spacing:.14em;color:var(--fg)}
+.title small{color:var(--fg-mute);font-weight:400;letter-spacing:.06em;margin-left:8px;font-size:11px}
+.top .spacer{flex:1}
+.top-note{font-size:11px;color:var(--fg-mute);letter-spacing:.04em}
+.top-link{
+  color:var(--fg-dim);text-decoration:none;font-size:11px;letter-spacing:.04em;
+  border:1px solid var(--line);padding:3px 9px;
+}
+.top-link:hover{color:var(--em);border-color:var(--em-dim)}
+.top-link[aria-current="page"]{color:var(--em);border-color:var(--em-dim);background:rgba(52,227,154,.06)}
+
+/* ── banner ─────────────────────────────────────── */
+.banner{
+  margin:18px 0 0;padding:9px 14px;
+  border:1px solid var(--rule);border-left:3px solid var(--amber);
+  background:rgba(224,182,74,.05);
+  font-size:11.5px;color:#cbb679;line-height:1.5;
+}
+.banner b{color:var(--amber);font-weight:700}
+.banner code{color:var(--em);font-size:10.5px}
+
+/* ── command bar ─────────────────────────────────── */
+.cmdrow{margin-top:20px;display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.cmdwrap{position:relative;flex:1;min-width:260px}
+.cmdprompt{
+  position:absolute;left:12px;top:50%;transform:translateY(-50%);
+  color:var(--em);font-weight:700;pointer-events:none;user-select:none;
+}
+#cmd{
+  width:100%;background:var(--panel);border:1px solid var(--line);
+  color:var(--fg);font-family:var(--mono);font-size:13.5px;
+  padding:11px 32px 11px 34px;letter-spacing:.02em;outline:none;
+  transition:border-color .15s, box-shadow .15s;
+}
+#cmd::placeholder{color:var(--fg-mute)}
+#cmd:focus{border-color:var(--em-soft);box-shadow:0 0 0 1px rgba(52,227,154,.18), 0 0 16px rgba(52,227,154,.08)}
+#cmd-clear{
+  position:absolute;right:8px;top:50%;transform:translateY(-50%);
+  background:none;border:none;color:var(--fg-mute);font-family:var(--mono);
+  font-size:13px;cursor:pointer;padding:4px;line-height:1;
+}
+#cmd-clear:hover{color:var(--em)}
+.cmdhint{font-size:10.5px;color:var(--fg-mute);align-self:center;white-space:nowrap}
+kbd{
+  border:1px solid var(--line-hi);border-bottom-width:2px;background:var(--panel2);
+  padding:1px 5px;font-family:var(--mono);font-size:10px;color:var(--fg-dim);
+}
+
+/* buttons */
+.btn{
+  background:var(--panel);border:1px solid var(--line-hi);color:var(--fg-dim);
+  font-family:var(--mono);font-size:11px;letter-spacing:.06em;
+  padding:9px 14px;cursor:pointer;text-transform:uppercase;
+  transition:all .15s;white-space:nowrap;
+}
+.btn:hover{color:var(--em);border-color:var(--em-soft)}
+.btn:active{transform:translateY(1px)}
+.btn.on{color:var(--em);border-color:var(--em-soft);background:rgba(52,227,154,.08)}
+
+/* ── table head ─────────────────────────────────── */
+.grid{margin-top:18px;border:1px solid var(--rule);background:rgba(6,20,13,.55)}
+.thead{
+  display:flex;align-items:center;gap:0;
+  border-bottom:1px solid var(--rule);
+  background:var(--panel2);
+  font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--fg-mute);
+}
+.thead > span{padding:9px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thead .num{color:var(--em-soft)}
+
+/* ── carrier row ────────────────────────────────── */
+.row{
+  border-bottom:1px solid var(--line);
+  cursor:pointer;outline:none;
+  transition:background .12s;
+}
+.row:last-child{border-bottom:none}
+.row:hover{background:rgba(52,227,154,.045)}
+.row:focus-visible{box-shadow:inset 0 0 0 1px var(--em);background:rgba(52,227,154,.05)}
+.row.sel{background:rgba(52,227,154,.07);box-shadow:inset 2px 0 0 var(--em)}
+.row-head{display:flex;align-items:center;padding:0}
+.cell{padding:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-id{
+  font-size:10px;letter-spacing:.08em;color:var(--fg-mute);text-align:right;
+  min-width:34px;flex:0 0 auto;border-right:1px solid var(--line);flex-basis:34px;
+}
+.c-name{color:var(--fg);font-weight:700;font-size:13px;letter-spacing:.02em;min-width:150px;flex:1.4}
+.c-name .dba{display:block;font-weight:400;font-size:10px;color:var(--fg-mute);letter-spacing:.04em}
+.c-dot{color:var(--em);font-size:12px;letter-spacing:.05em;min-width:120px;flex:1}
+.c-dot small{color:var(--fg-mute);font-size:9px;display:block;letter-spacing:.1em}
+.c-auth{min-width:160px;flex:1.1;font-size:11px}
+.c-pu{min-width:110px;flex:.9;font-size:11px}
+.c-pu b{color:var(--fg);font-weight:700}
+.c-pu span{color:var(--fg-mute)}
+.c-obs{min-width:150px;flex:1;font-size:11px;color:var(--fg-dim)}
+.c-obs .lab{color:var(--fg-mute);font-size:9px;letter-spacing:.1em;display:block}
+.c-mono{min-width:130px;flex:1}
+.c-spark{min-width:96px;flex:0 0 96px;display:flex;align-items:center;justify-content:flex-end}
+.c-spark svg{display:block}
+.spark-note{font-size:8.5px;color:var(--fg-mute);text-align:right;letter-spacing:.04em;flex:0 0 58px;padding-left:4px}
+.c-caret{flex:0 0 34px;text-align:center;color:var(--fg-mute);font-size:11px;transition:color .15s}
+.row:hover .c-caret,.row:focus-visible .c-caret{color:var(--em)}
+
+/* status chips */
+.chip{
+  display:inline-block;font-size:9.5px;letter-spacing:.08em;
+  padding:2px 7px;border:1px solid;text-transform:uppercase;font-weight:700;
+}
+.chip.authority-active{color:var(--em);border-color:var(--em-soft);background:rgba(52,227,154,.08)}
+.chip.authority-pending{color:var(--amber);border-color:#8a6d2f;background:rgba(224,182,74,.08)}
+.chip.authority-inactive{color:var(--fg-mute);border-color:var(--line-hi);background:none}
+.chip.source-note{color:var(--blue);border-color:#1e5a6e;background:rgba(94,200,224,.07)}
+.chip.absent{
+  color:var(--fg-mute);border:1px dashed var(--line-hi);background:none;
+  font-weight:400;cursor:help;
+}
+
+/* ── detail inspector (expandable) ──────────────── */
+.detail{display:none;border-top:1px dashed var(--line);background:rgba(4,12,8,.7)}
+.row.open .detail{display:block}
+.detail-inner{padding:16px 16px 18px 44px;display:flex;gap:18px;flex-wrap:wrap}
+.dpanel{
+  flex:1;min-width:min(250px,100%);
+  border:1px solid var(--line);background:var(--panel);
+  padding:12px;
+}
+.dpanel h4{
+  font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--em-soft);margin-bottom:9px;display:flex;align-items:center;gap:6px;
+}
+.dpanel h4::after{content:"";flex:1;height:1px;background:var(--line)}
+.kv{display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:4px 10px;font-size:11px}
+.kv dt{color:var(--fg-mute);letter-spacing:.03em}
+.kv dd{color:var(--fg-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv dd b{color:var(--fg);font-weight:700}
+.kv dd .absent{cursor:help}
+.d-note{margin-top:8px;font-size:10px;color:var(--fg-mute);line-height:1.55;border-top:1px dashed var(--line);padding-top:7px}
+/* historical observations */
+.obs-list{list-style:none;font-size:10.5px}
+.obs-list li{
+  display:flex;gap:8px;padding:5px 0;border-bottom:1px dashed var(--line);
+  color:var(--fg-dim);align-items:baseline;
+}
+.obs-list li:last-child{border-bottom:none}
+.obs-list .od{color:var(--fg-mute);flex:0 0 76px;font-size:9.5px;letter-spacing:.04em}
+.obs-list .ol{flex:0 0 auto}
+.chip.obs-vehicle{color:var(--violet);border-color:#4a3d78;background:rgba(179,156,240,.07)}
+.chip.obs-broker{color:var(--blue);border-color:#1e5a6e;background:rgba(94,200,224,.07)}
+.historical-tag{
+  font-size:8.5px;color:var(--fg-mute);border:1px dashed var(--line-hi);
+  padding:1px 5px;letter-spacing:.06em;
+}
+/* sparkline big */
+.bigspark{width:100%;height:auto}
+.bigspark .axis{stroke:var(--line-hi);stroke-width:1}
+.bigspark .path{fill:none;stroke:var(--em);stroke-width:1.6;stroke-linejoin:round}
+.bigspark .fill{fill:url(#g1);opacity:.55}
+.bigspark text{fill:var(--fg-mute);font-size:8px;font-family:var(--mono);letter-spacing:.06em}
+/* inspector actions */
+.dactions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+
+/* tooltips */
+.tt-anchor{position:relative;cursor:help;border-bottom:1px dotted var(--em-soft)}
+.tt{
+  position:absolute;z-index:60;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%) translateY(4px);
+  background:#0c2a1a;border:1px solid var(--em-soft);color:var(--fg);
+  font-size:10px;line-height:1.5;padding:8px 10px;width:min(300px,72vw);
+  opacity:0;pointer-events:none;transition:opacity .12s, transform .12s;
+  text-align:left;letter-spacing:.01em;box-shadow:0 8px 24px rgba(0,0,0,.6);
+}
+.tt::after{
+  content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);
+  border:5px solid transparent;border-top-color:var(--em-soft);
+}
+.tt-anchor:hover .tt,
+.tt-anchor:focus-visible .tt,
+.tt-anchor.tt-open .tt{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
+.tt b{color:var(--em);letter-spacing:.06em;font-size:9px;text-transform:uppercase;display:block;margin-bottom:3px}
+
+/* ── source drawer ──────────────────────────────── */
+.drawer-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .2s;z-index:90}
+.drawer-mask.on{opacity:1;pointer-events:auto}
+.drawer{
+  position:fixed;top:0;right:0;bottom:0;width:min(440px,92vw);z-index:99;
+  background:var(--bg2);border-left:1px solid var(--rule);
+  transform:translateX(102%);transition:transform .22s ease;display:flex;flex-direction:column;
+}
+.drawer.on{transform:none}
+.drawer-head{
+  display:flex;align-items:center;gap:10px;padding:16px 18px;
+  border-bottom:1px solid var(--rule);
+}
+.drawer-head h3{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--em)}
+.drawer-head .spacer{flex:1}
+.dclose{background:none;border:1px solid var(--line-hi);color:var(--fg-dim);font-family:var(--mono);cursor:pointer;padding:4px 10px;font-size:11px}
+.dclose:hover{color:var(--em);border-color:var(--em-soft)}
+.drawer-body{padding:16px 18px;overflow-y:auto;font-size:11px;line-height:1.65;color:var(--fg-dim)}
+.drawer-body h5{color:var(--fg);font-size:11px;letter-spacing:.1em;text-transform:uppercase;margin:16px 0 6px}
+.drawer-body h5::before{content:"— ";color:var(--em-soft)}
+.drawer-body code{color:var(--em);font-size:10.5px;background:var(--panel);padding:1px 5px;border:1px solid var(--line)}
+.drawer-body p{margin-bottom:8px}
+.drawer-body .disc{border:1px dashed var(--line-hi);padding:9px;margin-top:14px;font-size:10px;color:var(--fg-mute)}
+
+/* ── toast ──────────────────────────────────────── */
+.toast{
+  position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);z-index:120;
+  border:1px solid var(--em-soft);background:#0c2a1a;color:var(--fg);
+  font-size:11px;letter-spacing:.04em;padding:10px 16px;
+  opacity:0;pointer-events:none;transition:opacity .18s, transform .18s;
+  max-width:80vw;box-shadow:0 10px 30px rgba(0,0,0,.65);
+}
+.toast.err{border-color:var(--red);background:#2a0f0c;color:#f0c0b6}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast small{color:var(--fg-mute);display:block;margin-top:2px;font-size:10px}
+
+/* ── footer ─────────────────────────────────────── */
+footer{
+  margin-top:26px;padding-top:14px;border-top:1px solid var(--rule);
+  display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;
+  font-size:10px;color:var(--fg-mute);letter-spacing:.04em;
+}
+footer .glyph{font-size:10px}
+footer a{color:var(--fg-dim)}
+footer a:hover{color:var(--em)}
+
+/* ── responsive ─────────────────────────────────── */
+@media (max-width:1120px){
+  .c-obs,.c-mono{display:none}
+}
+@media (max-width:920px){
+  .c-spark-wrap{display:none}
+  .c-auth{min-width:130px}
+  .detail-inner{padding-left:16px}
+}
+@media (max-width:760px){
+  .grid{overflow-x:auto}
+  .thead,.thead > span{min-width:max-content}
+  .row-head{min-width:max-content}
+  .cmdwrap{min-width:100%}
+  .cmdhint{display:none}
+}
+@media (max-width:560px){
+  .c-dot,.thead .h-dot{display:none}
+  .c-auth{min-width:110px;flex:1.6}
+}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* density toggle — compact rows (local view state, never persisted) */
+body.dense .cell{padding:5px 10px}
+body.dense .c-name{font-size:12px}
+body.dense .c-name .dba,body.dense .row .c-dot small{display:none}
+body.dense .c-obs{font-size:10px}
+body.dense .detail-inner{padding-top:10px;padding-bottom:10px}
+body.dense .dpanel{padding:9px}
+@media (max-width:760px){
+  .row-head{min-width:max-content}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <header class="top">
+    <span class="glyph">◈</span>
+    <span class="title">SIGNAL <small>/ carrier-demos · 1 of 3</small></span>
+    <span class="spacer"></span>
+    <nav aria-label="demo pages" style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="top-link" href="1.html" aria-current="page">1.html · signal</a>
+      <a class="top-link" href="2.html">2.html</a>
+      <a class="top-link" href="3.html">3.html</a>
+      <a class="top-link" href="index.html">root</a>
+    </nav>
+  </header>
+
+  <div class="banner" role="note">
+    <b>ILLUSTRATIVE DEMO.</b> Every value on this page — carrier names, USDOT-format IDs, dates, counts, sparklines — is
+    <b>fictional sample data</b>, hand-typed for a UI demo. Nothing here is live, filed, verified, or a claim about any real
+    company. No risk or trust scores exist in this demo. Absent fields render as <span class="chip absent" tabindex="0"><span class="tt-anchor">NOT_ON_FILE<span class="tt"><b>NOT_ON_FILE · no claim</b>Missing → unknown, always. A missing field is not a negative, not a zero, and not guilt. This demo simply tells you the field is not on file. (Illustrative demo data.)</span></span></span>&nbsp;— the honest state, not a verdict.
+  </div>
+
+  <div class="cmdrow">
+    <div class="cmdwrap">
+      <span class="cmdprompt" aria-hidden="true">&gt;_</span>
+      <input id="cmd" type="search" placeholder="filter demo rows — try: ember  ·  authority  ·  6-digit example id"
+        aria-label="Filter illustrative carrier rows" autocomplete="off" spellcheck="false">
+      <button id="cmd-clear" aria-label="Clear filter" hidden>✕</button>
+    </div>
+    <button class="btn" id="btn-cd" title="Focus the command field">⌘K focus</button>
+    <button class="btn" id="btn-density" title="Compact rows further">▤ density: normal</button>
+    <button class="btn on" id="btn-showabs" aria-pressed="true" title="Keep NOT_ON_FILE states visible">∅ not-on-file: shown</button>
+    <button class="btn" id="btn-source">▤ source dossier</button>
+    <span class="cmdhint"><kbd>/</kbd> focus · <kbd>esc</kbd> blur · <kbd>↑↓</kbd> rows · <kbd>enter</kbd> expand · <kbd>c</kbd> copy id</span>
+  </div>
+
+  <main class="grid" aria-label="Illustrative carrier table">
+    <div class="thead" aria-hidden="true">
+      <span class="num c-id">#</span>
+      <span class="c-name">carrier</span>
+      <span class="h-dot c-dot">example dot id</span>
+      <span class="c-auth">authority (filed)</span>
+      <span class="c-pu">fleet (filed)</span>
+      <span class="c-obs">historical obs (vin)</span>
+      <span class="c-mono">mono / spark (illustrative)</span>
+      <span class="c-spark c-spark-wrap" style="min-width:96px;flex:0 0 96px;display:flex;justify-content:flex-end">30d spark</span>
+      <span class="c-caret"></span>
+    </div>
+    <div id="rows"></div>
+  </main>
+
+  <footer>
+    <span class="glyph">◈ signal</span>
+    <span><b style="color:var(--fg-dim)">standalone demo</b> · single self-contained html · no backend · no persistence · nothing here changes any real system</span>
+    <span class="spacer" style="flex:1"></span>
+    <a href="2.html">next → 2.html</a>
+  </footer>
+</div>
+
+<!-- source drawer -->
+<div class="drawer-mask" id="mask"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dtitle" hidden>
+  <div class="drawer-head">
+    <span class="glyph">▤</span>
+    <h3 id="dtitle">source dossier — demo data</h3>
+    <span class="spacer"></span>
+    <button class="dclose" id="dclose">esc ✕</button>
+  </div>
+  <div class="drawer-body">
+    <p><b style="color:var(--amber)">Everything in this drawer describes a fictional demo dataset.</b>
+    No real registry, no live query, no network call. The widget below exists to show <i>how a source panel would be
+    composed</i>, not to present evidence.</p>
+
+    <h5>where the numbers would come from</h5>
+    <p>In a real deployment this panel would name the dataset, its vintage timestamp and the exact query; a stranger could
+    re-run it. This demo ships <code>demo://illustrative</code> as the source — explicitly fake.</p>
+
+    <h5>field semantics shown in the demo</h5>
+    <p><code>authority (filed)</code> — a <b>filed registration field</b> in this fictional demo mirror. Filed ≠ operating
+    permission, and a pending/inactive value says nothing about a real carrier.</p>
+    <p><code>fleet (filed)</code> — snapshot counts at file time. Fleets change; the value is stale the moment the file
+    is written.</p>
+    <p><code>historical obs (vin)</code> — a <b>past event</b> linking a VIN-format string to a DOT-format string at some
+    demo date. It observes a recorded inspection, not present ownership, current authority, or the identity of any
+    driver at a dock today.</p>
+    <p><code>NOT_ON_FILE</code> — the field is missing in this fictional demo. Missing → unknown. Never a negative, never a score.</p>
+
+    <h5>what this demo deliberately refuses</h5>
+    <p>· no risk / trust scores — a score has an owner and a method; this demo has neither.<br>
+    · no “we caught X” counters — no denominator, no claim.<br>
+    · no automated verdicts from absences — <code>NOT_ON_FILE</code> stays text, never a color of guilt.<br>
+    · no persisted state — filter, expand and copy actions run in-memory only; a reload resets everything.</p>
+
+    <h5>how to verify a real carrier (outside this demo)</h5>
+    <p>Match the published contact/identifier to the record first — then challenge the channel, then confirm authority for
+    <i>this</i> load. Correspondence answers one layer; control, authority and binding are separate questions with
+    separate checks, and none of them is answered by this page.</p>
+
+    <div class="disc">
+      <b>DISCLOSURE</b> — “Atlas North”, “Meridian Haul”, “Ember Freight”, “Cobalt Line”, “Pine &amp; Iron”, “Quill
+      Transport” and all identifiers (e.g. <code>DOT 1234567</code>), dates, counts and sparklines are invented for this
+      UI exercise. Any resemblance to a real carrier or dataset is coincidental. Not live · not verified · no production
+      changes possible.
+    </div>
+  </div>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   SIGNAL demo — all data below is FICTIONAL & ILLUSTRATIVE.
+   ============================================================ */
+
+/* fictional carriers — invented names, invented ids, invented history */
+var CARRIERS = [
+  {
+    name:"Atlas North", dba:"(no dba in demo file)",
+    dot:"DOT 1234567", dotType:"example id",
+    auth:"active", authNote:"filed field, demo",
+    pu:14, drivers:17,
+    email:"operations@atlasnorth.example",
+    phone:"+1 (555) 014-0000",
+    city:"Duluth, MN", state:"MN",
+    obs:[ // historical VIN observations — past events only
+      {date:"2026-01-14", kind:"vehicle", label:"VIN …7K92 → example DOT", note:"recorded inspection event (fictional)"},
+      {date:"2025-09-03", kind:"vehicle", label:"VIN …2A11 → example DOT", note:"recorded inspection event (fictional)"}
+    ],
+    spark:[8,9,10,9,11,12,11,13,12,14,13,15,14,16,15,14,16,17,16,15],
+    note:"Invented mid-size sample row. All figures illustrative; filed fleet counts are stale-on-write in any real system."
+  },
+  {
+    name:"Meridian Haul", dba:"\"crosslines llc\" demo alias",
+    dot:"DOT 2011338", dotType:"example id",
+    auth:"pending", authNote:"filed field, demo",
+    pu:6, drivers:6,
+    email:null, // deliberately absent → NOT_ON_FILE, not a negative
+    phone:"+1 (555) 020-1138",
+    city:"Tulsa, OK", state:"OK",
+    obs:[
+      {date:"2025-11-22", kind:"broker", label:"broker-tender event (fictional)", note:"recorded correspondence check, historical"}
+    ],
+    spark:[12,11,12,13,12,11,10,11,12,11,10,10,11,10,9,10,11,10,10,9],
+    note:"Sample row with a pending filed status and a missing contact field — rendered NOT_ON_FILE, not as a red flag."
+  },
+  {
+    name:"Ember Freight", dba:"(no dba in demo file)",
+    dot:"DOT 3109777", dotType:"example id",
+    auth:"active", authNote:"filed field, demo",
+    pu:31, drivers:34,
+    email:"dispatch@emberfreight.example",
+    phone:"+1 (555) 031-0977",
+    city:"Fresno, CA", state:"CA",
+    obs:[
+      {date:"2025-06-30", kind:"vehicle", label:"VIN …F400 → example DOT", note:"recorded inspection event (fictional)"},
+      {date:"2025-03-19", kind:"vehicle", label:"VIN …F400 → example DOT", note:"same VIN observed again — historical only (fictional)"},
+      {date:"2024-12-08", kind:"broker", label:"broker-tender event (fictional)", note:"recorded correspondence check, historical"}
+    ],
+    spark:[5,6,7,9,8,10,12,11,13,15,14,16,17,16,18,19,18,20,19,21],
+    note:"Invented larger sample row. Sparkline is illustrative; it measures nothing real."
+  },
+  {
+    name:"Cobalt Line", dba:"(no dba in demo file)",
+    dot:"DOT 4002610", dotType:"example id",
+    auth:"inactive", authNote:"filed field, demo",
+    pu:null, drivers:null,
+    email:null,
+    phone:null,
+    city:"— (absent in demo file)", state:null,
+    obs:[],
+    spark:null,
+    note:"Sparse sample row: multiple absent fields. Correct behavior is NOT_ON_FILE everywhere, never a zero or a penalty."
+  },
+  {
+    name:"Pine & Iron", dba:"\"pine-and-iron co\" demo alias",
+    dot:"DOT 5511044", dotType:"example id",
+    auth:"active", authNote:"filed field, demo",
+    pu:3, drivers:4,
+    email:"office@pineiron.example",
+    phone:"+1 (555) 055-1104",
+    city:"Little Rock, AR", state:"AR",
+    obs:[
+      {date:"2026-02-11", kind:"vehicle", label:"VIN …8Q33 → example DOT", note:"recorded inspection event (fictional)"}
+    ],
+    spark:[3,4,3,5,4,4,3,4,5,4,4,5,5,4,4,5,4,3,4,4],
+    note:"Small one-truck-range sample row. In any real data, tiny fleets are exactly where naive samples invert meaning."
+  },
+  {
+    name:"Quill Transport", dba:"(no dba in demo file)",
+    dot:"DOT 6048155", dotType:"example id",
+    auth:{"type":"special"},
+    authNote:"two filed authorizations in demo row",
+    dual:true,
+    pu:9, drivers:10,
+    email:"hq@quilltransport.example",
+    phone:"+1 (555) 060-4815",
+    city:"Boise, ID", state:"ID",
+    obs:[
+      {date:"2025-08-27", kind:"broker", label:"broker-tender event (fictional)", note:"recorded correspondence check, historical"}
+    ],
+    spark:[7,7,8,8,7,9,8,8,9,9,8,8,9,10,9,9,8,9,9,10],
+    note:"Sample row carrying two filed authorization entries — shown as chips, not merged into one verdict."
+  },
+  {
+    name:"Harbor & Vale", dba:"(demo alias)", dot:"DOT 6609031", dotType:"example id",
+    auth:"active", authNote:"filed field, demo",
+    pu:18, drivers:20, email:"vale@harborvale.example", phone:"+1 (555) 066-0903",
+    city:"Portland, OR", state:"OR",
+    obs:[{date:"2026-03-05", kind:"vehicle", label:"VIN …H118 → example DOT", note:"recorded inspection event (fictional)"}],
+    spark:[10,11,10,12,11,13,12,14,13,12,14,15,14,13,15,16,15,16,17,16],
+    note:"Sample row for hover-tooltip density testing."
+  },
+  {
+    name:"Juniper Cartage", dba:"(no dba in demo file)", dot:"DOT 7725580", dotType:"example id",
+    auth:"pending", authNote:"filed field, demo",
+    pu:2, drivers:2, email:null, phone:"+1 (555) 077-2558",
+    city:"Cheyenne, WY", state:"WY",
+    obs:[],
+    spark:[2,3,2,3,4,3,2,3,3,2,3,4,3,4,5,4,3,4,5,4],
+    note:"Two-truck sample row with pending filing and absent contact — NOT_ON_FILE only."
+  }
+];
+
+/* ── dom ── */
+var rowsEl = document.getElementById("rows");
+var cmdEl  = document.getElementById("cmd");
+var toastEl= document.getElementById("toast");
+var dense  = false;
+var showAbs= true;
+var openIds= {1:true,3:true}; // two rows start expanded — page is rich at first glance
+var selIdx = 0;
+
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+
+/* tooltip anchor helper — hover AND keyboard focus (tabindex) */
+function tt(text, anchorExtra){
+  return '<span class="tt-anchor" tabindex="0">'
+    + anchorExtra + '<span class="tt">'+text+'</span></span>';
+}
+
+function chipAuth(c){
+  var a = c.auth && typeof c.auth==="object" && c.auth.type==="special" ? "dual" : c.auth;
+  if(a==="dual"){
+    return '<span class="chip authority-active">authority A — filed</span> <span class="chip source-note">authority B — filed</span>';
+  }
+  if(a==="active")  return '<span class="chip authority-active">active — filed</span>';
+  if(a==="pending") return '<span class="chip authority-pending">pending — filed</span>';
+  if(a==="inactive")return '<span class="chip authority-inactive">inactive — filed</span>';
+  return "";
+}
+
+function absentChip(meaning){
+  return '<span class="chip absent" tabindex="0"><span class="tt-anchor" tabindex="-1">NOT_ON_FILE<span class="tt">'
+    + '<b>not on file · no claim</b>' + esc(meaning) + ' Missing → unknown. Not a zero, not a negative, never a verdict. (Illustrative demo data.)</span></span></span>';
+}
+
+function fmtPu(c){
+  if(c.pu==null) return absentChip("No filed power-unit count in this demo row.");
+  return "<b>"+c.pu+"</b> <span>trucks</span> · "+(c.drivers==null?"<i style='color:var(--fg-mute)'>? drivers</i>":c.drivers+" <span>drv</span>");
+}
+
+function sparkSvg(c,i){
+  var small=true, w=84,h=22;
+  if(!c.spark){ return '<span class="spark-note">no series</span>'; }
+  var mn=Math.min.apply(null,c.spark), mx=Math.max.apply(null,c.spark);
+  var pts=c.spark.map(function(v,j){
+    var x=(j/(c.spark.length-1))*w;
+    var y=h-2-((v-mn)/((mx-mn)||1))*(h-6);
+    return x.toFixed(1)+","+y.toFixed(1);
+  });
+  var line=pts.join(" ");
+  var fill=pts[0]+" "+w+","+h+" 0,"+h;
+  return '<svg class="spark" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'" aria-label="illustrative 30-day series for '+esc(c.name)+' (fictional)"><polyline fill="none" stroke="currentColor" stroke-width="1.4" points="'+line+'"/><polygon points="'+fill+'" fill="currentColor" opacity="0.10"/></svg>'
+       + '<span class="spark-note">illust. 30d</span>';
+}
+
+function buildRow(c,i){
+  var id=i+1;
+  var open=openIds[id]?" open":"";
+  var sel=""; // set after render
+  var obsHtml="";
+  if(c.obs.length===0){
+    obsHtml = absentChip("No historical observations stored in this fictional demo dataset.");
+  } else {
+    obsHtml = c.obs.map(function(o){
+      return '<div style="font-size:10.5px;color:var(--fg-dim);padding:1px 0">'
+        + '<span style="color:var(--fg-mute)">'+esc(o.date)+'</span> · '
+        + esc(o.label) + ' <span class="historical-tag">historical</span></div>';
+    }).join("");
+  }
+  var html =
+  '<article class="row'+open+'" data-i="'+i+'" tabindex="0" role="button" aria-expanded="'+(!!openIds[id])+'">'
+   +'<div class="row-head">'
+    +'<span class="cell c-id">'+String(id).padStart(2,"0")+'</span>'
+    +'<span class="cell c-name">'+tt('<b>carrier name — demo</b>Fictional name. Press Enter to expand the inspector; press C to copy the example DOT id.','<b>'+esc(c.name)+'</b>')+'<span class="dba">'+esc(c.dba)+'</span></span>'
+    +'<span class="cell c-dot"><small>EXAMPLE DOT ID</small>'+tt('<b>example identifier, fictional</b>Format only — does not reference any real registration.','<b>'+esc(c.dot)+'</b>')+'</span>'
+    +'<span class="cell c-auth">'+tt('<b>authority — filed field (demo)</b>'+esc(c.authNote)+'. Filed ≠ operating permission; a pending/inactive value in real data tells you what was filed, not whether a carrier may operate.',chipAuth(c))+'</span>'
+    +'<span class="cell c-pu">'+tt('<b>fleet — filed snapshot (demo)</b>Counts stale at write time; illustrative.','<b>'+fmtPu(c)+'</b>')+'</span>'
+    +'<span class="cell c-obs"><span class="lab">HISTORICAL OBS (VIN · PAST EVENTS ONLY)</span>'
+      + tt('<b>historical observations — not presence</b>'+esc(c.obs.length? "Past recorded inspection/observation events (fictional dates). They are not current ownership, not operating authority, and not the identity of any person at a dock today.":"This demo row has no observations stored. Nothing happened 'never' — the field is simply absent in the demo dataset."),'<b>'+obsHtml+'</b>')+'</span>'
+    +'<span class="cell c-mono">'+esc(c.email? c.email.replace("@"," · at · ") : "")+ (c.email?"":absentChip("No filed contact address in this demo row."))+'</span>'
+    +'<span class="cell c-spark c-spark-wrap" style="min-width:96px;flex:0 0 96px;display:flex;align-items:center;justify-content:flex-end;gap:6px">'+sparkSvg(c,i)+'</span>'
+    +'<span class="cell c-caret" aria-hidden="true">'+(openIds[id]?"▾":"▸")+'</span>'
+   +'</div>'
+   +'<div class="detail">'
+    +'<div class="detail-inner">'
+
+     +'<div class="dpanel" style="flex:1.3">'
+      +'<h4>inspector / '+esc(c.name.toLowerCase().replace(/[^a-z]+/g,"-"))+'</h4>'
+      +'<dl class="kv">'
+       +'<dt>example dot id</dt><dd><b>'+esc(c.dot)+'</b></dd>'
+       +'<dt>authority (filed)</dt><dd>'+chipAuth(c)+'</dd>'
+       +'<dt>fleet (filed)</dt><dd>'+fmtPu(c)+'</dd>'
+       +'<dt>contact</dt><dd>'+(c.email? esc(c.email):absentChip("No filed contact address in this demo row."))+'</dd>'
+       +'<dt>phone (demo)</dt><dd>'+(c.phone? esc(c.phone):absentChip("No filed phone in this demo row."))+'</dd>'
+       +'<dt>location</dt><dd>'+(c.city? esc(c.city):absentChip("No filed city/state in this demo row."))+'</dd>'
+      +'</dl>'
+      +'<div class="d-no" style="margin-top:8px;font-size:10px;color:var(--fg-mute);line-height:1.55">'+esc(c.note)+'</div>'
+      +'<div class="dactions">'
+       +'<button class="btn s-copy" data-dot="'+esc(c.dot)+'">⧉ copy example id</button>'
+       +'<button class="btn s-spark" data-i="'+i+'">↯ spark: detailed</button>'
+       +'<button class="btn s-source">▤ source dossier</button>'
+      +'</div>'
+     +'</div>'
+
+     +'<div class="dpanel" style="flex:1">'
+      +'<h4>historical observations — vin (past events only)</h4>'
+      + obsHtml
+      +'<div class="d-no" style="margin-top:8px;font-size:10px;color:var(--fg-mute);line-height:1.55">'
+      +'A historical VIN→DOT observation is a <b>past</b> event. It never proves present ownership, current authority, or who stands at a dock today. Distinguish <span class="chip source-note">filed field</span> from <span class="chip obs-broker">historical obs</span> always.</div>'
+     +'</div>'
+
+     +'<div class="dpanel big" style="flex:1.5">'
+      +'<h4>30-day illustrative series (fictional)</h4>'
+      + (c.spark
+          ? bigSpark(c,i)
+          : '<div style="padding:6px 0">'+absentChip("No illustrative series stored for this demo row.")+'<p style="font-size:10px;color:var(--fg-mute);margin-top:6px">Absence stays text. No fallback invented series, no zero line.</p></div>')
+      +'<div class="d-no" style="font-size:10px;color:var(--fg-mute);margin-top:6px">Synthetic SVG polyline. Marked <span class="historical-tag">illustrative</span> everywhere it appears. It measures nothing real.</div>'
+     +'</div>'
+
+    +'</div>'
+   +'</div>'
+  +'</article>';
+  return html;
+}
+
+function bigSpark(c,i){
+  var w=520,h=110,pad=24;
+  var mn=Math.min.apply(null,c.spark), mx=Math.max.apply(null,c.spark);
+  var pts=c.spark.map(function(v,j){
+    var x=pad+(j/(c.spark.length-1))*(w-pad-8);
+    var y=h-16-((v-mn)/((mx-mn)||1))*(h-38);
+    return [x.toFixed(1),y.toFixed(1)];
+  });
+  var line=pts.map(function(p,j){return (j?"L":"M")+p[0]+" "+p[1];}).join(" ");
+  var area=pts.map(function(p,j){return (j? "L":"M")+p[0]+" "+p[1];}).join(" ")+" L"+(w-8)+" "+(h-16)+" L"+pad+" "+(h-16)+" Z";
+  return '<svg class="bigspark" viewBox="0 0 '+w+' '+h+'" style="width:100%;height:auto" aria-label="illustrative fictional series for '+esc(c.name)+'">'
+   +'<defs><linearGradient id="sg'+i+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34e39a" stop-opacity=".35"/><stop offset="1" stop-color="#34e39a" stop-opacity="0"/></linearGradient></defs>'
+   +'<line class="axis" x1="'+pad+'" y1="'+(h-16)+'" x2="'+(w-8)+'" y2="'+(h-16)+'"/>'
+   +'<path d="'+area+'" fill="url(#sg'+i+')"/>'
+   +'<path d="'+line+'" fill="none" stroke="#34e39a" stroke-width="1.6"/>'
+   +'<circle cx="'+pts[pts.length-1][0]+'" cy="'+pts[pts.length-1][1]+'" r="3" fill="#34e39a"/>'
+   +'<text x="'+pad+'" y="12">illustrative · fictional · no scale</text>'
+   +'<text x="'+pad+'" y="'+(h-4)+'">t-30d</text>'
+   +'<text x="'+(w-8)+'" y="'+(h-4)+'" text-anchor="end">now</text>'
+  +'</svg>';
+}
+
+/* ── render ── */
+function render(){
+  var q=(cmdEl.value||"").trim().toLowerCase();
+  var list=CARRIERS.filter(function(c){
+    if(!showAbs && (c.email==null||c.pu==null)) return false;
+    if(!q) return true;
+    var hay=[c.name,c.dba,c.dot,c.auth,c.city,c.state,c.email,c.note,
+             c.obs.map(function(o){return o.label+" "+o.date;}).join(" ")].join(" ").toLowerCase();
+    return hay.indexOf(q)!==-1;
+  });
+  rowsEl.innerHTML = list.length ? list.map(function(c){return buildRow(c,CARRIERS.indexOf(c));}).join("") : '<p role="status" style="padding:24px">No sample carriers match. Clear the search to restore all rows.</p>';
+  // caret sync
+  rowsEl.querySelectorAll(".row").forEach(function(r){
+    var idx=+r.dataset.i;
+    r.classList.toggle("open", !!openIds[idx+1]);
+    r.querySelector(".c-caret").textContent = r.classList.contains("open")?"▾":"▸";
+  });
+}
+
+/* ── toast ── */
+var toastT;
+function toast(msg,err){
+  clearTimeout(toastT);
+  toastEl.className="toast on"+(err?" err":"");
+  toastEl.textContent=msg;
+  toastT=setTimeout(function(){toastEl.className="toast";},2600);
+}
+
+/* ── clipboard (local demo only, no persistence) ── */
+function copyDemo(text,label){
+  function ok(){toast("Copied "+label+" ("+text+") ✓","");}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(ok,function(){fallback();});
+  } else fallback();
+  function fallback(){
+    var ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";
+    document.body.appendChild(ta);ta.select();
+    try{if(!document.execCommand("copy"))throw new Error("Clipboard denied");ok();}catch(e){toast("Copy failed — browser blocked it",true);}
+    document.body.removeChild(ta);
+  }
+}
+
+/* ── drawer ── */
+var mask=document.getElementById("mask"), drawer=document.getElementById("drawer"), drawerReturn=null;
+function openDrawer(){drawerReturn=document.activeElement;mask.classList.add("on");drawer.hidden=false;requestAnimationFrame(function(){drawer.classList.add("on");document.getElementById('dclose').focus();});}
+function closeDrawer(){mask.classList.remove("on");drawer.classList.remove("on");setTimeout(function(){drawer.hidden=true;if(drawerReturn&&drawerReturn.isConnected)drawerReturn.focus();},220);}
+drawer.addEventListener('keydown',function(e){if(e.key!=='Tab')return;var all=Array.from(drawer.querySelectorAll('button,a[href],input,[tabindex="0"]')).filter(function(el){return !el.hidden;});var first=all[0],last=all[all.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
+mask.addEventListener("click",closeDrawer);
+document.getElementById("dclose").addEventListener("click",closeDrawer);
+
+/* ── events (delegated) ── */
+cmdsListeners();
+function cmdsListeners(){
+  cmdEl.addEventListener("input",function(){document.getElementById("cmd-clear").hidden=!cmdEl.value;render();});
+  document.getElementById("cmd-clear").addEventListener("click",function(){cmdEl.value="";document.getElementById("cmd-clear").hidden=true;render();cmdEl.focus();});
+
+  rowsEl.addEventListener("click",function(e){
+    var copyBtn=e.target.closest(".s-copy");
+    if(copyBtn){ e.stopPropagation(); copyDemo(copyBtn.dataset.dot,"example DOT id"); return; }
+    var sparkBtn=e.target.closest(".s-spark");
+    if(sparkBtn){ e.stopPropagation(); var chart=sparkBtn.closest('.detail-inner').querySelector('.dpanel.big'); chart.hidden=!chart.hidden; sparkBtn.textContent=chart.hidden?'↯ show chart':'↯ hide chart'; return; }
+    var srcBtn=e.target.closest(".s-source");
+    if(srcBtn){ e.stopPropagation(); openDrawer(); return; }
+    var row=e.target.closest(".row");
+    if(!row) return;
+    var idx=+row.dataset.i, id=idx+1;
+    openIds[id]=!openIds[id];
+    row.classList.toggle("open",openIds[id]);
+    row.setAttribute("aria-expanded",!!openIds[id]);
+    row.querySelector(".c-caret").textContent=openIds[id]?"▾":"▸";
+  });
+
+  // keyboard row nav
+  document.addEventListener("keydown",function(e){
+    var rows=Array.prototype.slice.call(rowsEl.querySelectorAll(".row"));
+    if(e.key==="/" && !e.target.matches('input,textarea,select')){ e.preventDefault(); cmdEl.focus(); return; }
+    if(e.key==="Escape"){
+      if(drawer.classList.contains("on")){closeDrawer();return;}
+      document.activeElement&&document.activeElement.blur&&document.activeElement.blur();
+      return;
+    }
+    if(e.target.matches('input,textarea,select,button') || e.target.closest('.tt-anchor')) return;
+    if(rows.length===0) return;
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      e.preventDefault();
+      selIdx=(selIdx+(e.key==="ArrowDown"?1:-1)+rows.length)%rows.length;
+      rows[selIdx].focus();
+      rows[selIdx].scrollIntoView({block:"nearest"});
+      return;
+    }
+    var row=document.activeElement&&document.activeElement.closest? document.activeElement.closest(".row"):null;
+    if(!row) return;
+    var idx=+row.dataset.i,id=idx+1;
+    if(e.key==="Enter"){
+      e.preventDefault();
+      openIds[id]=!openIds[id];
+      row.classList.toggle("open",openIds[id]);
+      row.setAttribute("aria-expanded",!!openIds[id]);
+      row.querySelector(".c-caret").textContent=openIds[id]?"▾":"▸";
+      return;
+    }
+    if(e.key==="c"||e.key==="C"){
+      if(document.activeElement.tagName==="INPUT")return;
+      e.preventDefault();
+      var d=rowsEl.querySelector('.row[data-i="'+idx+'"] .s-copy');
+      if(d) copyDemo(d.dataset.dot,"example DOT id");
+    }
+  });
+
+  document.addEventListener("keydown",function(e){
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){ e.preventDefault(); cmdEl.focus(); cmdEl.select(); }
+  });
+
+  document.getElementById("btn-cd").addEventListener("click",function(){cmdEl.focus();});
+  document.getElementById("btn-density").addEventListener("click",function(){
+    dense=!dense;
+    document.body.classList.toggle("dense",dense);
+    this.textContent="▤ density: "+(dense?"compact":"normal");
+    this.classList.toggle("on",dense);
+    toast((dense?"COMPACT":"NORMAL")+" density — local view state only, nothing persisted","");
+  });
+  document.getElementById("btn-showabs").addEventListener("click",function(){
+    showAbs=!showAbs;
+    this.textContent="∅ not-on-file: "+(showAbs?"shown":"filtered");
+    this.classList.toggle("on",showAbs);
+    this.setAttribute("aria-pressed",showAbs);
+    render();
+    toast(showAbs?"Absent fields visible again — NOT_ON_FILE stays truthful":"Absences hidden — demo view only; real products must never hide them silently","");
+  });
+  document.getElementById("btn-source").addEventListener("click",openDrawer);
+}
+
+/* ── boot ── */
+render();
+// focus first open row's inspector? keep clean: nothing focused on load.
+document.title="carrier-demos / 1 — SIGNAL (illustrative)";
+// tooltip keyboard toggle (enter/space on .tt-anchor)
+document.addEventListener("keydown",function(e){
+  if((e.key==="Enter"||e.key===" ")&&e.target.classList&&e.target.classList.contains("tt-anchor")&&e.target.getAttribute("tabindex")==="0"){
+    e.preventDefault();
+    e.target.classList.toggle("tt-open");
+  }
+});
+</script>
+</body>
+</html>

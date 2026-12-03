@@ -1,0 +1,64 @@
+name: Hourly production publication health
+
+on:
+  schedule:
+    - cron: '43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: publication-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check deployed application and selected immutable generation
+        id: public_check
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          python scripts/monitor_publication.py | tee "$RUNNER_TEMP/publication-monitor.json"
+      - name: Record independent monitor failure or recovery
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@v7
+        env:
+          CHECK_OUTCOME: ${{ steps.public_check.outcome }}
+        with:
+          script: |
+            const label = 'publication-monitor-failure';
+            const marker = '<!-- publication-monitor-owned -->';
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const passed = process.env.CHECK_OUTCOME === 'success';
+            try { await github.rest.issues.getLabel({ ...context.repo, name: label }); }
+            catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({ ...context.repo, name: label, color: 'd93f0b', description: 'Independent hourly public-boundary monitor failure' });
+            }
+            const issues = await github.paginate(github.rest.issues.listForRepo, { ...context.repo, state: 'open', labels: label, per_page: 100 });
+            const owned = issues.filter(issue => !issue.pull_request && issue.body?.includes(marker));
+            if (passed) {
+              for (const issue of owned) {
+                await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: `Independent public-boundary check recovered in ${run}. This is a point-in-time observation, not an availability guarantee.` });
+                await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+              }
+            } else {
+              const body = `${marker}\nIndependent hourly public-boundary check failed or could not run. Review the failing step: ${run}\nChecks cover configured app HTML, its deployed generation selector, publication receipts, source vintage lag, and all seven Parquet range/CORS responses. No claim of continuous availability is made.`;
+              if (owned.length) {
+                await github.rest.issues.update({ ...context.repo, issue_number: owned[0].number, body });
+                await github.rest.issues.createComment({ ...context.repo, issue_number: owned[0].number, body: `Monitor remains failing: ${run}` });
+              } else {
+                await github.rest.issues.create({ ...context.repo, title: 'Production publication monitor failed', body, labels: [label] });
+              }
+            }

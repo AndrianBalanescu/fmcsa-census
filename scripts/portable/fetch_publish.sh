@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# Run from a dedicated checkout: producers intentionally use repo-relative data/.
+set -euo pipefail
+umask 077
+MODE="${1:-run}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
+ENV_FILE="${ENV_FILE:-$PROJECT_DIR/.env}"
+if [[ -f "$ENV_FILE" ]]; then set -a; source "$ENV_FILE"; set +a; fi
+STATE_DIR="${STATE_DIR:-$PROJECT_DIR/data}"
+if [[ "$STATE_DIR" != "$PROJECT_DIR/data" ]]; then
+    echo 'STATE_DIR must equal PROJECT_DIR/data; use an isolated checkout.' >&2; exit 64
+fi
+export STATE_DIR PROJECT_DIR
+PYTHON="${PYTHON:-python3}"
+log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
+trap 'rc=$?; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; exit "$rc"' ERR
+case "$MODE" in run|harvest|check|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|check|verify]' >&2; exit 64;; esac
+cd "$PROJECT_DIR"
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+
+# Metadata-only means no pipeline import, no source downloads and no writes.
+if [[ "$MODE" == check ]]; then
+    "$PYTHON" - <<'CHECK_PY'
+import ast, json, pathlib, sys
+sys.path.insert(0, 'scripts')
+from monitor_publication import json_response
+root = pathlib.Path('.')
+tree = ast.parse((root / 'ingest/pipeline.py').read_text())
+ids = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == 'SOURCE_IDS' for t in n.targets))
+p = root / 'data/export/source_versions.json'
+saved = json.loads(p.read_text()) if p.exists() else {}
+previous = saved.get('sources', saved)
+current = {}
+for name, dataset in ids.items():
+    metadata = json_response(f'https://data.transportation.gov/api/views/{dataset}.json')
+    version = metadata.get('rowsUpdatedAt') or metadata.get('dataUpdatedAt')
+    if not isinstance(version, (int, float)) or version <= 0:
+        raise ValueError(f'Missing source timestamp: {name}')
+    current[name] = version
+print(json.dumps({'changed': previous != current, 'sources': current}, indent=2))
+CHECK_PY
+    exit 0
+fi
+
+for v in R2_PUBLIC_BASE_URL; do
+    if [[ "$MODE" != harvest && -z "${!v:-}" ]]; then log "Missing configuration: $v"; exit 1; fi
+done
+if [[ "$MODE" == run ]]; then
+    for v in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_R2_ACCESS_KEY_ID CLOUDFLARE_R2_SECRET_ACCESS_KEY R2_BUCKET; do
+        if [[ -z "${!v:-}" ]]; then log "Missing configuration: $v"; exit 1; fi
+    done
+    if [[ -n "${GH_TOKEN:-}" ]]; then
+        : "${GH_REPO:?GH_REPO required with GH_TOKEN}"
+        : "${GH_REF:?GH_REF required with GH_TOKEN}"
+    fi
+fi
+export R2_PUBLIC_BASE_URL="${R2_PUBLIC_BASE_URL:-}"
+if [[ "$MODE" != harvest ]]; then
+    "$PYTHON" - <<'PY'
+import os
+from urllib.parse import urlparse
+u = urlparse(os.environ['R2_PUBLIC_BASE_URL'])
+if u.scheme != 'https' or not u.netloc or u.username or u.password or u.query or u.fragment or u.path.rstrip('/').endswith('/data') or '/generations/' in u.path:
+    raise SystemExit('R2_PUBLIC_BASE_URL must be a configured HTTPS root before generations/ and data/')
+PY
+fi
+
+# Validate ALL public artifact bytes, plus exact seven range responses. Reuse
+# shared receipt requirements and HTTP helpers rather than accepting HTTP 200.
+verify_public() {
+    export R2_PUBLIC_BASE_URL
+    "$PYTHON" - <<'PY'
+import hashlib, json, os, pathlib, sys, urllib.request
+from urllib.parse import quote
+sys.path.insert(0, 'scripts')
+from monitor_publication import fetch, json_response
+from verify_publication import REQUIRED_PARQUETS, REQUIRED_JSON
+root = pathlib.Path(os.environ.get('STATE_DIR', 'data')) / 'export'
+if os.environ.get('VERIFY_PUBLISHED_STATE'):
+    root = pathlib.Path('data/portable-published')
+generation = os.environ.get('GENERATION')
+if not generation:
+    root = pathlib.Path('data/portable-published')
+    generation = json.loads((root / 'generation.json').read_text())['generation']
+if not generation or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in generation):
+    raise ValueError('Unsafe generation ID')
+base = os.environ['R2_PUBLIC_BASE_URL'].rstrip('/') + '/generations/' + generation
+selection = json_response(base + '/data/generation.json')
+if selection.get('generation') != generation or selection.get('data_base_url') != base:
+    raise ValueError('Generation selection mismatch')
+raw = fetch(base + '/data/publication-manifest.json')[2]
+if hashlib.sha256(raw).hexdigest() != selection.get('publication_manifest_sha256'):
+    raise ValueError('Public receipt digest mismatch')
+# Pin to local receipt when verifying a candidate, not merely a self-consistent remote.
+if (root / 'generation.json').exists() and json.loads((root / 'generation.json').read_text()).get('generation') == generation:
+    if selection != json.loads((root / 'generation.json').read_text()) or raw != (root / 'publication-manifest.json').read_bytes():
+        raise ValueError('Public receipt/selector differs from local candidate')
+entries = json.loads(raw)['files']
+for name in (*[p + '.parquet' for p in REQUIRED_PARQUETS], *REQUIRED_JSON, 'stats/index.json'):
+    if name not in entries: raise ValueError(f'Missing required receipt entry: {name}')
+for name, expected in entries.items():
+    rel = pathlib.PurePosixPath(name)
+    if rel.is_absolute() or '..' in rel.parts or str(rel) != name:
+        raise ValueError('Unsafe receipt path')
+    digest = hashlib.sha256(); size = 0
+    print(f'Public GET: {name}', flush=True)
+    request = urllib.request.Request(base + '/data/' + quote(name), headers={'User-Agent': 'curl/8.5.0', 'Accept': 'application/json' if name.endswith('.json') else '*/*'})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        if response.status != 200: raise ValueError(f'HTTP failure: {name}')
+        for chunk in iter(lambda: response.read(1024 * 1024), b''):
+            digest.update(chunk); size += len(chunk)
+    if size != expected['bytes'] or digest.hexdigest() != expected['sha256']:
+        raise ValueError(f'Public bytes/hash mismatch: {name}')
+for name in REQUIRED_PARQUETS:
+    status, headers, body = fetch(base + '/data/' + name + '.parquet', {'Range': 'bytes=0-3'})
+    if status != 206 or body != b'PAR1' or headers.get('Content-Range', '').lower() != f"bytes 0-3/{entries[name + '.parquet']['bytes']}":
+        raise ValueError(f'Invalid range response: {name}')
+print(f'Public generation {generation}: all {len(entries)} full hashes/bytes and seven exact PAR1 ranges verified')
+PY
+}
+if [[ "$MODE" == verify ]]; then verify_public; exit 0; fi
+mkdir -p "$STATE_DIR" "$STATE_DIR/export" "$STATE_DIR/raw" "$PROJECT_DIR/web/public/data"
+# Kernel releases this lock on errors/signals; no stale mkdir lock after a crash.
+command -v flock >/dev/null || { log 'flock is required'; exit 1; }
+exec 9>"$STATE_DIR/portable-harvest.lock"
+if ! flock -n 9; then log 'Another harvest owns the lock'; exit 75; fi
+log "Starting mode=$MODE"
+FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
+trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
+GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness
+changed="$(sed -n 's/^changed=//p' "$FRESHNESS_OUTPUT")"
+case "$changed" in true|false) ;; *) log 'Missing/invalid pipeline changed output'; exit 1;; esac
+log "FMCSA changed=$changed"
+if [[ "$changed" == true || ! -s data/export/processed/truck_analytics.json ]]; then
+    "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed"
+fi
+# Stage complete outputs even on unchanged runs: footer and auditor read here.
+for name in carriers_details safety changes inspections_history carrier_shippers broker_bonds vin_plate_index; do
+    cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
+done
+cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
+mkdir -p "$PROJECT_DIR/web/public/data/stats"
+cp -R "$STATE_DIR/export/stats/." "$PROJECT_DIR/web/public/data/stats/"
+"$PYTHON" "$PROJECT_DIR/scripts/footer_stats.py"
+cp "$PROJECT_DIR/web/public/data/footer_stats.json" "$STATE_DIR/export/"
+"$PYTHON" "$PROJECT_DIR/scripts/fuel_price.py" --output-dir "$STATE_DIR/export"
+cp "$STATE_DIR/export/fuel_latest.json" "$STATE_DIR/export/fuel_history.json" "$PROJECT_DIR/web/public/data/"
+"$PYTHON" "$PROJECT_DIR/scripts/verify_publication.py" "$STATE_DIR/export"
+rc=0
+"$PYTHON" "$PROJECT_DIR/scripts/audit_health.py" || rc=$?
+if [[ "$rc" == 2 ]]; then log 'WARNING: audit exit 2: live parity UNVERIFIED';
+elif [[ "$rc" != 0 ]]; then exit "$rc"; fi
+if [[ "$MODE" == harvest ]]; then log 'Harvest complete; no upload or Pages dispatch requested'; exit 0; fi
+# Compare source/content changes, not fetch/derived-footer clock stamps. The
+# full receipt remains byte-exact; this signature is only a no-op decision key.
+"$PYTHON" - <<'SIGNATURE_PY'
+import hashlib, json, pathlib
+root = pathlib.Path('data/export')
+files = json.loads((root / 'publication-manifest.json').read_text())['files']
+semantic = dict(files)
+for name, stamp in [('fuel_latest.json', 'fetched_at'), ('fuel_history.json', 'fetched_at'), ('footer_stats.json', 'generated_at')]:
+    document = json.loads((root / name).read_text())
+    document.pop(stamp, None)
+    semantic[name] = hashlib.sha256(json.dumps(document, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+(root / 'portable-content-sha256').write_text(hashlib.sha256(json.dumps(semantic, sort_keys=True).encode()).hexdigest() + '\n')
+SIGNATURE_PY
+if [[ -f "$STATE_DIR/portable-published/portable-content-sha256" ]] && cmp -s data/export/portable-content-sha256 "$STATE_DIR/portable-published/portable-content-sha256"; then
+    export GENERATION="$("$PYTHON" -c 'import json; print(json.load(open("data/portable-published/generation.json"))["generation"])')"
+    export VERIFY_PUBLISHED_STATE=1
+    verify_public
+    unset VERIFY_PUBLISHED_STATE
+    log "Unchanged content: verified generation=$GENERATION; no upload"
+    # Dispatch retry remains independent of successful publication state.
+else
+export GENERATION="$(date -u '+%Y%m%dT%H%M%SZ')-$("$PYTHON" -c 'import uuid; print(uuid.uuid4().hex[:12])')"
+export CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_R2_ACCESS_KEY_ID CLOUDFLARE_R2_SECRET_ACCESS_KEY R2_BUCKET
+export R2_PUBLIC_BASE_URL
+"$PYTHON" - <<'PY'
+import hashlib, json, mimetypes, os, pathlib
+import boto3
+from botocore.config import Config
+root = pathlib.Path(os.environ.get('STATE_DIR', 'data')) / 'export'
+root = root.resolve()
+selection = {'generation': os.environ['GENERATION'], 'data_base_url': os.environ['R2_PUBLIC_BASE_URL'].rstrip('/') + '/generations/' + os.environ['GENERATION'], 'publication_manifest_sha256': hashlib.sha256((root / 'publication-manifest.json').read_bytes()).hexdigest()}
+(root / 'generation.json').write_text(json.dumps(selection, indent=2) + '\n')
+receipt = json.loads((root / 'publication-manifest.json').read_text())
+s3 = boto3.client('s3', endpoint_url='https://' + os.environ['CLOUDFLARE_ACCOUNT_ID'] + '.r2.cloudflarestorage.com', region_name='auto', aws_access_key_id=os.environ['CLOUDFLARE_R2_ACCESS_KEY_ID'], aws_secret_access_key=os.environ['CLOUDFLARE_R2_SECRET_ACCESS_KEY'], aws_session_token=os.environ.get('CLOUDFLARE_R2_SESSION_TOKEN') or None, config=Config(connect_timeout=30, read_timeout=300, retries={'max_attempts': 3}))
+prefix = 'generations/' + os.environ['GENERATION'] + '/data/'
+for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
+    rel = pathlib.PurePosixPath(name)
+    src = root / rel
+    if rel.is_absolute() or '..' in rel.parts or str(rel) != name or not src.resolve().is_relative_to(root) or not src.is_file():
+        raise ValueError('Unsafe or missing publication path')
+    s3.upload_file(str(src), os.environ['R2_BUCKET'], prefix + name, ExtraArgs={'ContentType': mimetypes.guess_type(name)[0] or 'application/octet-stream'})
+print(f'Uploaded {len(receipt["files"]) + 2} receipt-scoped objects')
+PY
+verify_public
+mkdir -p "$STATE_DIR/portable-published"
+cp data/export/publication-manifest.json "$STATE_DIR/portable-published/publication-manifest.json.part"
+cp data/export/generation.json "$STATE_DIR/portable-published/generation.json.part"
+mv "$STATE_DIR/portable-published/publication-manifest.json.part" "$STATE_DIR/portable-published/publication-manifest.json"
+mv "$STATE_DIR/portable-published/generation.json.part" "$STATE_DIR/portable-published/generation.json"
+cp data/export/portable-content-sha256 "$STATE_DIR/portable-published/portable-content-sha256.part"
+mv "$STATE_DIR/portable-published/portable-content-sha256.part" "$STATE_DIR/portable-published/portable-content-sha256"
+fi
+if [[ -n "${GH_TOKEN:-}" ]]; then
+    export GH_TOKEN GH_REPO GH_REF
+    dispatch_marker="$STATE_DIR/portable-published/pages-dispatched"
+    dispatch_ok=0
+    if [[ -f "$dispatch_marker" ]] && [[ "$(cat "$dispatch_marker")" == "$GENERATION" ]]; then dispatch_ok=1; fi
+    # Pages choice and its dispatch are separate recoverable operations. Retry a
+    # failed dispatch even when the public generation and variables already match.
+    export DISPATCH_OK="$dispatch_ok"
+    "$PYTHON" - <<'PY'
+import json, os, urllib.error, urllib.request
+repo = os.environ['GH_REPO']
+if len(repo.split('/')) != 2 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-' for c in repo):
+    raise ValueError('GH_REPO must be configured as owner/repository')
+payload = {'ref': os.environ['GH_REF'], 'inputs': {'generation': os.environ['GENERATION'], 'data_base_url': os.environ['R2_PUBLIC_BASE_URL'].rstrip('/') + '/generations/' + os.environ['GENERATION']}}
+headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
+# Repository selection vars advance only after complete public verification.
+# They do not pretend to create a complete rolling recovery release.
+for name, value in [('PUBLISHED_DATA_BASE_URL', payload['inputs']['data_base_url']), ('PUBLISHED_GENERATION', os.environ['GENERATION'])]:
+    endpoint = f'https://api.github.com/repos/{repo}/actions/variables/{name}'
+    body = json.dumps({'name': name, 'value': value}).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(endpoint, data=body, headers=headers, method='PATCH'), timeout=60) as response:
+            if response.status != 204: raise ValueError('Repository variable update failed')
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404: raise
+        with urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/variables', data=body, headers=headers, method='POST'), timeout=60) as response:
+            if response.status != 201: raise ValueError('Repository variable creation failed')
+if os.environ['DISPATCH_OK'] != '1':
+    request = urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/workflows/deploy-pages.yml/dispatches', data=json.dumps(payload).encode(), headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        if response.status != 204: raise ValueError('Pages dispatch failed')
+    print('Pages dispatch accepted; deployment completion must be checked separately')
+else:
+    print('Selection variables verified/updated; Pages dispatch already accepted for this generation')
+PY
+    printf '%s\n' "$GENERATION" > data/portable-published/pages-dispatched.part
+    mv data/portable-published/pages-dispatched.part data/portable-published/pages-dispatched
+fi
+log "DONE generation=$GENERATION"
+if [[ -n "${FMCSA_WEBKEY:-}" ]]; then
+    "$PYTHON" "$PROJECT_DIR/scripts/qcmobile_sample.py" || log "QCMobile sample failed; publication already finished"
+fi

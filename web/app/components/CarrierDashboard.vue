@@ -1,0 +1,88 @@
+<script setup lang="ts">
+/**
+ * CarrierDashboard — the FULL roadside inspections list: the one true long list.
+ *
+ * Everything else (identity, key:values, KPI, pulse, fleet, shippers, last-5,
+ * sources) lives instantly on CarrierCard. This component opens only to browse
+ * the complete docket with violation drill-down and VIN/plate filter. It loads
+ * its two companions (MCMIS citations + rbkj-cgst tractors for the docket's own
+ * dates) once per carrier, cached.
+ */
+import { ref, watch, onMounted } from 'vue'
+import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuckDB'
+import { fetchTractorsForDates, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
+import { fetchCarrierViolations, type CarrierViolationRecord } from '~/composables/useCarrierViolations'
+import InspectionDocket from '~/components/dash/InspectionDocket.vue'
+
+const props = withDefaults(defineProps<{
+  carrier: CarrierSearchResult
+  inspections: InspectionRecord[]
+  inspLoading?: boolean
+  focusQuery?: string
+}>(), {
+  inspLoading: false,
+  focusQuery: ''
+})
+
+interface DocketExtra {
+  violations: CarrierViolationRecord[]
+  tractors: RoadsideTractorRecord[]
+}
+const extraCache = new Map<number, DocketExtra>()
+const violations = ref<CarrierViolationRecord[]>([])
+const docketTractors = ref<RoadsideTractorRecord[]>([])
+const loadingViolations = ref(false)
+
+async function loadExtras(dot: number) {
+  const hit = extraCache.get(dot)
+  if (hit) {
+    violations.value = hit.violations
+    docketTractors.value = hit.tractors
+    return
+  }
+  if (loadingViolations.value) return
+  loadingViolations.value = true
+  try {
+    const v = await fetchCarrierViolations(dot)
+    // Tractors join on the docket's own dates — wait until inspections are in.
+    const t = await fetchTractorsForDates(dot, props.inspections.map(i => String(i.date)))
+    violations.value = v
+    docketTractors.value = t
+    extraCache.set(dot, { violations: v, tractors: t })
+  } catch (err) {
+    console.warn(`Could not load docket extras for DOT ${dot}:`, err)
+  } finally {
+    loadingViolations.value = false
+  }
+}
+
+onMounted(() => {
+  if (props.inspections.length) void loadExtras(props.carrier.dot)
+})
+
+// If the card expanded before its lazy inspections landed, fetch extras then.
+watch(() => props.inspections.length, (n) => {
+  if (n > 0 && !extraCache.has(props.carrier.dot) && !loadingViolations.value) {
+    void loadExtras(props.carrier.dot)
+  }
+})
+</script>
+
+<template>
+  <div class="text-xs">
+    <div class="flex items-center justify-between mb-1">
+      <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">
+        Full roadside docket · MCMIS fx4q-ay7w · 8mt8-2mdr citations
+      </span>
+      <span v-if="inspLoading" class="text-[9px] text-emerald-600 animate-pulse font-mono">loading…</span>
+    </div>
+    <InspectionDocket
+      :inspections="inspections"
+      :violations="violations"
+      :tractors="docketTractors"
+      :loading="inspLoading"
+      :loading-violations="loadingViolations"
+      :focus-query="focusQuery"
+    />
+  </div>
+</template>

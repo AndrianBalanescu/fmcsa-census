@@ -1,0 +1,16 @@
+[Unit]
+Description=FMCSA Census immutable dataset harvest and publication
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/fmcsa-census
+Environment=ENV_FILE=/etc/fmcsa-census.env
+Environment=PYTHON=/opt/fmcsa-census/.venv/bin/python
+ExecStart=/bin/bash /opt/fmcsa-census/scripts/portable/fetch_publish.sh run
+TimeoutStartSec=12h
+UMask=0077
+Nice=10
+CPUWeight=25
+MemoryMax=8G

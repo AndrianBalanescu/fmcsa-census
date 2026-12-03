@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Run the named OOS selection cases in docs/OOS-REGRESSION.md against build_carriers_details.
+
+Census status I stays out of the profile: the producer keeps STATUS_CODE A/P only.
+The "do not drop a non-active registration" case is an OOS STATUS of INACTIVE on an
+A/P carrier. That is the filter the SQL is forbidden to apply.
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+import duckdb
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ingest.pipeline import build_carriers_details
+
+CENSUS_HEADER = (
+    "dot_number,docket1prefix,docket1,legal_name,dba_name,status_code,"
+    "phy_street,phy_city,phy_state,phy_zip,phy_country,phone,email_address,"
+    "company_officer_1,company_officer_2,power_units,truck_units,total_drivers,"
+    "total_cdl,total_intrastate_drivers,mcs150_date,add_date,carrier_operation,"
+    "safety_rating,safety_rating_date,review_date,review_type,hm_ind,"
+    "crgo_genfreight,bus_units,carship,business_org_desc"
+)
+OOS_HEADER = "dot_number,legal_name,dba_name,oos_date,oos_reason,status,rescind_date"
+
+
+def census_row(dot, status):
+    fields = [""] * len(CENSUS_HEADER.split(","))
+    fields[0] = str(dot)
+    fields[3] = f"Name {dot}"
+    fields[5] = status
+    return ",".join(fields)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        census = tmp / "census.csv"
+        oos = tmp / "oos.csv"
+        out = tmp / "carriers_details.parquet"
+        census.write_text(
+            "\n".join([
+                CENSUS_HEADER,
+                census_row(7989, "A"),
+                census_row(1000206, "A"),
+                census_row(1001, "A"),
+                census_row(1002, "A"),
+                census_row(999999, "I"),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        oos.write_text(
+            "\n".join([
+                OOS_HEADER,
+                "1000206,X,,2010-04-13,reason,ACTIVE,2010-04-23",
+                "1000206,X,,2011-07-11,reason,INACTIVE,",
+                "1000206,X,,2011-03-01,reason,INACTIVE,",
+                "1001,X,,2024-02-01,reason,INACTIVE,",
+                "1002,X,,2019-01-01,reason,ACTIVE,2020-01-01",
+                "999999,X,,2024-02-01,reason,INACTIVE,",
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        con = duckdb.connect()
+        build_carriers_details(con, str(census), None, str(oos), None, str(out))
+        rows = {
+            int(dot): (oos_date, oos_reason, rescinded, allowed)
+            for dot, oos_date, oos_reason, rescinded, allowed in con.execute(
+                "SELECT dot, oos_date, oos_reason, oos_rescinded_date, allowed_to_operate "
+                f"FROM read_parquet('{out}')"
+            ).fetchall()
+        }
+    expected = {
+        7989: (None, None, None, None),
+        1000206: ("2011-03-01", "reason", "2010-04-23", None),
+        1001: ("2024-02-01", "reason", None, None),
+        1002: (None, None, "2020-01-01", None),
+    }
+    failed = False
+    for dot, want in expected.items():
+        got = rows.get(dot)
+        if got != want:
+            print(f"DOT {dot}: got {got}, want {want}", file=sys.stderr)
+            failed = True
+    if 999999 in rows:
+        print("DOT 999999 census status I is in the profile; A/P filter failed", file=sys.stderr)
+        failed = True
+    if failed:
+        raise SystemExit(1)
+    print("OOS selection cases matched the producer")
+
+
+if __name__ == "__main__":
+    main()

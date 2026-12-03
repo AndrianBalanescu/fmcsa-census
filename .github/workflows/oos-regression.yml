@@ -1,0 +1,27 @@
+name: OOS selection regression
+
+on:
+  push:
+    paths:
+      - ingest/pipeline.py
+      - scripts/oos_regression.py
+      - docs/OOS-REGRESSION.md
+      - .github/workflows/oos-regression.yml
+  pull_request:
+    paths:
+      - ingest/pipeline.py
+      - scripts/oos_regression.py
+      - docs/OOS-REGRESSION.md
+      - .github/workflows/oos-regression.yml
+  workflow_dispatch:
+
+jobs:
+  cases:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install duckdb
+      - run: python scripts/oos_regression.py

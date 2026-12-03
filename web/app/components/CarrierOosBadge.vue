@@ -1,0 +1,55 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { OctagonAlert, CircleHelp } from 'lucide-vue-next'
+
+const props = defineProps<{
+  date?: string | null
+  reason?: string | null
+  vintage?: string | null
+  oosLoadFailed?: boolean
+}>()
+
+const description = computed(() => [
+  props.oosLoadFailed
+    ? 'FMCSA carrier OOS state could not be read from this snapshot'
+    : 'FMCSA carrier Out of Service order reported in this snapshot',
+  props.vintage ? `Snapshot: ${props.vintage}` : 'Snapshot date unavailable',
+  props.date ? `Order date: ${props.date}` : '',
+  props.reason || ''
+].filter(Boolean).join(' · '))
+</script>
+
+<template>
+  <span v-if="oosLoadFailed" class="carrier-oos-badge carrier-oos-badge--unknown" :title="description" :aria-label="`Out of service state unknown. ${description}`">
+    <CircleHelp aria-hidden="true" />
+    OOS UNKNOWN
+  </span>
+  <span v-else-if="date?.trim()" class="carrier-oos-badge" :title="description" :aria-label="`Out of service. ${description}`">
+    <OctagonAlert aria-hidden="true" />
+    OUT OF SERVICE
+  </span>
+</template>
+
+<style scoped>
+.carrier-oos-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border: 1px solid #fda4af;
+  border-radius: 5px;
+  background: #fff1f2;
+  color: #9f1239;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.carrier-oos-badge svg { width: 14px; height: 14px; }
+.carrier-oos-badge--unknown {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+}
+</style>

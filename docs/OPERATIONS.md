@@ -1,0 +1,270 @@
+# Operations: daily datasets and GitHub Pages
+
+## Publication state
+
+Observed 2026-12-03:
+
+- `https://ohmycarrier.com/data/generation.json` selects `20261203T033138Z-23d004eaa1a9` on `data.ohmycarrier.com`. Hostinger logged `DONE` for that generation at 03:39:44 UTC after 126 full hashes and seven PAR1 range checks.
+- Daily publication is the Hostinger timer `fmcsa-census-harvest` (`OnCalendar=*-*-* *:17:00 UTC`). `ingest.yml` is manual dispatch only.
+- `https://data.ohmycarrier.com/data/meta.json` is an older prefix (`dataset_version` 2026-10-28). The live files are under `generations/<id>/`.
+- `/opt/ohmycarrier` on the same VM is a different app. Do not replace its timer.
+
+Open items are in [TODO.md](../TODO.md).
+
+## Automation contract
+
+Source of truth: [ingest.yml](../.github/workflows/ingest.yml),
+[deploy-pages.yml](../.github/workflows/deploy-pages.yml), and
+[verify_publication.py](../scripts/verify_publication.py).
+
+`ingest.yml` accepts manual dispatch. The daily run is the Hostinger timer, not this workflow.
+
+1. The FMCSA producer restores the complete `data-latest` release, extracts scoped
+   statistics, checks upstream freshness, and rebuilds only when necessary.
+   Unchanged FMCSA data is restored into browser staging rather than omitted.
+   Footer statistics are generated after staging the complete FMCSA candidate.
+2. An independent EIA fuel producer refreshes `fuel_latest.json` and
+   `fuel_history.json` daily, even if FMCSA has not changed. Producer artifacts
+   have two-day retention; they are not the long-term recovery record.
+3. Publication can proceed if either producer succeeds, using the previous
+   release for the failed producer's data. With no previous complete release,
+   that fallback cannot bootstrap missing data. If both producers fail, no new
+   generation is published. A partial producer failure remains an alert even
+   when fallback publication succeeds; carried-forward data is not newly fresh.
+4. The combined candidate is checked for completeness, JSON validity, file sizes
+   and SHA-256 receipts, then audited for integrity and optional live parity.
+5. A generation ID is `${github.run_id}-${github.run_attempt}`. Objects are
+   published under `generations/<id>/data/` in R2. The public files are read back
+   and matched against the receipt; every required Parquet gets a range probe.
+6. Only after verification does the workflow update the rolling `data-latest`
+   GitHub release and dispatch Pages with that generation and URL explicitly
+   selected. Preserve old R2 generations: immutable here means run-specific
+   publication paths, not a bucket-level overwrite/delete prohibition.
+
+The seven required browser Parquets are:
+
+- `carriers_details.parquet`
+- `safety.parquet`
+- `changes.parquet`
+- `inspections_history.parquet`
+- `carrier_shippers.parquet`
+- `broker_bonds.parquet`
+- `vin_plate_index.parquet`
+
+`meta.json` must give matching `sha256` and `bytes` entries for all seven.
+Companions are `change-feed-meta.json`, `inspection_analytics.json`,
+`fuel_latest.json`, `fuel_history.json`, `footer_stats.json`, `stats/index.json`,
+and all scope files referenced by that index. `publication-manifest.json`
+records required file hashes and sizes; `generation.json` identifies the
+selected generation, its public base URL and the receipt's SHA-256. The rolling
+release also retains pipeline recovery inputs such as source versions,
+snapshots, and `stats-scopes.tar.gz`; preserve that complete release for fallback.
+
+### App pinning and HTTP requirements
+
+For the reported infrastructure, a selected app data base is
+`https://data.ohmycarrier.com/generations/<id>` — **without** trailing `/data`.
+The helper appends `data/<artifact>`; R2 objects therefore live at
+`https://data.ohmycarrier.com/generations/<id>/data/<artifact>`.
+
+Pages resolves an explicit manual selection, or reads `generation.json` from
+`data-latest` for pushes and dispatches without a complete explicit selection.
+Supply both manual inputs together. It checks the selected public generation
+metadata and receipt, typechecks, and builds with
+`NUXT_PUBLIC_DATA_BASE_URL` set to that immutable generation. Local datasets are
+not bundled into the Pages artifact. Changes to the selected data URL require a
+new static build; changing an Actions variable does not change an existing app.
+Without an explicit data URL, the client helper stays same-origin: it never
+implicitly selects an external bucket.
+
+After deployment, Pages verifies the selected `meta.json` against its receipt
+and checks **all seven** Parquets for HTTP `206`, exact four-byte `PAR1` body,
+and a matching `Content-Range` total. These probes do not replace checking the
+actual deployed browser app and browser CORS behavior.
+
+The artifact host must allow the actual app origins through CORS, permit GET and
+range access/preflight, and expose headers needed by browser range consumers
+(such as `Content-Range` and `Accept-Ranges`). Review allowed origins when adding
+preview hosts or moving domains; do not assume a successful server-side curl
+probe proves browser CORS. Keep TLS working on both the app and data host.
+
+### Publish guard: token permissions and bypass
+
+The guard step calls `gh run view` with the workflow's default `github.token`, which
+already has the `actions: read` permission declared in `deploy-pages.yml`; no
+additional secret is required.
+
+**Bypass procedure (explicit, manual, and only for a known-good generation):**
+1. Confirm the generation's `generation.json`, `publication-manifest.json`, full
+   SHA-256 receipts and range probes are valid (these checks run before the guard).
+2. Confirm the originating ingest run's failure is understood and its outputs were
+   either repaired or replaced — never on a partial unselected prefix.
+3. Dispatch `deploy-pages.yml` manually with both generation inputs **and**
+   `force_publish=true` plus a non-empty `force_publish_reason`. The guard then
+   logs a `::warning::FORCED PUBLISH` line naming the actor, reason, failing
+   ingest run and conclusion, and proceeds; it refuses when the reason is empty
+   or the input is absent/false. Do not weaken the guard itself.
+
+The guard classifies three generation formats before touching `gh`:
+
+- `YYYYMMDDTHHMMSSZ-<hex12>` — a VM publication from `scripts/portable/fetch_publish.sh`, which already verified full hashes, bytes and seven PAR1 ranges; no GitHub ingest run applies, so it passes with an explanatory line.
+- `<github-run-id>-<attempt>` — an ingest-run generation; the run is resolved and must be `success` unless the auditable bypass above is used.
+- anything else — refused with a distinct error, so a malformed id can never reach `gh` and kill the step via `set -euo pipefail`.
+
+This guard hard-fails when the selected generation traces to an unsuccessful
+ingest run. A VM generation id (`YYYYMMDDTHHMMSSZ-<hex12>`) is not an ingest
+run id and passes that check.
+
+Set these at repository level (or otherwise make them available to both
+workflows). Values below describe the reported target, not installed settings.
+
+| Kind | Name | Value / purpose |
+| --- | --- | --- |
+| Variable | `R2_BUCKET` | `transparentdot` |
+| Variable | `R2_PUBLIC_BASE_URL` | `https://data.ohmycarrier.com`, root before `generations/` and `data/` |
+| Variable | `NUXT_PUBLIC_DATA_BASE_URL` | Explicit HTTPS data base; initially `https://data.ohmycarrier.com`. Required by ingest's configuration gate; Pages overrides it with the verified generation URL for its build. |
+| Secret | `CLOUDFLARE_ACCOUNT_ID` | Account ID owning this R2 bucket |
+| Secret | `CLOUDFLARE_R2_ACCESS_KEY_ID` | Dedicated bucket-scoped R2 S3 access key ID |
+| Secret | `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | Matching dedicated R2 S3 secret access key |
+| Optional secret | `FMCSA_WEBKEY` | FMCSA QCMobile key for live parity audit |
+
+The workflows map the dedicated R2 secrets to AWS SDK/CLI environment names and
+use `https://<account-id>.r2.cloudflarestorage.com` with region `auto`. Do not
+substitute unrelated AWS credentials. Public bucket URLs are not S3 endpoints.
+Without `FMCSA_WEBKEY`, audit exit code 2 is explicitly reported as **live parity
+unverified** while offline invariants may pass; it is not a live parity success.
+The CI key is separate from a user's browser-local QCMobile key and must never
+be embedded in public Nuxt config or the static app.
+
+Use Actions-based Pages deployment and permit the workflows' declared token
+permissions: ingest needs release writes, workflow dispatch and issue writes;
+Pages needs Pages deployment/OIDC, repository/action reads and issue writes.
+Check environment protection rules for `github-pages`. No personal access token
+is required by the checked-in workflows; they use `github.token`.
+
+### Create the least-privilege R2 publisher
+
+1. Sign in to the Cloudflare dashboard for the account owning `transparentdot`.
+   Open **R2 Object Storage → Manage R2 API Tokens** and create an R2 API token
+   (use an account-owned publisher where available, according to account policy).
+2. Choose **Object Read & Write**, not Admin Read & Write. Apply it only to the
+   specific bucket `transparentdot`, not all buckets. Choose an appropriate
+   lifetime and record a rotation owner. Restrictions must allow GitHub-hosted
+   runners; do not restrict it to a local workstation's address.
+3. Securely capture the resulting **Access Key ID** and **Secret Access Key**
+   when shown. These are the S3 credentials, not the admin API bearer token.
+   Keep the secret in a password manager; do not paste it into chat, a commit,
+   shell history, command arguments or Actions logs. If creation is unavailable,
+   an account administrator must create this scoped credential or grant the
+   necessary token-management permission; do not broaden the CI credential.
+4. Store each value with `gh secret set` on stdin. Run this in a local shell with tracing off (`set +x`). Replace `OWNER/REPOSITORY`. Authenticate `gh` first. Do not print the values.
+
+```bash
+set +x
+REPO='OWNER/REPOSITORY'
+python3 -c 'import getpass,sys; sys.stdout.write(getpass.getpass("Cloudflare account ID: "))' \
+  | gh secret set CLOUDFLARE_ACCOUNT_ID --repo "$REPO"
+python3 -c 'import getpass,sys; sys.stdout.write(getpass.getpass("R2 access key ID: "))' \
+  | gh secret set CLOUDFLARE_R2_ACCESS_KEY_ID --repo "$REPO"
+python3 -c 'import getpass,sys; sys.stdout.write(getpass.getpass("R2 secret access key: "))' \
+  | gh secret set CLOUDFLARE_R2_SECRET_ACCESS_KEY --repo "$REPO"
+# Optional, only if live parity is wanted:
+python3 -c 'import getpass,sys; sys.stdout.write(getpass.getpass("FMCSA QCMobile key: "))' \
+  | gh secret set FMCSA_WEBKEY --repo "$REPO"
+```
+
+Check command exit statuses. `gh secret list --repo "$REPO"` shows names, not
+secret contents; use that to confirm installation, never print secret values.
+Configure the three non-secret variables in Settings → Secrets and variables →
+Actions → Variables. Rotate exposed credentials immediately; removing a log is
+not a substitute for revocation.
+
+## First bootstrap
+
+Use these steps for a new installation or recovery. The observed deployment is in Publication state above. A successful Pages run does not prove an ingest run succeeded.
+
+1. Put the workflows on the default branch.
+2. Install the scoped publisher secrets and required variables above. Confirm
+   Actions permissions, Pages source/environment, app-domain certificate and
+   R2 TLS/CORS. Do not call the app live while Pages TLS remains unprovisioned.
+3. Manually run **Daily FMCSA, Fuel and Dataset Publication** (`ingest.yml`) on
+   the intended default branch. Allow the initial full rebuild; no complete
+   prior release means both producers must provide the first complete baseline.
+4. Inspect producer outcomes, completeness/audit output, public receipt hashes
+   and all seven range probes. Record the run URL, generation ID, receipt and
+   timestamps. A missing QCMobile key means live parity remains unverified.
+5. Follow the dispatched Pages run separately. Confirm generation resolution,
+   build, deployment and post-deploy checks. Publication success does not prove
+   the dispatched deployment succeeded. A Pages push before the first verified
+   release has no `generation.json` to resolve and cannot bootstrap the data.
+6. With a browser, confirm the custom app URL/TLS, generation displayed/served,
+   carrier lookup, inspections, changes, scoped stats, footer and fuel data;
+   inspect failed network/CORS requests and confirm data URLs use the selected
+   generation. Confirm the next scheduled run and subscribe to failure alerts.
+   Only then record automation as deployed and operational.
+
+## Portable VM harvest
+
+For the isolated Hostinger/systemd harvester, configuration, receipt checks, and limits, see [portable runbook](../scripts/portable/README.md).
+Do not change `/opt/ohmycarrier` or its refresh timer. That directory is a different app.
+
+## Monitoring and recovery
+
+- Ingest creates or comments on an issue labeled
+  `daily-data-automation-failure`, linking the failed run. That includes producer
+  failure even if fallback allows publication. A successful publication with
+  **both** producers successful closes existing daily alerts.
+- Pages creates/comments on `pages-deployment-failure` for build, deployment or
+  verification failures; a successful verified Pages run closes those alerts.
+- Subscribe to Actions and these issues; issue creation is not an external pager
+  or a dead-man monitor for workflows that never start. Check run history for
+  missing schedules, cancellation, disabled Actions and issue-permission errors.
+- Start with the failed step and configuration. Distinguish upstream fetch,
+  incomplete restore, hash/size mismatch, audit, S3 authorization, public TLS,
+  range/CORS and Pages failures. Never suppress a receipt mismatch or replace a
+  missing Parquet with a placeholder to get a green run.
+- Fix the cause and rerun. A new run attempt gets a new generation ID. Do not
+  overwrite an old generation. A failed publication may leave an incomplete
+  unselected R2 prefix; do not manually promote it. A failure after release update
+  but before Pages completion may leave app and rolling release on different
+  generations; inspect both run histories rather than assuming atomic cutover.
+
+### Roll back the app's dataset selection
+
+Retain the previous verified generation ID and full public base URL from its
+successful run/`generation.json`, along with its receipt. Do not select an
+unverified or partially uploaded prefix, and do not delete generations still
+used by deployed apps or rollback records.
+
+In Actions, manually dispatch `deploy-pages.yml` on the desired reviewed code
+ref, supplying **both** inputs:
+
+- `generation`: the prior verified `<run-id>-<attempt>`;
+- `data_base_url`: `https://data.ohmycarrier.com/generations/<that-id>`.
+
+Pages re-verifies that generation, rebuilds the app pinned to it and runs its
+post-deploy checks. Inspect the resulting browser app too. This is a dataset
+selection rollback using the dispatched code ref, not an automatic code rollback.
+Changing the variable alone does not repin an existing static app. This dispatch
+does not rewind `data-latest`: a later push/default dispatch or daily publication
+can select the newer generation again. Coordinate the next scheduled run while you investigate.
+
+## Moving the app origin: browser-local data
+
+Browser storage is origin-scoped (scheme, host and port). Moving from a Pages
+hostname to `ohmycarrier.com`, between apex and `www`, or between HTTP and HTTPS
+means the new origin **does not inherit** the old origin's carrier lists,
+settings, saved QCMobile keys, or OPFS offline dataset caches. They are not
+necessarily erased at the old origin, but will appear lost at the new one.
+Changing only the external data URL is not itself an app-origin migration.
+
+Before cutover, export carrier lists/watchlists as JSON using the old app's
+supported save/export control. Keep that file, import it explicitly at the new
+origin using the supported load/import control, and verify the lists. Reapply
+settings manually, re-enter the QCMobile key only if the user wants it on the new
+origin, and re-download offline datasets there. There is **no automatic key
+upload, cross-origin key transfer, or general settings/cache migration**. List
+exports carry list definitions/USDOT numbers, not a frozen copy of census rows
+or a backup of keys/settings. Preserve access to the old origin until users have
+exported what they need; DNS changes and redirects cannot transfer browser
+storage on their own.

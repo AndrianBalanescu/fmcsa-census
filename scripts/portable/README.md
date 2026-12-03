@@ -1,0 +1,103 @@
+# Portable Hostinger harvester
+
+Use a **dedicated checkout**, not an existing serving application's directory.
+The pipeline and footer/audit helpers intentionally read fixed `data/` and
+`web/public/data/` paths. `STATE_DIR` cannot redirect them. The script resolves
+its root two levels above `scripts/portable`, independent of caller cwd.
+
+## Modes
+
+- `check`: read all eight Socrata metadata timestamps, print changed/source JSON;
+  no raw downloads, rebuilds or filesystem writes. Network/metadata errors fail.
+- `harvest`: freshness-aware pipeline once, truck analytics, all seven Parquets,
+  scoped stats, footer, fresh EIA snapshot/history, complete receipt and integrity
+  audit. No R2 credentials or publication required.
+- `run` (default): harvest, upload receipt-scoped objects to a unique immutable
+  R2 generation, read back **every full object SHA-256 and byte count**, and check
+  all seven exact `206`/`PAR1`/`Content-Range` responses. Optional Pages dispatch
+  happens only after those gates. Dispatch acceptance is not deployment success.
+- `verify`: repeat full public checks for `GENERATION`, or the locally recorded
+  `data/portable-published/generation.json`. A matching local selector also pins the remote
+  receipt to local bytes. Independent verification without a local receipt is
+  self-consistency verification, not an authenticated external root.
+
+`--check-freshness` is a mutating pipeline invocation, NOT a dry run. Its exit
+code means success/failure, not changed/unchanged. The wrapper captures the
+pipeline's `GITHUB_OUTPUT` changed flag and never runs a redundant second build.
+Fuel is refreshed even when FMCSA is unchanged. A content signature excludes only
+volatile fetch/generated timestamps for the three regenerated JSON artifacts;
+matching content triggers full prior-generation verification rather than upload.
+Changes to any other content, including fuel values, publish a new immutable
+object set. Old generations are not deleted. No automatic repository pulls,
+runtime dependency installs or endpoint defaults.
+A successful receipt is stored under `data/portable-published/` only after public
+verification. On a later identical complete receipt, the prior generation is
+re-verified and upload/dispatch is skipped; a mismatch never skips work.
+
+## Installation
+
+Requires Linux `flock`, Python 3.11+, git (if deploying by clone), and a venv:
+
+```sh
+# Use an explicitly selected checkout and revision; do not overwrite a legacy app.
+cd /opt/fmcsa-census
+python3 -m venv .venv
+.venv/bin/python -m pip install duckdb xlrd==2.0.2 boto3
+install -m 600 .env.example /etc/fmcsa-census.env
+# Fill protected configuration through your credential manager/SSH stdin.
+# Never put credentials in command arguments, transcripts or a public checkout.
+ENV_FILE=/etc/fmcsa-census.env PYTHON=.venv/bin/python \
+  bash scripts/portable/fetch_publish.sh check
+```
+
+Configure all five R2 fields; use bucket-scoped Object Read & Write credentials,
+not unrelated AWS credentials or admin-token-derived credentials. Optional
+`CLOUDFLARE_R2_SESSION_TOKEN` supports temporary credentials. `GH_TOKEN` requires
+explicit `GH_REPO=owner/repository` and `GH_REF`; it must permit workflow dispatch
+and Actions repository-variable writes. Without GH_TOKEN, R2 publication alone
+is performed; neither Pages dispatch nor repository selection is advanced.
+No repository/ref fallback is selected. `FMCSA_WEBKEY` is optional: audit exit 2
+is reported as **live parity UNVERIFIED**, not a parity success. Any other audit
+failure prevents publication. Configuration is trusted shell syntax, sourced
+only from `ENV_FILE` (default checkout `.env`). Keep it mode 0600/root-owned.
+
+Review the supplied systemd unit paths/resource limits, then install only if the
+new unit names are unused:
+
+```sh
+install -m 644 scripts/portable/fmcsa-census-harvest.service /etc/systemd/system/
+install -m 644 scripts/portable/fmcsa-census-harvest.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl start --no-block fmcsa-census-harvest.service
+journalctl -u fmcsa-census-harvest.service -f
+# After checking first real run; never create a second cron for the same job:
+systemctl enable --now fmcsa-census-harvest.timer
+systemctl list-timers fmcsa-census-harvest.timer
+```
+
+Timer: hourly at minute 17 UTC plus up to five minutes jitter, persistent catch-up.
+Kernel `flock` prevents simultaneous run/harvest invocations; contention exits 75.
+A run may take hours on the first multi-GB fetch. Unit timeout is 12 hours and
+memory cap 8 GiB to reduce impact on existing services. Inspect free disk and RAM
+before starting; there is no automatic cache deletion. Failed downloads preserve
+partial files according to the pipeline's resume contract. Journal failures stay
+visible; no fictitious notification hook or suppressed exit code.
+
+After complete public verification, the wrapper updates configured repository
+variables `PUBLISHED_DATA_BASE_URL` and `PUBLISHED_GENERATION`, then dispatches
+Pages explicitly. Those variables are selection state, **not** a complete
+`data-latest` recovery release. Repository-variable writes are sequential; Pages
+must validate a matched generation/base pair and public receipt, failing closed
+while values are inconsistent. The checked-in Actions schedule remains unchanged;
+avoid competing publishers operationally before claiming the VM has replaced
+Actions/homelab scheduling. Verify browser CORS and Pages completion separately;
+server-side checks do not prove browser health.
+
+## Existing Hostinger deployment
+
+Inspection on 2026-12-01 found `/opt/ohmycarrier` is a different legacy application
+serving port 8091. Its `ohmycarrier-refresh.timer` runs daily 09:15 UTC and its
+wrapper restarts the serving service. Do not replace that wrapper, directory,
+service or timer for this harvester. New files belong under `/opt/fmcsa-census`
+and new units use `fmcsa-census-harvest.*` only. Installation and command evidence
+must be recorded separately from this runbook; this text is not a success receipt.

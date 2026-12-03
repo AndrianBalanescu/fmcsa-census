@@ -1,0 +1,480 @@
+name: Daily FMCSA, Fuel and Dataset Publication
+
+concurrency:
+  group: ingest-and-r2-publish
+  cancel-in-progress: false
+
+on:
+  # Daily publication runs on the Hostinger timer (fmcsa-census-harvest).
+  # This workflow stays manual so a second runner does not download and upload
+  # another full generation into the same bucket.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+jobs:
+  fmcsa:
+    name: Daily FMCSA metadata check and rebuild
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.freshness.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install duckdb
+      - name: Restore complete previous release and extract stats before freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p data/export
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" --dir data/export --clobber || {
+            if gh release view data-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 1; fi
+            echo 'No prior release; first run will establish a baseline.'
+          }
+          if [ -s data/export/truck_analytics.json ]; then
+            mkdir -p data/export/processed
+            mv data/export/truck_analytics.json data/export/processed/truck_analytics.json
+          fi
+          if [ -s data/export/stats-scopes.tar.gz ]; then
+            tar -xzf data/export/stats-scopes.tar.gz -C data/export
+          fi
+          if [ -d data/export/stats ]; then mkdir -p web/public/data; mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/; fi
+
+      - name: Check FMCSA freshness and rebuild only when needed
+        id: freshness
+        run: python ingest/pipeline.py --check-freshness
+
+      - name: Generate truck analytics for changed or missing source generation
+        env:
+          FMCSA_CHANGED: ${{ steps.freshness.outputs.changed }}
+        run: |
+          set -euo pipefail
+          if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/processed/truck_analytics.json ]; then
+            python ingest/truck_analytics.py --output-dir data/export/processed
+          fi
+          test -s data/export/processed/truck_analytics.json
+
+      - name: Restore unchanged FMCSA outputs to browser staging
+        if: steps.freshness.outputs.changed == 'false'
+        run: |
+          set -euo pipefail
+          mkdir -p web/public/data
+          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json; do
+            test -s "data/export/$file" || { echo "::error::Required restored artifact missing: $file"; exit 1; }
+            cp "data/export/$file" web/public/data/
+          done
+          test -s data/export/stats/index.json
+          mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
+
+      - name: Require every FMCSA generation output
+        run: |
+          set -euo pipefail
+          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json; do
+            test -s "data/export/$file" || { echo "::error::Required FMCSA output missing: $file"; exit 1; }
+          done
+          test -s data/export/stats/index.json
+
+      - name: Stage regenerated analytics, manifests and change feed before footer
+        run: |
+          set -euo pipefail
+          mkdir -p web/public/data
+          cp data/export/inspection_analytics.json data/export/meta.json data/export/change-feed-meta.json web/public/data/
+          cp data/export/*.parquet web/public/data/
+          mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
+
+      - name: Generate compact footer statistics
+        run: |
+          python scripts/footer_stats.py
+          cp web/public/data/footer_stats.json data/export/
+
+      - name: Upload complete FMCSA candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmcsa-candidate
+          path: data/export/
+          if-no-files-found: error
+          retention-days: 2
+
+  fuel:
+    name: Independent daily EIA fuel refresh
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.fuel_changed.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore previous release fuel as comparison baseline
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data/baseline
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" --pattern 'fuel_latest.json' --pattern 'fuel_history.json' --dir data/baseline --clobber || {
+            if gh release view data-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 1; fi
+            echo 'No prior release; fuel refresh will establish a baseline.'
+          }
+      - run: pip install xlrd==2.0.2
+      - run: python scripts/fuel_price.py
+      - name: Record whether fuel artifacts changed
+        id: fuel_changed
+        run: |
+          set -euo pipefail
+          if [ ! -s data/baseline/fuel_latest.json ] || ! cmp -s data/baseline/fuel_latest.json web/public/data/fuel_latest.json || [ ! -s data/baseline/fuel_history.json ] || ! cmp -s data/baseline/fuel_history.json web/public/data/fuel_history.json; then
+            echo 'result=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'result=false' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuel-candidate
+          path: |
+            web/public/data/fuel_latest.json
+            web/public/data/fuel_history.json
+          if-no-files-found: error
+          retention-days: 2
+
+  refresh:
+    needs: [fmcsa, fuel]
+    if: ${{ !cancelled() && (needs.fmcsa.result == 'success' || needs.fuel.result == 'success') }}
+    name: Daily FMCSA refresh and generation publication
+    runs-on: ubuntu-latest
+    outputs:
+      generation: ${{ steps.generation.outputs.id }}
+      data_base_url: ${{ steps.generation.outputs.data_base_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pipeline dependencies
+        run: pip install duckdb xlrd==2.0.2
+
+      - name: Require configured publication infrastructure
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+          NUXT_PUBLIC_DATA_BASE_URL: ${{ vars.NUXT_PUBLIC_DATA_BASE_URL }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          SECRET_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          for key in R2_BUCKET R2_PUBLIC_BASE_URL NUXT_PUBLIC_DATA_BASE_URL ACCOUNT_ID ACCESS_KEY SECRET_KEY; do
+            if [ -z "${!key}" ]; then echo "::error::Missing required Actions configuration: $key"; exit 1; fi
+          done
+          python - "$R2_PUBLIC_BASE_URL" "$NUXT_PUBLIC_DATA_BASE_URL" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+          for value in sys.argv[1:]:
+              parsed = urlparse(value)
+              if parsed.scheme != 'https' or not parsed.netloc or parsed.query or parsed.fragment:
+                  raise SystemExit(f"Expected configured HTTPS URL without query/fragment: {value!r}")
+          if sys.argv[1].rstrip('/').endswith('/data'):
+              raise SystemExit('R2_PUBLIC_BASE_URL must be origin/prefix root before data/')
+          PY
+
+      - name: Prepare clean candidate staging directories
+        run: mkdir -p data/export web/public/data
+
+      - name: Restore previous release as independent fuel fallback
+        if: needs.fuel.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p data/export web/public/data
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" --dir data/export --clobber
+          cp data/export/fuel_latest.json data/export/fuel_history.json web/public/data/
+      - uses: actions/download-artifact@v4
+        if: needs.fmcsa.result == 'success'
+        with:
+          name: fmcsa-candidate
+          path: data/export
+      - name: Extract and stage FMCSA candidate when available
+        if: needs.fmcsa.result == 'success'
+        run: |
+          set -euo pipefail
+          if [ -s data/export/truck_analytics.json ]; then
+            mkdir -p data/export/processed
+            mv data/export/truck_analytics.json data/export/processed/truck_analytics.json
+          fi
+          tar -xzf data/export/stats-scopes.tar.gz -C data/export
+          cp data/export/*.json web/public/data/
+          cp data/export/*.parquet web/public/data/
+          mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
+      - name: Restore previous FMCSA generation when producer failed
+        if: needs.fmcsa.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" --dir data/export --clobber
+          if [ -s data/export/truck_analytics.json ]; then
+            mkdir -p data/export/processed
+            mv data/export/truck_analytics.json data/export/processed/truck_analytics.json
+          fi
+          tar -xzf data/export/stats-scopes.tar.gz -C data/export
+          cp data/export/*.json web/public/data/
+          cp data/export/*.parquet web/public/data/
+          mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
+      - uses: actions/download-artifact@v4
+        if: needs.fuel.result == 'success'
+        with:
+          name: fuel-candidate
+          path: web/public/data
+      - name: Stage fuel and verify complete candidate
+        run: |
+          set -euo pipefail
+          cp web/public/data/fuel_latest.json web/public/data/fuel_history.json data/export/
+          cp web/public/data/footer_stats.json data/export/
+          cp web/public/data/inspection_analytics.json data/export/
+          python scripts/verify_publication.py data/export
+
+      - name: Run integrity and parity audit after complete staging
+        env:
+          FMCSA_WEBKEY: ${{ secrets.FMCSA_WEBKEY }}
+        run: |
+          set -euo pipefail
+          rc=0
+          python scripts/audit_health.py || rc=$?
+          if [ "$rc" -eq 2 ]; then echo '::warning::Offline invariants passed; live FMCSA parity is unverified (FMCSA_WEBKEY absent).'; exit 0; fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+
+      - name: Decide publication path
+        id: policy
+        env:
+          FMCSA_CHANGED: ${{ needs.fmcsa.outputs.changed }}
+          FUEL_CHANGED: ${{ needs.fuel.outputs.changed }}
+        run: |
+          set -euo pipefail
+          # A no-change poll must not mint, re-upload, or redeploy a generation.
+          if [ "$FMCSA_CHANGED" != true ] && [ "$FUEL_CHANGED" != true ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate existing release generation without republishing
+        if: steps.policy.outputs.publish == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p $RUNNER_TEMP/existing-check
+          gh release download data-latest --repo "$GITHUB_REPOSITORY" --pattern 'generation.json' --pattern 'publication-manifest.json' --dir data/export --clobber
+          python - data/export/generation.json "$R2_PUBLIC_BASE_URL" <<'PY'
+          import hashlib, json, pathlib, sys, urllib.request
+          d=json.load(open(sys.argv[1], encoding='utf-8'))
+          gen=d.get('generation'); expected=d.get('publication_manifest_sha256'); base=d.get('data_base_url','').rstrip('/')
+          if not gen or not expected or not base:
+              raise SystemExit('Release generation.json is incomplete; cannot validate prior generation')
+          if not base.startswith(sys.argv[2].rstrip('/') + '/generations/'):
+              raise SystemExit('Release data_base_url is not under the configured R2 public origin')
+          opener=urllib.request.build_opener()
+          opener.addheaders=[('User-Agent','curl/8.5.0')]
+          manifest=opener.open(f"{base}/data/publication-manifest.json", timeout=60).read()
+          if hashlib.sha256(manifest).hexdigest() != expected:
+              raise SystemExit(f'Prior generation {gen} public receipt does not match release metadata')
+          # Spot-check required core artifacts exist on the public origin.
+          for key in ('meta.json','fuel_latest.json'):
+              opener.open(f"{base}/data/{key}", timeout=60).read(1)
+          print(f"Unchanged poll validated existing verified generation {gen}; skipping publication and Pages dispatch")
+          PY
+
+      - name: Create immutable generation identifier
+        if: steps.policy.outputs.publish == 'true'
+        id: generation
+        env:
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          id="${RUN_ID}-${RUN_ATTEMPT}"
+          data_base_url="${R2_PUBLIC_BASE_URL%/}/generations/$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "data_base_url=$data_base_url" >> "$GITHUB_OUTPUT"
+          python - data/export/publication-manifest.json data/export/generation.json "$id" "$data_base_url" <<'PY'
+          import hashlib, json, pathlib, sys
+          receipt=pathlib.Path(sys.argv[1]); doc={"generation":sys.argv[3],"data_base_url":sys.argv[4],"publication_manifest_sha256":hashlib.sha256(receipt.read_bytes()).hexdigest()}
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(doc, indent=2)+"\n", encoding="utf-8")
+          PY
+
+      - name: Verify immutable generation and independent FMCSA/fuel receipts
+        if: steps.policy.outputs.publish == 'true'
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.CLOUDFLARE_R2_SESSION_TOKEN }}
+          AWS_DEFAULT_REGION: auto
+          GENERATION: ${{ steps.generation.outputs.id }}
+        run: |
+          set -euo pipefail
+          export AWS_EC2_METADATA_DISABLED=true
+          python -m pip install awscli
+          endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          target="s3://${R2_BUCKET}/generations/${GENERATION}/data/"
+          python - data/export "$target" "$endpoint" <<'PY'
+          import json, pathlib, subprocess, sys
+          root=pathlib.Path(sys.argv[1]); target=sys.argv[2]; endpoint=sys.argv[3]
+          receipt=json.loads((root/'publication-manifest.json').read_text(encoding='utf-8'))
+          names=list(receipt['files'])+['publication-manifest.json','generation.json']
+          for name in names:
+              relative=pathlib.PurePosixPath(name)
+              if relative.is_absolute() or '..' in relative.parts or str(relative) != name:
+                  raise SystemExit(f'Unsafe publication file path: {name!r}')
+              source=root.joinpath(*relative.parts)
+              if not source.is_file() or not source.resolve().is_relative_to(root.resolve()):
+                  raise SystemExit(f'Publication file escapes root or is missing: {name!r}')
+              subprocess.run(['aws','s3','cp',str(source),target+name,'--endpoint-url',endpoint,'--no-progress'], check=True)
+          PY
+          base="${R2_PUBLIC_BASE_URL%/}/generations/${GENERATION}/data"
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 "$base/publication-manifest.json" -o "$RUNNER_TEMP/publication-manifest.json"
+          cmp data/export/publication-manifest.json "$RUNNER_TEMP/publication-manifest.json"
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 "$base/meta.json" -o "$RUNNER_TEMP/served-meta.json"
+          cmp data/export/meta.json "$RUNNER_TEMP/served-meta.json"
+          python - "$RUNNER_TEMP/publication-manifest.json" "$base" <<'PY'
+          import hashlib, json, sys, time, urllib.error, urllib.request
+          receipt=json.load(open(sys.argv[1], encoding='utf-8')); base=sys.argv[2]
+          # Cloudflare answers HTTP 403 to User-Agent Python-urllib/3.12 on these
+          # Parquet URLs and HTTP 200 to curl/8.5.0. Measured 2026-12-02 on
+          # generations/46916034165-2/data/broker_bonds.parquet.
+          waits=(5, 10, 20, 30, 30, 30, 30)
+          for name, expected in receipt['files'].items():
+              url=f"{base}/{name}"
+              last=None
+              for attempt, delay in enumerate(waits):
+                  try:
+                      digest=hashlib.sha256(); size=0
+                      request=urllib.request.Request(url, headers={'User-Agent':'curl/8.5.0','Accept-Encoding':'identity'})
+                      with urllib.request.urlopen(request, timeout=180) as response:
+                          for chunk in iter(lambda: response.read(1024*1024), b''):
+                              digest.update(chunk); size+=len(chunk)
+                      break
+                  except urllib.error.HTTPError as exc:
+                      last=exc
+                      if exc.code not in (403, 404, 429, 500, 502, 503, 504) or attempt == len(waits) - 1:
+                          raise SystemExit(f'Public read failed for {url}: HTTP {exc.code}') from exc
+                      time.sleep(delay)
+              else:
+                  raise SystemExit(f'Public read failed for {url}: {last}')
+              if size != expected['bytes'] or digest.hexdigest() != expected['sha256']:
+                  raise SystemExit(f'Public file differs from candidate receipt: {name} ({url})')
+          print('All public files match independent generation receipt (SHA-256 and bytes)')
+          PY
+          for name in carriers_details safety changes inspections_history carrier_shippers broker_bonds vin_plate_index; do
+            headers="$RUNNER_TEMP/$name.headers"; body="$RUNNER_TEMP/$name.range"
+            status=$(curl --silent --show-error --max-time 30 -H 'Range: bytes=0-3' -D "$headers" -o "$body" -w '%{http_code}' "$base/$name.parquet")
+            [ "$status" = 206 ] || { echo "::error::Range probe $name returned HTTP $status, expected 206"; exit 1; }
+            python - "$headers" "$body" "data/export/$name.parquet" <<'PY'
+          import pathlib, re, sys
+          headers=pathlib.Path(sys.argv[1]).read_text().lower(); body=pathlib.Path(sys.argv[2]).read_bytes(); expected=pathlib.Path(sys.argv[3]).stat().st_size
+          match=re.search(r'content-range:\s*bytes\s+0-3/(\d+)', headers)
+          if not match or int(match.group(1)) != expected: raise SystemExit(f'Invalid Content-Range (expected total {expected})')
+          if body != b'PAR1': raise SystemExit('Range body is not exact four-byte PAR1')
+          PY
+          done
+
+      - name: Publish candidate generation in GitHub Release
+        if: steps.policy.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: data-latest
+          files: |
+            data/export/carriers_details.parquet
+            data/export/safety.parquet
+            data/export/changes.parquet
+            data/export/inspections_history.parquet
+            data/export/carrier_shippers.parquet
+            data/export/broker_bonds.parquet
+            data/export/vin_plate_index.parquet
+            data/export/source_versions.json
+            data/export/change-feed-meta.json
+            data/export/meta.json
+            data/export/stats-scopes.tar.gz
+            data/export/carrier_snapshot.parquet
+            data/export/carrier_snapshot.parquet.all-status
+            data/export/fuel_latest.json
+            data/export/fuel_history.json
+            data/export/inspection_analytics.json
+            data/export/footer_stats.json
+            data/export/publication-manifest.json
+            data/export/generation.json
+            data/export/processed/truck_analytics.json
+
+      - name: Dispatch optional Pages refresh pinned to existing generation (unchanged poll)
+        if: steps.policy.outputs.publish == 'false'
+        uses: actions/github-script@v7
+        env:
+          DATA_BASE_URL: ${{ vars.NUXT_PUBLIC_DATA_BASE_URL }}
+        with:
+          script: |
+            // Optional refresh: app only. The validated generation.json from the
+            // release supplies its own data_base_url/generation; dispatch without
+            // manual inputs so the Pages workflow re-resolves the same receipt.
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              ref: context.ref.replace('refs/heads/', '')
+            })
+
+      - name: Dispatch Pages build pinned to verified immutable generation
+        if: steps.policy.outputs.publish == 'true'
+        uses: actions/github-script@v7
+        env:
+          DATA_BASE_URL: ${{ steps.generation.outputs.data_base_url }}
+          GENERATION: ${{ steps.generation.outputs.id }}
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              ref: context.ref.replace('refs/heads/', ''),
+              inputs: { data_base_url: process.env.DATA_BASE_URL, generation: process.env.GENERATION }
+            })
+
+      - name: Recover existing automation alert
+        if: success() && steps.policy.outputs.publish == 'true' && needs.fmcsa.result == 'success' && needs.fuel.result == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'daily-data-automation-failure', per_page: 100 });
+            for (const issue of issues) await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+            if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body: `Daily automation recovered in ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}.` });
+
+  notify-failure:
+    if: failure()
+    needs: [fmcsa, fuel, refresh]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: read
+    steps:
+      - name: Create or update automation failure issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'daily-data-automation-failure', per_page: 100 });
+            const body = `Daily FMCSA/fuel/publication automation failed. Run: ${url}\n\nInspect failed step, configured Actions variables/secrets, and retry after recovery.`;
+            if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body });
+            else {
+              try { await github.rest.issues.getLabel({ ...context.repo, name: 'daily-data-automation-failure' }); }
+              catch { await github.rest.issues.createLabel({ ...context.repo, name: 'daily-data-automation-failure', color: 'b60205', description: 'Daily FMCSA and fuel automation failure' }); }
+              await github.rest.issues.create({ ...context.repo, title: 'Daily data automation failed', body, labels: ['daily-data-automation-failure'] });
+            }
