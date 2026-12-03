@@ -544,17 +544,10 @@ const safetyStats = computed<SafetyStat[]>(() => {
           />
 
           <CarrierField
-            label="BIPD Required"
-            :value="flagLabel(carrier.bipd_required)"
-            mono
-            tooltip="Statutory requirement flag for BIPD liability insurance filing (Yes / No / Not on filing)"
-          />
-
-          <CarrierField
             label="BIPD Min. Amount"
             :value="formatInsurance(carrier.bipd_required_amount)"
             mono
-            tooltip="Statutory minimum liability insurance required amount for this operation type"
+            tooltip="MIN_COV_AMOUNT from the authority file. That file has no separate BIPD required yes/no flag."
           />
 
           <CarrierField

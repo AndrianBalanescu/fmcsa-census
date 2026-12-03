@@ -1057,7 +1057,7 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     // Authority
     'Common Authority', 'Contract Authority', 'Broker Authority',
     // Insurance
-    'BIPD On File', 'BIPD Required', 'BIPD Required Amount',
+    'BIPD On File', 'BIPD Min Amount',
     'Bond On File', 'Bond Required',
     'Cargo On File', 'Cargo Required',
     // 24-Month Safety Activity
@@ -1122,7 +1122,6 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     c.contract_auth || '',
     c.broker_auth || '',
     flagRaw(c.bipd_on_file),
-    c.bipd_required || '',
     c.bipd_required_amount ? `$${c.bipd_required_amount}k` : 'None',
     flagRaw(c.bond_on_file),
     c.bond_required || '',
@@ -1378,7 +1377,7 @@ async function loadMoreCarriers() {
           <div class="flex items-center gap-2">
             <span class="w-3 h-3 rounded-full bg-emerald-500"></span>
             <span class="text-xs font-bold text-slate-300">Browser JSON view</span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-sans">This page is HTML. Machines use GET /api/carriers on the query service.</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-sans">Filled in this browser after the Parquet load. The HTTP response is HTML.</span>
           </div>
           <div class="flex items-center gap-2">
             <button

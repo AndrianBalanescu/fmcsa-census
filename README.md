@@ -2,7 +2,7 @@
 
 OhMyCarrier opens one dated public FMCSA snapshot in the browser. Search on the page runs in DuckDB-WASM over the published Parquet files. The ETL writes those files. `python scripts/query_api.py` is a separate process that answers GET JSON from that same directory. The static site does not run it.
 
-A search takes a USDOT, an MC number, a name, an officer, a phone, an email, a VIN, a plate, or a report number. The carrier row shows the published company record: legal name and DBA, address, phone, email, officers, common and contract and broker authority, BIPD, cargo and bond filings, safety rating, and the out-of-service order selected by rescind date. Fleet and driver counts are the MCS-150 filing. The 24-month block counts inspections, crashes, and out-of-service inspections from the snapshot. Opening the row loads that DOT's inspection history, roadside unit and VIN sightings, and shipper names recorded on inspections. Shared phone, email, and address keys open the other DOTs that carry the same normalized contact. Lists stay in the browser. A DOT list can be opened from the URL. `/embed/[dot]` is the same record for one DOT. `/stats` reads the compiled jurisdiction files, the roadside unit file, and the 30-day change ledger. `/api-docs` is Scalar over `openapi.json`. The file paths are static downloads. The `/api/*` routes are a separate process: `python scripts/query_api.py` reads the Parquet directory and returns JSON. A browser `?format=json` link is still the page.
+A search takes a USDOT, an MC number, a name, an officer, a phone, an email, a VIN, a plate, or a report number. The carrier row shows the published company record: legal name and DBA, address, phone, email, officers, common and contract and broker authority, BIPD, cargo and bond filings, safety rating, and the out-of-service order selected by rescind date. Fleet and driver counts are the MCS-150 filing. The 24-month block counts inspections, crashes, and out-of-service inspections from the snapshot. Opening the row loads that DOT's inspection history, roadside unit and VIN sightings, and shipper names recorded on inspections. Shared phone, email, and address keys open the other DOTs that carry the same normalized contact. Lists stay in the browser. A DOT list can be opened from the URL. `/embed/[dot]` is the same record for one DOT. `/stats` reads the compiled jurisdiction files, the roadside unit file, and the 30-day change ledger. `python scripts/query_api.py` can answer JSON from a local Parquet directory. The published site does not run it, and `?format=json` is still the HTML page.
 
 The app does not score a carrier, does not check who controls a mailbox, and does not decide a case. A blank safety rating is Unrated. Out of service is the order on the record. Authority is the common, contract, and broker filing, shown separately.
 
@@ -13,14 +13,6 @@ cd web
 bun install
 bun run dev
 ```
-
-JSON for other machines, from a directory that already holds the Parquet files:
-
-```sh
-QUERY_DATA_DIR=web/public/data python scripts/query_api.py
-```
-
-`GET /api/carriers?dots=1000206,325199&type=json` and `GET /api/carriers?name.contains=swift&power_units.gte=10`. `/api-docs` lists every published column.
 
 Put artifacts in `web/public/data/` for a same-origin preview. To use another host, set `NUXT_PUBLIC_DATA_BASE_URL` before the build. See [web/README.md](web/README.md).
 

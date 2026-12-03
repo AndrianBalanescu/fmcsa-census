@@ -14,7 +14,6 @@ PAGES = [
     ("/", "weekly"),
     ("/about/", "monthly"),
     ("/sources/", "monthly"),
-    ("/api-docs/", "monthly"),
     ("/license/", "monthly"),
     ("/verify/", "monthly"),
     ("/status/", "daily"),

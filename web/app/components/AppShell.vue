@@ -7,7 +7,6 @@ import {
   BarChart3,
   ShieldCheck,
   Info,
-  Code2,
   Github,
   ExternalLink,
   Menu,
@@ -209,12 +208,6 @@ const navSections = computed<NavSection[]>(() => [
         to: '/about',
         icon: Info,
         description: 'What this lookup does and what a row does not prove'
-      },
-      {
-        label: 'API Reference',
-        to: '/api-docs',
-        icon: Code2,
-        description: 'OpenAPI specification, Parquet partitions & HTTP range'
       },
       {
         label: 'GitHub Repository',
@@ -486,7 +479,6 @@ function isActive(item: NavItem): boolean {
               <NuxtLink to="/status">Status</NuxtLink>
               <span class="tdot-road-gap" aria-hidden="true" />
               <NuxtLink to="/about">About</NuxtLink>
-              <NuxtLink to="/api-docs">API</NuxtLink>
               <NuxtLink to="/license">License</NuxtLink>
               <a
                 href="https://github.com/AndrianBalanescu/fmcsa-census"

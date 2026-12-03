@@ -29,7 +29,6 @@ from urllib.parse import parse_qs, urlparse
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
-OPENAPI_PATH = ROOT / "web" / "public" / "openapi.json"
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 25
 MAX_OFFSET = 1000
@@ -438,183 +437,6 @@ def run_query(resource_name: str, query: dict[str, list[str]]) -> tuple[int, dic
     return 200, body
 
 
-def op_blurb(name: str, kind: str) -> str:
-    base = (
-        f"Published column `{name}` ({kind}). A bare value is equality. "
-        f"Repeat it to match any of the values. `{name}.ne`, `{name}.in`, and `{name}.null` are accepted."
-    )
-    if kind in {"int", "float"}:
-        return base + f" Numbers also accept `{name}.gt`, `{name}.gte`, `{name}.lt`, `{name}.lte`."
-    return base + f" Text also accepts `{name}.contains`, `{name}.prefix`, and `{name}.ieq`."
-
-
-def query_parameters(resource: dict) -> list[dict]:
-    params = [
-        {"name": "limit", "in": "query", "required": False, "description": "Page size. Default 25, maximum 100.", "schema": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT}},
-        {"name": "offset", "in": "query", "required": False, "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.", "schema": {"type": "integer", "minimum": 0, "maximum": MAX_OFFSET, "default": 0}},
-        {"name": "sort", "in": "query", "required": False, "description": "One published column name.", "schema": {"type": "string", "default": resource["order"]}},
-        {"name": "order", "in": "query", "required": False, "schema": {"type": "string", "enum": ["asc", "desc"], "default": resource.get("order_dir", "asc")}},
-        {"name": "fields", "in": "query", "required": False, "description": "Comma-separated subset of published columns.", "schema": {"type": "string"}},
-        {"name": "format", "in": "query", "required": False, "description": "Optional. Only `json` is served.", "schema": {"type": "string", "enum": ["json"]}},
-        {"name": "type", "in": "query", "required": False, "description": "Same as format. Only `json`.", "schema": {"type": "string", "enum": ["json"]}},
-    ]
-    if "dot" in resource["columns"] or "dot_number" in resource["columns"]:
-        params.append({
-            "name": "dots",
-            "in": "query",
-            "required": False,
-            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
-            "schema": {"type": "string", "example": "1000206,325199"},
-        })
-    if resource.get("search"):
-        params.append({
-            "name": "q",
-            "in": "query",
-            "required": False,
-            "description": "Case-insensitive contains across " + ", ".join(resource["search"]) + ". A word that is all digits also matches dot and mc exactly. Each word must match. This scans the file.",
-            "schema": {"type": "string"},
-        })
-    schema_type = {"int": "integer", "float": "number", "text": "string"}
-    aliases = resource.get("aliases", {})
-    for alias, target in aliases.items():
-        params.append({
-            "name": alias,
-            "in": "query",
-            "required": False,
-            "description": f"Alias of `{target}`. " + op_blurb(alias, resource["columns"][target]),
-            "schema": {"type": schema_type[resource["columns"][target]]},
-        })
-    for name, kind in resource["columns"].items():
-        params.append({
-            "name": name,
-            "in": "query",
-            "required": False,
-            "description": op_blurb(name, kind),
-            "schema": {"type": schema_type[kind]},
-        })
-    return params
-
-
-def query_paths() -> dict:
-    response = {
-        "200": {
-            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/QueryPage"}}},
-        },
-        "400": {"description": "Unknown column, empty predicate, or a value that does not match the column kind.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/QueryError"}}}},
-        "503": {"description": "The Parquet file is not in QUERY_DATA_DIR.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/QueryError"}}}},
-    }
-    paths = {}
-    for name, resource in RESOURCES.items():
-        paths[f"/api/{name}"] = {
-            "get": {
-                "tags": ["Query"],
-                "operationId": f"query{name.capitalize()}",
-                "summary": resource["summary"],
-                "description": (
-                    f"Reads `{resource['file']}` through DuckDB. "
-                    "GitHub Pages does not serve this route. "
-                    "At least one column, `dots`, or `q` is required. "
-                    "NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. "
-                    "nat_*_oos_avg on safety is the 2009-2010 literal stored in the file."
-                ),
-                "parameters": query_parameters(resource),
-                "responses": response,
-            }
-        }
-    paths["/api/health"] = {
-        "get": {
-            "tags": ["Query"],
-            "operationId": "queryHealth",
-            "summary": "Query service data directory",
-            "description": "Reports the directory this process reads and which of the seven Parquet files are present. It does not count rows.",
-            "responses": {
-                "200": {
-                    "description": "Process is up",
-                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/QueryHealth"}}},
-                }
-            },
-        }
-    }
-    return paths
-
-
-INTRO = (
-    "Query service: `python scripts/query_api.py` reads a local Parquet directory and answers "
-    "GET `/api/carriers`, `/api/safety`, `/api/inspections`, `/api/shippers`, `/api/bonds`, "
-    "`/api/vehicles`, and `/api/changes` as JSON. GitHub Pages does not execute these routes. "
-    "A browser URL such as `/?format=json` is an HTML page.\n\n"
-    "Each published column is a query parameter. Repeat `dot`, or pass `dots` with commas or spaces, "
-    "for several USDOTs. Dotted operators use a single dot: `name.contains`, `name.prefix`, `name.ieq`, "
-    "`st.in`, `power_units.gte`, `email.null`. A request with no predicate is refused. "
-    "`limit` defaults to 25 and caps at 100. `returned` is the page size, not a census total. "
-    "NULL, 0, N, Y, and X stay distinct. `nat_*_oos_avg` values are the 2009-2010 literals in the safety file.\n\n"
-    "Static files below remain byte downloads. They are not this query service."
-)
-
-
-def write_openapi(path: Path) -> None:
-    spec = json.loads(path.read_text())
-    description = spec["info"].get("description", "")
-    marker = "Static, machine-readable access"
-    if marker in description:
-        rest = description[description.index(marker):]
-        spec["info"]["description"] = INTRO + "\n\n" + rest
-    elif not description.startswith("Query service:"):
-        spec["info"]["description"] = INTRO + "\n\n" + description
-    spec["info"]["version"] = "1.1.0"
-    servers = spec.setdefault("servers", [])
-    if not any(item.get("url") == "http://127.0.0.1:8787" for item in servers):
-        servers.insert(0, {
-            "url": "http://127.0.0.1:8787",
-            "description": "Query service from python scripts/query_api.py. The static site does not serve these routes.",
-        })
-    tags = spec.setdefault("tags", [])
-    if not any(item.get("name") == "Query" for item in tags):
-        tags.insert(0, {
-            "name": "Query",
-            "description": "JSON reads of the published Parquet files. One column parameter, several DOTs, or a dotted operator.",
-        })
-    paths = spec.setdefault("paths", {})
-    for key in [key for key in paths if key.startswith("/api/")]:
-        del paths[key]
-    spec["paths"] = {**query_paths(), **paths}
-    components = spec.setdefault("components", {}).setdefault("schemas", {})
-    components["QueryPage"] = {
-        "type": "object",
-        "required": ["resource", "file", "limit", "offset", "returned", "rows"],
-        "properties": {
-            "resource": {"type": "string"},
-            "file": {"type": "string"},
-            "snapshot": {"type": ["string", "null"], "description": "dataset_version from meta.json, or null when that file is absent."},
-            "limit": {"type": "integer"},
-            "offset": {"type": "integer"},
-            "returned": {"type": "integer", "description": "Rows in this response, not the number of matching rows in the file and not a census population."},
-            "missing": {"type": "array", "items": {"type": "string"}, "description": "Requested columns absent from this snapshot."},
-            "rows": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
-        },
-    }
-    components["QueryError"] = {
-        "type": "object",
-        "required": ["error"],
-        "properties": {
-            "error": {"type": "string"},
-            "missing": {"type": "array", "items": {"type": "string"}},
-            "data_dir": {"type": "string"},
-        },
-    }
-    components["QueryHealth"] = {
-        "type": "object",
-        "properties": {
-            "ok": {"type": "boolean"},
-            "data_dir": {"type": "string"},
-            "snapshot": {"type": ["string", "null"]},
-            "files": {"type": "object", "additionalProperties": {"type": "boolean"}},
-        },
-    }
-    path.write_text(json.dumps(spec, indent=2) + "\n")
-
-
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -677,10 +499,6 @@ def serve() -> None:
 
 
 def main() -> None:
-    if "--write-openapi" in sys.argv:
-        write_openapi(OPENAPI_PATH)
-        print(OPENAPI_PATH)
-        return
     serve()
 
 
