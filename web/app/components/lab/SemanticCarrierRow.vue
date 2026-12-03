@@ -282,8 +282,7 @@ const detailRows = computed(() => {
     ]},
     { group: 'Insurance filings', rows: [
       { label: 'BIPD on file', value: formatInsurance(c.bipd_on_file), prov: PROVENANCE.auth },
-      { label: 'BIPD required', value: flagLabel(c.bipd_required), prov: PROVENANCE.auth },
-      { label: 'BIPD min amount', value: formatInsurance(c.bipd_required_amount), prov: PROVENANCE.auth, mono: true },
+      { label: 'BIPD min amount', value: formatInsurance(c.bipd_required_amount), prov: 'FMCSA 6eyk-hxee MIN_COV_AMOUNT', mono: true },
       { label: 'Cargo insurance', value: flagLabel(c.cargo_on_file), prov: PROVENANCE.auth },
       { label: 'Cargo required', value: flagLabel(c.cargo_required), prov: PROVENANCE.auth },
       { label: 'Bond / trust', value: flagLabel(c.bond_on_file), prov: PROVENANCE.auth },

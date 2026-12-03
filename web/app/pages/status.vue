@@ -172,6 +172,7 @@ useHead({
         <p>
           Counts and hashes below are read from this publication’s <code>meta.json</code> and <code>change-feed-meta.json</code>.
           The page does not call FMCSA. A <code>rowsUpdatedAt</code> change means the publisher replaced the file; it is not a list of edited rows.
+          <code>data.ohmycarrier.com/data/</code> is an older copy, dataset_version 2026-10-28. This page reads the generation named in <code>generation.json</code>.
         </p>
       </div>
       <button type="button" :disabled="loading" @click="fetchStatus()">
@@ -304,7 +305,7 @@ useHead({
       </ul>
       <p class="status-limit">Matching an officer, address, or phone can support research. It does not prove fraud, common ownership, or identity.</p>
       <p class="status-links">
-        <NuxtLink to="/api-docs">API &amp; Parquet</NuxtLink>
+        <NuxtLink to="/sources">Sources</NuxtLink>
         <NuxtLink to="/">Carrier search</NuxtLink>
       </p>
     </section>

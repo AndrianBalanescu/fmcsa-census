@@ -54,7 +54,6 @@ export default defineNuxtConfig({
       '/**': { ssr: false },
       '/about': { ssr: true },
       '/sources': { ssr: true },
-      '/api-docs': { ssr: true },
       '/verify': { ssr: true },
       '/license': { ssr: true },
       '/status': { ssr: false },
@@ -67,7 +66,6 @@ export default defineNuxtConfig({
         '/stats',
         '/about',
         '/sources',
-        '/api-docs',
         '/license',
         '/verify'
       ]

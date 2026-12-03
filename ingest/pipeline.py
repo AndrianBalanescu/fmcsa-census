@@ -697,7 +697,10 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                 nullif(trim(contract_stat), '') AS contract_authority_status,
                 nullif(trim(broker_stat), '') AS broker_authority_status,
                 nullif(trim(bipd_file), '') AS bipd_insurance_on_file,
-                coalesce(nullif(trim(cargo_req), ''), 'N') AS bipd_insurance_required,
+                -- 6eyk-hxee column list read 2026-12-03 has no BIPD required
+                -- yes/no field. cargo_req is the cargo flag. The BIPD figure
+                -- in this file is min_cov_amount.
+                NULL AS bipd_insurance_required,
                 try_cast(nullif(trim(min_cov_amount), '') AS INTEGER) AS bipd_required_amount,
                 nullif(trim(bond_file), '') AS bond_insurance_on_file,
                 coalesce(nullif(trim(bond_req), ''), 'N') AS bond_insurance_required,

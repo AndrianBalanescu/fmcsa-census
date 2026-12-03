@@ -26,4 +26,4 @@ The Actions ingest workflow is manual. The last full run failed with HTTP 410 wh
 
 ## Old R2 prefix
 
-`data.ohmycarrier.com/data/` still serves the 2026-10-28 `meta.json`. The site selector points at `generations/`. Do not treat the bare `data/` prefix as the live snapshot.
+`data.ohmycarrier.com/data/` still serves the 2026-10-28 `meta.json`. The site selector points at `generations/`. The status page says so. The old objects are still on R2.
