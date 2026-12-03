@@ -4,8 +4,8 @@
 
 Observed 2026-12-03:
 
-- `https://ohmycarrier.com/data/generation.json` selects `20261203T033138Z-23d004eaa1a9` on `data.ohmycarrier.com`. Hostinger logged `DONE` for that generation at 03:39:44 UTC after 126 full hashes and seven PAR1 range checks.
-- Daily publication is the Hostinger timer `fmcsa-census-harvest` (`OnCalendar=*-*-* *:17:00 UTC`). `ingest.yml` is manual dispatch only.
+- `https://ohmycarrier.com/data/generation.json` selects `20261203T033138Z-23d004eaa1a9` on `data.ohmycarrier.com`. The VM logged `DONE` for that generation at 03:39:44 UTC after 126 full hashes and seven PAR1 range checks.
+- Publication is the VM timer `fmcsa-census-harvest` (`OnCalendar=*-*-* *:0/5:00 UTC`). Each firing reads source timestamps. The full harvest runs when one changes, or when the fuel file is older than 24 hours. `ingest.yml` is manual dispatch only.
 - `https://data.ohmycarrier.com/data/meta.json` is an older prefix (`dataset_version` 2026-10-28). The live files are under `generations/<id>/`.
 - `/opt/ohmycarrier` on the same VM is a different app. Do not replace its timer.
 
@@ -17,7 +17,7 @@ Source of truth: [ingest.yml](../.github/workflows/ingest.yml),
 [deploy-pages.yml](../.github/workflows/deploy-pages.yml), and
 [verify_publication.py](../scripts/verify_publication.py).
 
-`ingest.yml` accepts manual dispatch. The daily run is the Hostinger timer, not this workflow.
+`ingest.yml` accepts manual dispatch. The VM timer reads source timestamps every 5 minutes. This workflow does not.
 
 1. The FMCSA producer restores the complete `data-latest` release, extracts scoped
    statistics, checks upstream freshness, and rebuilds only when necessary.
@@ -205,7 +205,7 @@ Use these steps for a new installation or recovery. The observed deployment is i
 
 ## Portable VM harvest
 
-For the isolated Hostinger/systemd harvester, configuration, receipt checks, and limits, see [portable runbook](../scripts/portable/README.md).
+For the isolated VM systemd harvester, configuration, receipt checks, and limits, see [portable runbook](../scripts/portable/README.md).
 Do not change `/opt/ohmycarrier` or its refresh timer. That directory is a different app.
 
 ## Monitoring and recovery

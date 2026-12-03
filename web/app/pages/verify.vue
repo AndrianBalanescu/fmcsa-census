@@ -6,7 +6,7 @@ import { KeyRound, ExternalLink, ShieldCheck, AlertCircle, CheckCircle2, MailChe
 import OpenDocketAuditor from '~/components/OpenDocketAuditor.vue'
 
 useHead({
-  title: 'Carrier records and bounded email checks — TransparentDOT',
+  title: 'Experimental — carrier records and bounded email checks — OhMyCarrier',
   meta: [
     { name: 'description', content: 'Step-by-step guide to free FMCSA QCMobile verification and in-browser RFC 6376 WebCrypto DKIM email docket auditing in your browser.' }
   ]
@@ -49,12 +49,13 @@ const endpoints = [
     <!-- Verification Method Header & Switcher -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 sm:p-4 rounded-xl border border-slate-200 shadow-xs">
       <div>
-        <h1 class="text-lg sm:text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+        <h1 class="text-lg sm:text-xl font-black text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
           <ShieldCheck class="w-5 h-5 text-emerald-600 shrink-0" />
           <span>Carrier Channel &amp; Docket Verification Workbench</span>
+          <span class="text-[10px] font-bold tracking-[0.08em] uppercase text-amber-900 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5">Experimental</span>
         </h1>
         <p class="text-xs text-slate-500 mt-0.5">
-          Deterministic in-browser RFC 6376 WebCrypto verification, live DoH DNS records, and official FMCSA QCMobile audit.
+          Off the main menu. Deterministic in-browser RFC 6376 WebCrypto verification, live DoH DNS records, and official FMCSA QCMobile audit. Still experimental.
         </p>
       </div>
 

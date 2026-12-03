@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: false
 
 on:
-  # Daily publication runs on the Hostinger timer (fmcsa-census-harvest).
+  # The VM timer (fmcsa-census-harvest) reads source timestamps every 5 minutes.
   # This workflow stays manual so a second runner does not download and upload
   # another full generation into the same bucket.
   workflow_dispatch:

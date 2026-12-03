@@ -8,18 +8,18 @@ In the browser, `siteUrl` resolves the configured data base, `resolveDataSource`
 
 ## Bulk sources
 
-The links below identify Socrata datasets, not fixed daily snapshots. Rows and metadata can change; the workflow polls source metadata daily at 12:17 UTC, and `refresh_sources` downloads CSVs when the recorded `rowsUpdatedAt`/`dataUpdatedAt` version changes or a source file is missing. That timestamp detects a publisher-version change; it does not identify changed rows. The pipeline performs full source downloads for changed inputs, not server-side row deltas.
+The links below identify Socrata datasets, not fixed daily snapshots. Rows and metadata can change. The VM timer `fmcsa-census-harvest.timer` reads the eight source timestamps every 5 minutes. `refresh_sources` downloads CSVs when the recorded `rowsUpdatedAt`/`dataUpdatedAt` version changes or a source file is missing. The same timer also runs the harvest when the fuel file is older than 24 hours. An unchanged publisher version does not cut a new census snapshot. That timestamp detects a publisher-version change; it does not identify changed rows. The pipeline performs full source downloads for changed inputs, not server-side row deltas.
 
-| Key | Socrata source page | CSV endpoint used by pipeline | Use |
-|---|---|---|---|
-| `census` | [FMCSA census](https://data.transportation.gov/d/az4n-8mr2) | [Download CSV](https://data.transportation.gov/api/views/az4n-8mr2/rows.csv?accessType=DOWNLOAD) | Registration, contacts, fleet and profile fields |
-| `crashes` | [FMCSA crashes](https://data.transportation.gov/d/aayw-vxb3) | [Download CSV](https://data.transportation.gov/api/views/aayw-vxb3/rows.csv?accessType=DOWNLOAD) | Crash summaries and change events |
-| `inspections` | [FMCSA inspections](https://data.transportation.gov/d/fx4q-ay7w) | [Download CSV](https://data.transportation.gov/api/views/fx4q-ay7w/rows.csv?accessType=DOWNLOAD) | Safety summaries, history, shipper observations and analytics |
-| `carrier_awh` | [FMCSA carrier authority history](https://data.transportation.gov/d/6eyk-hxee) | [Download CSV](https://data.transportation.gov/api/views/6eyk-hxee/rows.csv?accessType=DOWNLOAD) | Selected authority/insurance fields and snapshot changes |
-| `oos_orders` | [FMCSA OOS orders](https://data.transportation.gov/d/p2mt-9ige) | [Download CSV](https://data.transportation.gov/api/views/p2mt-9ige/rows.csv?accessType=DOWNLOAD) | OOS orders and rescind history |
-| `revocations` | [FMCSA RevokeSuspend history](https://data.transportation.gov/d/wb4f-neki) | [Download CSV](https://data.transportation.gov/api/views/wb4f-neki/rows.csv?accessType=DOWNLOAD) | Motus suspension-history row counts |
-| `roadside_units` | [FMCSA roadside units](https://data.transportation.gov/d/rbkj-cgst) | [Download CSV](https://data.transportation.gov/api/views/rbkj-cgst/rows.csv?accessType=DOWNLOAD) | Recorded VIN/plate observations |
-| `insurance` | [FMCSA Motus insurance filings](https://data.transportation.gov/d/c5y8-a4uz) | [Download CSV](https://data.transportation.gov/api/views/c5y8-a4uz/rows.csv?accessType=DOWNLOAD) | Motus BMC-84/85 filings |
+| Key | Dataset | Use |
+|---|---|---|
+| `census` | [data.transportation.gov/d/az4n-8mr2](https://data.transportation.gov/d/az4n-8mr2) | Registration, contacts, fleet and profile fields |
+| `crashes` | [data.transportation.gov/d/aayw-vxb3](https://data.transportation.gov/d/aayw-vxb3) | Crash summaries and change events |
+| `inspections` | [data.transportation.gov/d/fx4q-ay7w](https://data.transportation.gov/d/fx4q-ay7w) | Safety summaries, history, shipper observations and analytics |
+| `carrier_awh` | [data.transportation.gov/d/6eyk-hxee](https://data.transportation.gov/d/6eyk-hxee) | Selected authority/insurance fields and snapshot changes |
+| `oos_orders` | [data.transportation.gov/d/p2mt-9ige](https://data.transportation.gov/d/p2mt-9ige) | OOS orders and rescind history |
+| `revocations` | [data.transportation.gov/d/wb4f-neki](https://data.transportation.gov/d/wb4f-neki) | Motus suspension-history row counts |
+| `roadside_units` | [data.transportation.gov/d/rbkj-cgst](https://data.transportation.gov/d/rbkj-cgst) | Recorded VIN/plate observations |
+| `insurance` | [data.transportation.gov/d/c5y8-a4uz](https://data.transportation.gov/d/c5y8-a4uz) | Motus BMC-84/85 filings |
 
 ## Seven Parquet outputs
 

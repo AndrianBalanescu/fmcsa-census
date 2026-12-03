@@ -18,7 +18,10 @@ APP_MARKERS = ("/_nuxt/", "<div id=\"__nuxt\"", "<div id=\"app\"")
 
 
 def fetch(url, headers=None):
-    request = urllib.request.Request(url, headers={"User-Agent": "curl/8.5.0", "Accept-Encoding": "identity", **(headers or {})})
+    host = urlparse(url).hostname or ""
+    # The public file host rejects the library client. Federal catalog calls get the project identity.
+    agent = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)" if host.endswith(("transportation.gov", "dot.gov", "eia.gov")) else "curl/8.5.0"
+    request = urllib.request.Request(url, headers={"User-Agent": agent, "Accept-Encoding": "identity", **(headers or {})})
     with urllib.request.urlopen(request, timeout=30) as response:
         limit = 4 if (headers or {}).get("Range") else 32 * 1024 * 1024
         body = response.read(limit + 1)

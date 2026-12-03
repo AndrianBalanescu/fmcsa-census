@@ -4,7 +4,7 @@ import { useFuelPrice } from '~/composables/useFuelPrice'
 
 // EIA weekly diesel on a price/time grid. Inspection cards live on the empty desk.
 
-const { nationalAverage, monthlyAverages, recentWeeks } = useFuelPrice()
+const { nationalAverage, monthlyAverages, recentWeeks, regions, releaseDate } = useFuelPrice()
 
 interface Candle {
   key: string
@@ -67,6 +67,12 @@ const axis = computed(() => {
   return { floor, ceil, ticks }
 })
 
+const regionRows = computed(() =>
+  Object.entries(regions.value)
+    .filter(([name, price]) => name !== 'U.S.' && Number.isFinite(price) && price > 0)
+    .map(([name, price]) => ({ name, price }))
+    .sort((a, b) => a.price - b.price || a.name.localeCompare(b.name))
+)
 const latest = computed(() => candles.value.at(-1) ?? null)
 const shown = computed(() => hovered.value ?? latest.value)
 const price = computed(() => shown.value?.price ?? nationalAverage.value)
@@ -160,6 +166,17 @@ function clearTip() {
       <em v-if="shown">{{ shown.label }}</em>
     </NuxtLink>
 
+    <div v-if="regionRows.length" class="fuel-regions" aria-label="EIA diesel regions">
+      <span>EIA diesel regions</span>
+      <ul>
+        <li v-for="row in regionRows" :key="row.name">
+          <em>{{ row.name }}</em>
+          <b>{{ money(row.price) }}</b>
+        </li>
+      </ul>
+      <small v-if="releaseDate">{{ releaseDate }}</small>
+    </div>
+
     <div v-if="candles.length" class="fuel-field">
       <div class="fuel-y" aria-hidden="true">
         <span v-for="tick in axis.ticks" :key="tick" :style="{ bottom: yBottom(tick) }">{{ axisMoney(tick) }}</span>
@@ -207,11 +224,21 @@ function clearTip() {
 .fuel-strip {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
   column-gap: 16px;
-  row-gap: 10px;
+  row-gap: 8px;
   align-items: end;
   padding: 12px 0 2px;
 }
+.fuel-now { grid-row: 1 / span 2; align-self: end; }
+.fuel-regions { grid-column: 2; grid-row: 1; min-width: 0; }
+.fuel-regions > span { display: block; margin-bottom: 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--omc-faint, #7b909b); }
+.fuel-regions ul { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
+.fuel-regions li { display: flex; flex-direction: column; min-width: 0; }
+.fuel-regions em { font-style: normal; font-size: 10px; color: var(--omc-muted, #526777); }
+.fuel-regions b { font-size: 12px; font-weight: 720; font-variant-numeric: tabular-nums; color: var(--omc-ink, #172b3a); }
+.fuel-regions small { display: block; margin-top: 2px; font-size: 10px; color: var(--omc-faint, #7b909b); }
+.fuel-field { grid-column: 2; grid-row: 2; }
 .fuel-now {
   display: flex;
   flex-direction: column;
@@ -316,7 +343,7 @@ function clearTip() {
 .fuel-tip small { margin-left: 2px; font-size: 10px; font-weight: 600; color: var(--omc-muted, #526777); }
 @media (max-width: 720px) {
   .fuel-strip { grid-template-columns: 1fr; }
-  .fuel-field { grid-column: 1; }
+  .fuel-now, .fuel-regions, .fuel-field { grid-column: 1; grid-row: auto; }
   .fuel-x span.mid, .fuel-grid .v.mid { display: none; }
 }
 </style>

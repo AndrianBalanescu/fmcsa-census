@@ -16,12 +16,12 @@ export STATE_DIR PROJECT_DIR
 PYTHON="${PYTHON:-python3}"
 log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 trap 'rc=$?; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; exit "$rc"' ERR
-case "$MODE" in run|harvest|check|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|check|verify]' >&2; exit 64;; esac
+case "$MODE" in run|harvest|check|watch|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|check|watch|verify]' >&2; exit 64;; esac
 cd "$PROJECT_DIR"
 export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
 # Metadata-only means no pipeline import, no source downloads and no writes.
-if [[ "$MODE" == check ]]; then
+metadata_check() {
     "$PYTHON" - <<'CHECK_PY'
 import ast, json, pathlib, sys
 sys.path.insert(0, 'scripts')
@@ -40,9 +40,35 @@ for name, dataset in ids.items():
     if not isinstance(version, (int, float)) or version <= 0:
         raise ValueError(f'Missing source timestamp: {name}')
     current[name] = version
-print(json.dumps({'changed': previous != current, 'sources': current}, indent=2))
+print(json.dumps({'changed': previous != current, 'sources': current}))
 CHECK_PY
-    exit 0
+}
+if [[ "$MODE" == check || "$MODE" == watch ]]; then
+    meta_json="$(metadata_check)"
+    if [[ "$MODE" == check ]]; then
+        printf '%s\n' "$meta_json"
+        exit 0
+    fi
+    changed="$(printf '%s' "$meta_json" | "$PYTHON" -c 'import json,sys; print("true" if json.load(sys.stdin)["changed"] else "false")')"
+    log "FMCSA metadata changed=$changed"
+    fuel_due=0
+    STATE_DIR="${STATE_DIR:-$PROJECT_DIR/data}" "$PYTHON" - <<'PY' || fuel_due=1
+import datetime, json, os, pathlib
+path = pathlib.Path(os.environ["STATE_DIR"]) / "export" / "fuel_latest.json"
+stamp = json.loads(path.read_text()).get("fetched_at") or ""
+fetched = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+if fetched.tzinfo is None:
+    fetched = fetched.replace(tzinfo=datetime.timezone.utc)
+age = datetime.datetime.now(datetime.timezone.utc) - fetched
+if age >= datetime.timedelta(hours=24):
+    raise SystemExit(1)
+PY
+    if [[ "$changed" != true && "$fuel_due" == 0 ]]; then
+        exit 0
+    fi
+    if [[ "$fuel_due" == 1 ]]; then log "Fuel snapshot missing or older than 24h"; fi
+    MODE=run
+    log "Continuing as run"
 fi
 
 for v in R2_PUBLIC_BASE_URL; do

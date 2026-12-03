@@ -128,7 +128,7 @@ def _download_stream(url, target_path, max_retries=5):
                 discard_partial()
                 saved = None
 
-            headers = {"User-Agent": "TransparentDOT/1.0", "Accept-Encoding": "identity"}
+            headers = {"User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)", "Accept-Encoding": "identity"}
             if resume_from:
                 headers["Range"] = f"bytes={resume_from}-"
                 headers["If-Range"] = saved["validator"]
@@ -253,7 +253,7 @@ def refresh_sources(force=False):
             try:
                 req = urllib.request.Request(
                     f"https://data.transportation.gov/api/views/{dataset_id}.json",
-                    headers={"Accept": "application/json"},
+                    headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"},
                 )
                 with urllib.request.urlopen(req, timeout=30) as response:
                     metadata = json.load(response)

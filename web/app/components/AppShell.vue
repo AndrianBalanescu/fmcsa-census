@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute } from '#imports'
+import { useNationalDesk } from '~/composables/useNationalDesk'
 import {
   Search,
   BarChart3,
   ShieldCheck,
   Info,
-  Database,
   Code2,
-  KeyRound,
   Github,
   ExternalLink,
   Menu,
@@ -19,6 +18,7 @@ import {
 } from 'lucide-vue-next'
 
 const route = useRoute()
+const { phase: nationalPhase, shown: nationalShown } = useNationalDesk()
 const mobileOpen = ref(false)
 const isCollapsed = ref(false)
 const drawerRef = ref<HTMLElement | null>(null)
@@ -194,16 +194,10 @@ const navSections = computed<NavSection[]>(() => [
         description: 'National & state leaderboards, inspection trends, violations'
       },
       {
-        label: 'Dataset Status',
+        label: 'Status & Sources',
         to: '/status',
         icon: ShieldCheck,
-        description: 'Snapshot checksums, pipeline integrity & row counts'
-      },
-      {
-        label: 'Verify a Carrier',
-        to: '/verify',
-        icon: KeyRound,
-        description: 'FMCSA operating authority key & RFC 6376 WebCrypto .eml docket verifier'
+        description: 'Snapshot checksums, the eight FMCSA source URLs, and row counts'
       }
     ]
   },
@@ -215,12 +209,6 @@ const navSections = computed<NavSection[]>(() => [
         to: '/about',
         icon: Info,
         description: 'What this lookup does and what a row does not prove'
-      },
-      {
-        label: 'Sources & Method',
-        to: '/sources',
-        icon: Database,
-        description: 'Public USDOT / FMCSA datasets & refresh pipelines'
       },
       {
         label: 'API Reference',
@@ -246,17 +234,6 @@ function isActive(item: NavItem): boolean {
   }
   return route.path === item.to || route.path.startsWith(item.to + '/')
 }
-
-const activeSectionTitle = computed(() => {
-  if (route.path === '/') return 'Search'
-  if (route.path.startsWith('/stats')) return 'Stats'
-  if (route.path.startsWith('/status')) return 'Status'
-  if (route.path.startsWith('/verify')) return 'Verify'
-  if (route.path.startsWith('/about')) return 'About'
-  if (route.path.startsWith('/sources')) return 'Sources'
-  if (route.path.startsWith('/api-docs')) return 'API'
-  return 'Carrier Intel'
-})
 </script>
 
 <template>
@@ -268,13 +245,7 @@ const activeSectionTitle = computed(() => {
 
     <!-- Mobile Top Navigation Bar (< 960px) -->
     <header class="tdot-mobile-bar" aria-label="Mobile Header" :inert="mobileOpen ? '' : undefined">
-      <NuxtLink to="/" class="tdot-mobile-brand" aria-label="OhMyCarrier Home">
-        <Truck class="tdot-brand-icon" aria-hidden="true" />
-        <span class="tdot-brand-name">OhMy<strong>Carrier</strong></span>
-      </NuxtLink>
-
-      <div class="tdot-mobile-actions">
-        <span class="tdot-mobile-route-tag">{{ activeSectionTitle }}</span>
+      <div class="tdot-mobile-lead">
         <button
           ref="toggleButtonRef"
           type="button"
@@ -287,6 +258,10 @@ const activeSectionTitle = computed(() => {
           <X v-if="mobileOpen" class="w-5 h-5" aria-hidden="true" />
           <Menu v-else class="w-5 h-5" aria-hidden="true" />
         </button>
+        <NuxtLink to="/" class="tdot-mobile-brand" aria-label="OhMyCarrier Home">
+          <Truck class="tdot-brand-icon" aria-hidden="true" />
+          <span class="tdot-brand-name">OhMy<strong>Carrier</strong></span>
+        </NuxtLink>
       </div>
     </header>
 
@@ -480,53 +455,51 @@ const activeSectionTitle = computed(() => {
         <slot />
       </div>
 
-      <!-- Unified Consistent Footer -->
       <footer class="tdot-footer" role="contentinfo">
         <div class="tdot-footer-inner">
-          <div class="tdot-footer-grid">
-            <div class="tdot-footer-brand">
-              <div class="tdot-footer-title">
-                <Truck class="tdot-brand-icon" aria-hidden="true" />
-                <span>OhMy<strong>Carrier</strong></span>
-              </div>
-              <p class="tdot-footer-desc">Carriers, brokers, shippers. The public FMCSA file.</p>
-              <SystemStatusWidget />
-            </div>
-
-            <div class="tdot-footer-col">
-              <div class="tdot-footer-col-title">Intelligence</div>
-              <ul class="tdot-footer-links">
-                <li><NuxtLink to="/" class="tdot-footer-link">Search</NuxtLink></li>
-                <li><NuxtLink to="/stats" class="tdot-footer-link">Analytics &amp; Stats</NuxtLink></li>
-                <li><NuxtLink to="/status" class="tdot-footer-link">Dataset Integrity</NuxtLink></li>
-                <li><NuxtLink to="/verify" class="tdot-footer-link">Verify a Carrier</NuxtLink></li>
-              </ul>
-            </div>
-
-            <div class="tdot-footer-col">
-              <div class="tdot-footer-col-title">Documentation</div>
-              <ul class="tdot-footer-links">
-                <li><NuxtLink to="/about" class="tdot-footer-link">About</NuxtLink></li>
-                <li><NuxtLink to="/license" class="tdot-footer-link">License</NuxtLink></li>
-                <li><NuxtLink to="/sources" class="tdot-footer-link">Sources &amp; Pipeline</NuxtLink></li>
-                <li><NuxtLink to="/api-docs" class="tdot-footer-link">API &amp; Parquet Specs</NuxtLink></li>
-                <li>
-                  <a
-                    href="https://github.com/AndrianBalanescu/fmcsa-census"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="tdot-footer-link"
-                  >
-                    GitHub Repository ↗
-                  </a>
-                </li>
-              </ul>
-            </div>
-          </div>
-
+          <!-- National snapshot cards. The search page publishes whether to show them. -->
+          <DeskCycle v-if="nationalShown" :phase="nationalPhase" />
           <!-- EIA weekly diesel, one price per candle -->
           <FooterStatsStrip />
+        </div>
 
+        <div class="tdot-road">
+          <div class="tdot-road-lanes" aria-hidden="true">
+            <span class="tdot-road-edge" />
+            <span class="tdot-road-dash" />
+            <span class="tdot-road-edge" />
+          </div>
+          <div class="tdot-road-bar">
+            <NuxtLink to="/" class="tdot-road-brand" aria-label="OhMyCarrier home">
+              <span class="tdot-road-sign" aria-hidden="true">
+                <Truck />
+              </span>
+              <span class="tdot-road-name">
+                <span>OhMy<strong>Carrier</strong></span>
+                <em>Public FMCSA file</em>
+              </span>
+            </NuxtLink>
+
+            <nav class="tdot-road-nav" aria-label="Footer">
+              <NuxtLink to="/">Search</NuxtLink>
+              <NuxtLink to="/stats">Stats</NuxtLink>
+              <NuxtLink to="/status">Status</NuxtLink>
+              <span class="tdot-road-gap" aria-hidden="true" />
+              <NuxtLink to="/about">About</NuxtLink>
+              <NuxtLink to="/api-docs">API</NuxtLink>
+              <NuxtLink to="/license">License</NuxtLink>
+              <a
+                href="https://github.com/AndrianBalanescu/fmcsa-census"
+                target="_blank"
+                rel="noopener noreferrer"
+              >GitHub</a>
+            </nav>
+
+            <div class="tdot-road-meta">
+              <SystemStatusWidget />
+              <span class="tdot-road-legal">AGPL-3.0</span>
+            </div>
+          </div>
         </div>
       </footer>
     </div>

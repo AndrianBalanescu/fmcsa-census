@@ -1,4 +1,4 @@
-# Portable Hostinger harvester
+# Portable VM harvester
 
 Use a **dedicated checkout**, not an existing serving application's directory.
 The pipeline and footer/audit helpers intentionally read fixed `data/` and
@@ -9,6 +9,8 @@ its root two levels above `scripts/portable`, independent of caller cwd.
 
 - `check`: read all eight Socrata metadata timestamps, print changed/source JSON;
   no raw downloads, rebuilds or filesystem writes. Network/metadata errors fail.
+- `watch`: the same timestamp read. Exit immediately when nothing changed and the
+  fuel file is under 24 hours old. Otherwise continue as `run`.
 - `harvest`: freshness-aware pipeline once, truck analytics, all seven Parquets,
   scoped stats, footer, fresh EIA snapshot/history, complete receipt and integrity
   audit. No R2 credentials or publication required.
@@ -75,7 +77,10 @@ systemctl enable --now fmcsa-census-harvest.timer
 systemctl list-timers fmcsa-census-harvest.timer
 ```
 
-Timer: hourly at minute 17 UTC plus up to five minutes jitter, persistent catch-up.
+Timer: every 5 minutes UTC, with up to 30 seconds of jitter and persistent catch-up.
+Each firing is `watch`: eight metadata timestamps, no download. A full `run` starts
+only when a timestamp changed, or when `fuel_latest.json` is missing or older than 24 hours.
+Minute 17 was an offset from the hour, not a property of the files.
 Kernel `flock` prevents simultaneous run/harvest invocations; contention exits 75.
 A run may take hours on the first multi-GB fetch. Unit timeout is 12 hours and
 memory cap 8 GiB to reduce impact on existing services. Inspect free disk and RAM
@@ -93,7 +98,7 @@ avoid competing publishers operationally before claiming the VM has replaced
 Actions/homelab scheduling. Verify browser CORS and Pages completion separately;
 server-side checks do not prove browser health.
 
-## Existing Hostinger deployment
+## Existing VM deployment
 
 Inspection on 2026-12-01 found `/opt/ohmycarrier` is a different legacy application
 serving port 8091. Its `ohmycarrier-refresh.timer` runs daily 09:15 UTC and its

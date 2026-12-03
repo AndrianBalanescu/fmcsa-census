@@ -19,12 +19,13 @@ import CarrierInsightChips from '~/components/CarrierInsightChips.vue'
 import QcKeyGuide from '~/components/QcKeyGuide.vue'
 import { useDatasetSync } from '~/composables/useDatasetSync'
 import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult } from '~/composables/useQcMobile'
+import { useNationalDesk } from '~/composables/useNationalDesk'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
 import {
   Search, Truck, ShieldCheck, MapPin, ExternalLink, Zap, Phone, Mail,
   User, AlertCircle, CheckCircle2, XCircle, Star, History, SlidersHorizontal,
-  Copy, Check, Share2, Trash2, X, ClipboardList,
+  Copy, Check, Share2, Trash2, X, ClipboardList, Rows3, LayoutGrid,
   AlertTriangle, ShieldAlert, Award, ChevronDown, ChevronUp, Eye, Building2,
   ChevronRight, RefreshCw, FileText, ArrowUpDown, ArrowUp, ArrowDown,
   FlaskConical
@@ -321,20 +322,18 @@ const isMobileScreen = ref(typeof window !== 'undefined' && window.innerWidth < 
 
 const recentSuggestions = computed(() => {
   const q = query.value.trim().toLowerCase()
-  const source = q
-    ? recentSearches.value.filter(s => s.toLowerCase().includes(q) && s.toLowerCase() !== q)
-    : recentSearches.value
-  return source.slice(0, 6)
+  const rest = recentSearches.value.filter(s => s.toLowerCase() !== q)
+  if (!q) return rest.slice(0, 6)
+  const matched = rest.filter(s => s.toLowerCase().includes(q))
+  return (matched.length ? matched : rest).slice(0, 6)
 })
 const listFile = ref<CarrierListFile>(readCarrierLists())
 const selectedListId = ref(listFile.value.lists[0]?.id || 'watchlist')
 const listCarriers = ref<CarrierSearchResult[]>([])
 const listLoading = ref(false)
 const newListName = ref('')
-const newListDescription = ref('')
-const showLists = ref(false)
+const addingList = ref(false)
 const compactRows = ref(false)
-const showList = computed(() => compactRows.value && !isMobileScreen.value)
 watch(compactRows, (list) => {
   try { localStorage.setItem('omc_view', list ? 'list' : 'cards') } catch { /* private mode */ }
 })
@@ -557,6 +556,7 @@ onMounted(() => {
       showBulkModal.value = false
       showHistoryModal.value = false
       showShipperModal.value = false
+      cancelAddList()
       showFieldMenu.value = false
       showRecentPopover.value = false
       document.querySelector('.workspace-tools')?.removeAttribute('open')
@@ -565,7 +565,7 @@ onMounted(() => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target as HTMLElement | null
     if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (showBulkModal.value || showSharedGroupModal.value || showShipperModal.value || showHistoryModal.value || showLists.value || showFieldMenu.value) return
+    if (showBulkModal.value || showSharedGroupModal.value || showShipperModal.value || showHistoryModal.value || addingList.value || showFieldMenu.value) return
     const field = document.querySelector<HTMLInputElement>('input.search-query')
     if (!field) return
     const editing = e.key === 'Backspace' || e.key === 'Delete'
@@ -683,12 +683,27 @@ function toggleFavorite(c: CarrierSearchResult) {
   if (activeTab.value === 'favorites') void loadSelectedList()
 }
 
+function startAddList() {
+  addingList.value = true
+  newListName.value = ''
+  void nextTick(() => {
+    document.querySelector<HTMLInputElement>('.list-add-input')?.focus()
+  })
+}
+
+function cancelAddList() {
+  addingList.value = false
+  newListName.value = ''
+}
+
 function addList() {
+  const name = newListName.value.trim()
+  if (!name) return
   if (listFile.value.lists.length >= MAX_CARRIER_LISTS) {
     errorMessage.value = `You can create at most ${MAX_CARRIER_LISTS} lists.`
     return
   }
-  const list = createCarrierList(newListName.value, newListDescription.value)
+  const list = createCarrierList(name)
   listFile.value.lists.push(list)
   if (!persistLists()) {
     listFile.value.lists.pop()
@@ -696,13 +711,13 @@ function addList() {
   }
   selectedListId.value = list.id
   newListName.value = ''
-  newListDescription.value = ''
+  addingList.value = false
   void showTab('favorites')
 }
 
 function selectList(id: string) {
+  if (id === selectedListId.value && activeTab.value === 'favorites') return
   selectedListId.value = id
-  showLists.value = false
   void showTab('favorites')
 }
 
@@ -1307,6 +1322,27 @@ const displayedCarriers = computed(() => {
   })
 })
 
+const singleMatch = computed(() => {
+  if (activeTab.value === 'changes') return false
+  if (displayedCarriers.value.length !== 1) return false
+  if (activeTab.value === 'favorites') return !listLoading.value
+  if (loading.value) return false
+  const total = totalMatchCount.value
+  return total == null || total <= 1
+})
+const showList = computed(() => compactRows.value && !isMobileScreen.value && !singleMatch.value)
+
+const deskPhase = computed<'idle' | 'busy' | 'results'>(() => {
+  if (loading.value || (listLoading.value && displayedCarriers.value.length === 0)) return 'busy'
+  if (displayedCarriers.value.length === 0) return 'idle'
+  return 'results'
+})
+
+const nationalDesk = useNationalDesk()
+watch(deskPhase, value => { nationalDesk.phase.value = value }, { immediate: true })
+watch(activeTab, tab => { nationalDesk.shown.value = tab !== 'favorites' }, { immediate: true })
+onUnmounted(() => { nationalDesk.shown.value = false })
+
 async function loadMoreCarriers() {
   if (loadingMore.value || !hasMoreResults.value) return
   loadingMore.value = true
@@ -1341,8 +1377,8 @@ async function loadMoreCarriers() {
         <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
           <div class="flex items-center gap-2">
             <span class="w-3 h-3 rounded-full bg-emerald-500"></span>
-            <span class="text-xs font-bold text-slate-300">TransparentDOT Raw JSON Response (DuckDB-Wasm Client)</span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-sans">0 servers · $0 cost</span>
+            <span class="text-xs font-bold text-slate-300">Browser JSON view</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-sans">This page is HTML. Machines use GET /api/carriers on the query service.</span>
           </div>
           <div class="flex items-center gap-2">
             <button
@@ -1374,24 +1410,6 @@ async function loadMoreCarriers() {
         <button @click="errorMessage = null" aria-label="Dismiss search error" class="text-rose-400 hover:text-rose-600 cursor-pointer"><X class="w-4 h-4" /></button>
       </div>
 
-      <!-- BULK PASTE MODAL -->
-      <div v-if="showLists" class="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4" @click.self="showLists = false">
-        <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 p-4 space-y-3" role="dialog" aria-label="Carrier lists">
-          <div class="flex items-center justify-between">
-            <h2 class="text-sm font-bold text-slate-900">Lists</h2>
-            <button type="button" class="text-xs text-slate-500" @click="showLists = false">Close</button>
-          </div>
-          <button v-for="list in listFile.lists" :key="list.id" type="button" class="w-full text-left px-2 py-1.5 rounded border text-xs" :class="list.id === selectedListId ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'" @click="selectList(list.id)">
-            <strong>{{ list.name }}</strong> ({{ list.dots.length }})
-            <span v-if="list.description" class="block text-[11px] text-slate-500 font-normal">{{ list.description }}</span>
-          </button>
-          <form class="flex flex-col gap-1.5" @submit.prevent="addList(); showLists = false">
-            <input v-model="newListName" aria-label="New list title" placeholder="List title" class="px-2 py-1.5 text-xs border border-slate-200 rounded" />
-            <input v-model="newListDescription" aria-label="New list description" placeholder="What this list is for" class="px-2 py-1.5 text-xs border border-slate-200 rounded" />
-            <button type="submit" class="px-2 py-1.5 text-xs rounded bg-emerald-700 text-white font-semibold">Create list</button>
-          </form>
-        </div>
-      </div>
       <div v-if="showBulkModal" @click.self="showBulkModal = false" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
         <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full p-5 space-y-4 animate-in fade-in zoom-in-95 duration-100">
           <div class="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -1969,8 +1987,9 @@ async function loadMoreCarriers() {
             class="desk-tab"
             :class="{ on: activeTab === 'results' }"
           >
+            <Search class="w-3.5 h-3.5" aria-hidden="true" />
             Results
-            <span v-if="resultsTabCount !== null" class="desk-tab-count">{{ resultsTabCount.toLocaleString() }}</span>
+            <span v-if="resultsTabCount !== null && !loading" class="desk-tab-count">{{ resultsTabCount.toLocaleString() }}</span>
           </button>
           <button
             type="button"
@@ -1981,6 +2000,7 @@ async function loadMoreCarriers() {
             class="desk-tab"
             :class="{ on: activeTab === 'favorites' }"
           >
+            <Star class="w-3.5 h-3.5" aria-hidden="true" />
             Watchlist
             <span v-if="selectedList?.dots.length" class="desk-tab-count">{{ selectedList.dots.length.toLocaleString() }}</span>
           </button>
@@ -1993,7 +2013,36 @@ async function loadMoreCarriers() {
             :class="{ on: activeTab === 'changes' }"
             title="Filing diffs in the retained window"
           >
+            <History class="w-3.5 h-3.5" aria-hidden="true" />
             Changes
+          </button>
+        </div>
+
+        <div
+          v-if="activeTab !== 'changes' && !isMobileScreen && displayedCarriers.length > 1"
+          class="view-switch"
+          role="group"
+          aria-label="Views"
+        >
+          <button
+            type="button"
+            :aria-pressed="showList"
+            :class="{ on: showList }"
+            title="List"
+            @click="compactRows = true"
+          >
+            <Rows3 class="w-3.5 h-3.5" aria-hidden="true" />
+            List
+          </button>
+          <button
+            type="button"
+            :aria-pressed="!showList"
+            :class="{ on: !showList }"
+            title="Cards"
+            @click="compactRows = false"
+          >
+            <LayoutGrid class="w-3.5 h-3.5" aria-hidden="true" />
+            Cards
           </button>
         </div>
 
@@ -2001,12 +2050,7 @@ async function loadMoreCarriers() {
           <summary>More</summary>
           <div class="workspace-tools-panel">
             <button type="button" @click="closeWorkspaceTools(); showHistoryModal = true">History</button>
-            <button type="button" @click="closeWorkspaceTools(); showLists = true">Lists</button>
             <button type="button" @click="closeWorkspaceTools(); showBulkModal = true">Bulk lookup</button>
-            <div v-if="displayedCarriers.length > 0 && activeTab !== 'changes' && !isMobileScreen" class="tool-view" role="group" aria-label="Result view">
-              <button type="button" :aria-pressed="compactRows" :class="{ on: compactRows }" @click="compactRows = true">List</button>
-              <button type="button" :aria-pressed="!compactRows" :class="{ on: !compactRows }" @click="compactRows = false">Cards</button>
-            </div>
             <template v-if="activeTab !== 'changes'">
               <p v-if="!displayedCarriers.length" class="tool-note">Search for carriers to export rows.</p>
               <button
@@ -2060,6 +2104,28 @@ async function loadMoreCarriers() {
 
       <!-- DENSE LOGISTICS TABLE WITH ALL FIELDS & TOOLTIPS -->
       <div v-else class="bg-white rounded-xl border border-slate-200 shadow-xs">
+        <div v-if="activeTab === 'favorites'" class="list-chips" role="tablist" aria-label="Your lists">
+          <button
+            v-for="list in listFile.lists"
+            :key="list.id"
+            type="button"
+            role="tab"
+            class="list-chip"
+            :class="{ on: list.id === selectedListId }"
+            :aria-selected="list.id === selectedListId"
+            :title="list.description || `${list.dots.length} USDOTs on ${list.name}`"
+            @click="selectList(list.id)"
+          >
+            {{ list.name }}
+            <span class="list-chip-count">{{ list.dots.length.toLocaleString() }}</span>
+          </button>
+          <form v-if="addingList" class="list-add" @submit.prevent="addList">
+            <input v-model="newListName" class="list-add-input" aria-label="New list name" placeholder="List name" maxlength="80" @keydown.esc.prevent="cancelAddList" />
+            <button type="submit">Add</button>
+            <button type="button" @click="cancelAddList">Cancel</button>
+          </form>
+          <button v-else type="button" class="list-add-open" @click="startAddList">Add list</button>
+        </div>
         <!-- Empty / Loading States -->
         <div v-if="loading || (listLoading && displayedCarriers.length === 0)" class="desk-wait">
           <CensusWindshield
@@ -2067,7 +2133,6 @@ async function loadMoreCarriers() {
             :census-rows="datasetMeta?.row_counts?.carriers_details"
             :inspection-rows="datasetMeta?.row_counts?.inspections_history"
           />
-          <InspectionDesk v-if="activeTab !== 'favorites'" />
         </div>
 
         <div v-else-if="displayedCarriers.length === 0" class="p-12 text-center text-slate-500">
@@ -2089,7 +2154,6 @@ async function loadMoreCarriers() {
               <button type="button" @click="handleSearch('53467')">53467</button>
               <button type="button" @click="handleSearch('MC138328')">MC 138328</button>
             </div>
-            <InspectionDesk />
           </div>
         </div>
 

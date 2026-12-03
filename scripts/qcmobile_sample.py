@@ -75,7 +75,7 @@ def main():
     with open(ledger_path, "a", encoding="utf-8") as ledger:
         for dot, has_order in picked:
             url = ENDPOINT.format(dot=dot, key=key)
-            request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "curl/8.5.0"})
+            request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
             observed = datetime.now(timezone.utc).isoformat()
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:

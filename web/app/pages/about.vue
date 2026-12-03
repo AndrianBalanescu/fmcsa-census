@@ -60,7 +60,7 @@ useHead({
     <div class="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-xs sm:text-sm text-amber-900 space-y-2">
       <h2 class="font-bold text-base text-amber-950">Public snapshot. Confirm the load.</h2>
       <p class="leading-relaxed">
-        The page shows the public file on the date printed on it. Out of service is the order. Authority is the common, contract, and broker filing. Each publication day we ask FMCSA's live API about 40 carriers and record whether their allowed-to-operate flag matches that order. FMCSA does not publish a daily quota, so 40 is our ceiling, and an HTTP 429 stops the day. The key stays on the publisher. The count stays in that ledger.
+        The page shows the public file on the date printed on it. Out of service is an order on that file with no rescind date. Authority is the common, contract, and broker filing.
       </p>
     </div>
 
@@ -70,7 +70,7 @@ useHead({
         The repository exposes the ingestion and browser-query code so its behavior can be inspected. Data is selected, normalized, and aggregated; this is not a complete mirror of every FMCSA system or API.
       </p>
       <div class="pt-2 flex flex-wrap gap-4 text-xs font-semibold">
-        <NuxtLink to="/sources" class="text-emerald-700 hover:underline">Read the sources &amp; methodology →</NuxtLink>
+        <NuxtLink to="/status" class="text-emerald-700 hover:underline">Status &amp; sources →</NuxtLink>
         <a href="https://github.com/AndrianBalanescu/fmcsa-census" target="_blank" rel="noopener noreferrer" class="text-emerald-700 hover:underline">Explore the project on GitHub ↗</a>
       </div>
     </div>

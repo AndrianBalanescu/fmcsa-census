@@ -75,7 +75,7 @@ YEAR_MAP = {
 }
 
 def fetch_socrata(url: str):
-    req = urllib.request.Request(url, headers={'User-Agent': 'TransparentDOT/1.0'})
+    req = urllib.request.Request(url, headers={'User-Agent': 'OhMyCarrier/1.0 (+https://ohmycarrier.com/about)'})
     with urllib.request.urlopen(req, timeout=90) as resp:
         return json.load(resp)
 

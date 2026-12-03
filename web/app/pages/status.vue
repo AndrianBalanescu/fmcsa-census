@@ -1,156 +1,128 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { siteUrl } from '~/composables/useSiteUrl'
-import { classifyDataset, datasetStatusLabel, type DatasetMeta } from '~/composables/useDatasetSync'
+import { type DatasetMeta } from '~/composables/useDatasetSync'
 import {
-  Activity,
   Database,
   CheckCircle,
   ExternalLink,
-  ArrowLeft,
   RefreshCw,
-  FileText,
   Copy,
   Check,
-  Download,
-  AlertTriangle,
-  Layers,
-  Terminal,
-  Server
+  Download
 } from 'lucide-vue-next'
 import FuelBenchmarkCard from '~/components/FuelBenchmarkCard.vue'
 
-interface ExtendedDatasetMeta extends DatasetMeta {
-  email_coverage?: {
-    total_carriers?: number
-    publishing_email?: number
-    no_email?: number
-    unique_addresses?: number
-  }
+interface InputFileReceipt {
+  csv_sha256?: string
+  csv_bytes?: number
+  socrata_rows_updated_at?: number | string
 }
 
-interface UpstreamSourceDef {
+interface ChangeFeedMeta {
+  generated_at?: string
+  sources?: Record<string, number | string>
+  input_files?: Record<string, InputFileReceipt>
+}
+
+interface SourceInput {
   key: string
   id: string
   name: string
-  description: string
-  csvUrl: string
-  jsonMetaUrl: string
-  portalUrl: string
-  dataCategory: string
-  apiResource: string
+  use: string
 }
 
-const UPSTREAM_SOURCES: UpstreamSourceDef[] = [
-  {
-    key: 'census',
-    id: 'az4n-8mr2',
-    name: 'Carrier Census Register',
-    description: 'Master federal registry: USDOT, legal names, DBA, physical & mailing addresses, contact emails/phones, fleet size & power units.',
-    csvUrl: 'https://data.transportation.gov/api/views/az4n-8mr2/rows.csv?accessType=DOWNLOAD',
-    jsonMetaUrl: 'https://data.transportation.gov/api/views/az4n-8mr2.json',
-    portalUrl: 'https://data.transportation.gov/d/az4n-8mr2',
-    dataCategory: 'Core Identity & Contact',
-    apiResource: '/resource/az4n-8mr2.json'
-  },
-  {
-    key: 'carrier_awh',
-    id: '6eyk-hxee',
-    name: 'Authority & Insurance (AWH)',
-    description: 'Federal operating authority (Common, Contract, Broker) & required active insurance filings (BIPD, Cargo, Surety Bond / Trust).',
-    csvUrl: 'https://data.transportation.gov/api/views/6eyk-hxee/rows.csv?accessType=DOWNLOAD',
-    jsonMetaUrl: 'https://data.transportation.gov/api/views/6eyk-hxee.json',
-    portalUrl: 'https://data.transportation.gov/d/6eyk-hxee',
-    dataCategory: 'Operating Authority & Filings',
-    apiResource: '/resource/6eyk-hxee.json'
-  },
-  {
-    key: 'inspections',
-    id: 'fx4q-ay7w',
-    name: 'Safety Inspections',
-    description: ' roadside safety inspection events (Levels 1–6), driver/vehicle Out-Of-Service orders, and specific violation records.',
-    csvUrl: 'https://data.transportation.gov/api/views/fx4q-ay7w/rows.csv?accessType=DOWNLOAD',
-    jsonMetaUrl: 'https://data.transportation.gov/api/views/fx4q-ay7w.json',
-    portalUrl: 'https://data.transportation.gov/d/fx4q-ay7w',
-    dataCategory: 'Safety Enforcement',
-    apiResource: '/resource/fx4q-ay7w.json'
-  },
-  {
-    key: 'crashes',
-    id: 'aayw-vxb3',
-    name: 'Reported Commercial Crashes',
-    description: 'Commercial motor vehicle crash reports filed by state police: fatalities, injuries, and tow-aways.',
-    csvUrl: 'https://data.transportation.gov/api/views/aayw-vxb3/rows.csv?accessType=DOWNLOAD',
-    jsonMetaUrl: 'https://data.transportation.gov/api/views/aayw-vxb3.json',
-    portalUrl: 'https://data.transportation.gov/d/aayw-vxb3',
-    dataCategory: 'Crash History',
-    apiResource: '/resource/aayw-vxb3.json'
-  },
-  {
-    key: 'oos_orders',
-    id: 'p2mt-9ige',
-    name: 'Out-of-Service Orders',
-    description: 'Federal out-of-service orders. STATUS reflects registration status; active/rescind state derives from rescind dates.',
-    csvUrl: 'https://data.transportation.gov/api/views/p2mt-9ige/rows.csv?accessType=DOWNLOAD',
-    jsonMetaUrl: 'https://data.transportation.gov/api/views/p2mt-9ige.json',
-    portalUrl: 'https://data.transportation.gov/d/p2mt-9ige',
-    dataCategory: 'Federal Sanctions',
-    apiResource: '/resource/p2mt-9ige.json'
-  },
-  {
-    key: 'revocations',
-    id: 'wb4f-neki',
-    name: 'Authority Suspensions (Motus)',
-    description: 'Operating-authority suspension notices and involuntary/voluntary revocation proceedings joined by USDOT.',
-    csvUrl: 'https://data.transportation.gov/api/views/wb4f-neki/rows.csv?accessType=DOWNLOAD',
-    jsonMetaUrl: 'https://data.transportation.gov/api/views/wb4f-neki.json',
-    portalUrl: 'https://data.transportation.gov/d/wb4f-neki',
-    dataCategory: 'Authority Lifecycle',
-    apiResource: '/resource/wb4f-neki.json'
-  }
+// The eight CSVs ingest/pipeline.py downloads. URLs match SOURCE_IDS and the CSV map there.
+const INPUTS: SourceInput[] = [
+  { key: 'census', id: 'az4n-8mr2', name: 'Carrier census', use: 'Registration, contacts, fleet, and profile fields.' },
+  { key: 'carrier_awh', id: '6eyk-hxee', name: 'Authority history', use: 'Selected authority and insurance fields, joined by USDOT.' },
+  { key: 'insurance', id: 'c5y8-a4uz', name: 'Motus insurance filings', use: 'BMC-84/85 filings: insurer or trust, policy number, effective date.' },
+  { key: 'inspections', id: 'fx4q-ay7w', name: 'Safety inspections', use: 'Roadside inspection events used for history, shipper text, and safety counts.' },
+  { key: 'crashes', id: 'aayw-vxb3', name: 'Reported crashes', use: 'Crash summaries and change events.' },
+  { key: 'oos_orders', id: 'p2mt-9ige', name: 'Out-of-service orders', use: 'OOS orders. The open order is the row whose rescind date is blank. STATUS is not the order status.' },
+  { key: 'revocations', id: 'wb4f-neki', name: 'Authority suspensions', use: 'Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.' },
+  { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.' }
 ]
 
-const meta = ref<ExtendedDatasetMeta | null>(null)
-const upstreamUpdated = ref<Record<string, number>>({})
-const freshnessLabel = computed(() => datasetStatusLabel(meta.value ? classifyDataset(meta.value) : 'unknown'))
+const OUTPUTS: Record<string, { label: string; desc: string }> = {
+  carriers_details: {
+    label: 'Carrier profiles',
+    desc: 'Census identity, selected authority, insurance, and OOS fields, plus contact keys.'
+  },
+  safety: {
+    label: '731-day safety counts',
+    desc: 'Inspection, violation, crash, and out-of-service counts over the rolling window. Not a grade.'
+  },
+  changes: {
+    label: 'Change ledger',
+    desc: 'Observed field steps between snapshots. A version change is not a list of edited rows.'
+  },
+  inspections_history: {
+    label: 'Inspection history',
+    desc: 'Selected inspection rows: level, time, place, and violation counts.'
+  },
+  carrier_shippers: {
+    label: 'Shipper text',
+    desc: 'Names written on inspection rows in this file. Not a customer list and not a bill of lading.'
+  },
+  broker_bonds: {
+    label: 'Broker filings',
+    desc: 'BMC-84/85 policy rows and effective dates from the Motus insurance file.'
+  },
+  vin_plate_index: {
+    label: 'VIN and plate index',
+    desc: 'Normalized VIN or plate, USDOT, and the inspection reference from roadside unit rows.'
+  }
+}
+
+const meta = ref<DatasetMeta | null>(null)
+const feed = ref<ChangeFeedMeta | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const copiedKey = ref<string | null>(null)
 
-const PARQUET_DESCRIPTIONS: Record<string, { label: string; desc: string }> = {
-  carriers_details: {
-    label: 'Master Federal Carrier Profiles',
-    desc: '53-column core registry: census, legal names, DBA, contacts, physical addresses, fleet size, operating authorities, and suppression indicators.'
-  },
-  safety: {
-    label: '24-Month Rolling Safety & Crash Metrics',
-    desc: 'Roadside inspections (total, driver, vehicle, hazmat), violations, fatal/injury/tow crashes, and OOS rates.'
-  },
-  changes: {
-    label: '30-Day Observed Change Ledger',
-    desc: 'Granular delta events tracking additions, revocations, insurance changes, and status shifts across federal snapshots.'
-  },
-  inspections_history: {
-    label: 'Inspection history',
-    desc: 'Historical inspection events with Level 1-6 types, scale vs roadside facilities, durations, gross weights, and violation counts.'
-  },
-  carrier_shippers: {
-    label: 'Carrier-to-shipper observations',
-    desc: 'Shipper names recorded on inspection rows in this snapshot. A name here is not a current customer and not a verified bill of lading.'
-  },
-  broker_bonds: {
-    label: 'Active Broker $75,000 BMC-84/BMC-85 Bonds & Trusts',
-    desc: 'Full federal financial security registry: guarantor surety company, policy/bond number, and effective filing dates for freight claim recovery.'
-  }
-}
-const PARQUET_KEYS = new Set(Object.keys(PARQUET_DESCRIPTIONS).concat(['carrier_snapshot']))
-function manifestFileName(key: string): string {
-  return PARQUET_KEYS.has(key) ? `${key}.parquet` : `${key}.json`
+function catalogUrl(id: string) {
+  return `https://data.transportation.gov/d/${id}`
 }
 
-function fmtEpochUtc(epoch: number | undefined): string {
-  if (!epoch) return 'Synchronized with snapshot'
-  return new Date(epoch * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+function fmtStamp(value: unknown): string {
+  if (value == null || value === '') return ''
+  const numeric = typeof value === 'number' || /^\d+$/.test(String(value))
+  const ms = numeric ? (Number(value) > 1e12 ? Number(value) : Number(value) * 1000) : Date.parse(String(value))
+  if (!Number.isFinite(ms)) return ''
+  return new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+}
+
+function fmtWhen(iso: string | undefined): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  return new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+}
+
+function fmtBytes(n: number | undefined): string {
+  if (n == null || !Number.isFinite(n)) return ''
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`
+  return `${n.toLocaleString()} B`
+}
+
+function metaStamp(key: string): string {
+  const entry = meta.value?.sources?.[key]
+  if (entry && typeof entry === 'object') return fmtStamp(entry.socrata_rows_updated_at)
+  return fmtStamp(entry)
+}
+
+function feedStamp(key: string): string {
+  return fmtStamp(feed.value?.input_files?.[key]?.socrata_rows_updated_at ?? feed.value?.sources?.[key])
+}
+
+function inputFile(key: string): InputFileReceipt | undefined {
+  return feed.value?.input_files?.[key]
+}
+
+function manifestFileName(key: string): string {
+  return key in OUTPUTS || key === 'carrier_snapshot' ? `${key}.parquet` : `${key}.json`
 }
 
 async function copyText(text: string, key: string) {
@@ -160,8 +132,8 @@ async function copyText(text: string, key: string) {
     setTimeout(() => {
       if (copiedKey.value === key) copiedKey.value = null
     }, 2000)
-  } catch (e) {
-    console.error('Failed to copy', e)
+  } catch {
+    copiedKey.value = null
   }
 }
 
@@ -169,251 +141,222 @@ async function fetchStatus() {
   loading.value = true
   error.value = null
   try {
-    const [metaRes, changeFeedRes] = await Promise.all([
+    const [metaRes, feedRes] = await Promise.all([
       fetch(siteUrl('data/meta.json'), { cache: 'no-store' }),
-      fetch(siteUrl('data/change-feed-meta.json'), { cache: 'no-store' }).catch(() => null)
+      fetch(siteUrl('data/change-feed-meta.json'), { cache: 'no-store' })
     ])
-    
-    if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`)
+    if (!metaRes.ok) throw new Error(`meta.json HTTP ${metaRes.status}`)
     meta.value = await metaRes.json()
-
-    if (changeFeedRes && changeFeedRes.ok) {
-      const feedMeta = await changeFeedRes.json()
-      if (feedMeta.sources) {
-        upstreamUpdated.value = feedMeta.sources
-      }
-    }
-  } catch (err: any) {
-    error.value = err?.message || 'Could not load dataset manifest'
+    feed.value = feedRes.ok ? await feedRes.json() : null
+  } catch (err: unknown) {
+    error.value = err instanceof Error ? err.message : 'Could not load the snapshot manifest'
   } finally {
     loading.value = false
   }
 }
 
-onMounted(() => {
-  fetchStatus()
-})
+onMounted(fetchStatus)
 
 useHead({
-  title: 'Dataset Status & Integrity — TransparentDOT',
-  meta: [{ name: 'description', content: 'Dataset version, upstream federal Socrata CSV/JSON links, SHA-256 checksums, and record counts for TransparentDOT.' }]
+  title: 'Status & Sources — OhMyCarrier',
+  meta: [{ name: 'description', content: 'The published FMCSA snapshot: eight source URLs, Socrata rowsUpdatedAt, input and output SHA-256, and row counts.' }]
 })
 </script>
 
 <template>
-  <div class="bg-slate-50 text-slate-800 font-sans p-3 sm:p-6 max-w-5xl mx-auto space-y-6">
-    <header class="flex items-center justify-between border-b border-slate-200 pb-4">
-      <div class="flex items-center gap-3">
-        <a :href="siteUrl('')" aria-label="Back to carrier workspace" title="Back to carrier workspace" class="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 transition">
-          <ArrowLeft class="w-4 h-4" />
-        </a>
-        <div>
-          <h1 class="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Activity class="w-5 h-5 text-emerald-600" /> System &amp; Data Status
-          </h1>
-          <p class="text-xs text-slate-500">SHA-256 and byte size of the published snapshot files. This page does not re-check FMCSA or Socrata.</p>
-        </div>
+  <div class="status-page">
+    <header class="status-head">
+      <div>
+        <p class="status-kicker"><Database class="w-3.5 h-3.5" /> Status &amp; sources</p>
+        <h1>This copy, and the federal files it was cut from.</h1>
+        <p>
+          Counts and hashes below are read from this publication’s <code>meta.json</code> and <code>change-feed-meta.json</code>.
+          The page does not call FMCSA. A <code>rowsUpdatedAt</code> change means the publisher replaced the file; it is not a list of edited rows.
+        </p>
       </div>
-      <button
-        @click="fetchStatus()"
-        :disabled="loading"
-        class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition shadow-2xs"
-      >
-        <RefreshCw class="w-3.5 h-3.5" :class="loading ? 'animate-spin' : ''" /> Refresh
+      <button type="button" :disabled="loading" @click="fetchStatus()">
+        <RefreshCw class="w-3.5 h-3.5" :class="loading ? 'animate-spin' : ''" /> Reload manifest
       </button>
     </header>
 
-    <div v-if="loading && !meta" class="p-16 text-center text-slate-400 font-mono text-xs flex flex-col items-center gap-2">
-      <RefreshCw class="w-5 h-5 animate-spin text-emerald-600" />
-      <span>Loading official dataset manifest &amp; upstream endpoints...</span>
-    </div>
+    <p v-if="loading && !meta" class="status-wait"><RefreshCw class="w-4 h-4 animate-spin" /> Reading the snapshot manifest…</p>
+    <p v-else-if="error" class="status-error">{{ error }}</p>
 
-    <div v-else-if="error" class="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800">
-      {{ error }}
-    </div>
-
-    <div v-else class="space-y-6">
-      <FuelBenchmarkCard />
-
-      <!-- Operational Summary Cards -->
-      <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Dataset Version</div>
-          <div class="text-lg font-bold text-slate-900 flex items-center gap-1.5 font-mono">
-            <CheckCircle class="w-4 h-4 text-emerald-600 shrink-0" /> {{ meta?.dataset_version || 'Unknown' }}
-          </div>
-          <div class="text-[10px] text-slate-500 mt-1">Generated: {{ meta?.generated_at?.slice(0, 16).replace('T', ' ') }} UTC</div>
-        </div>
-
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Active Carriers</div>
-          <div class="text-lg font-bold text-slate-900 font-mono">
-            {{ meta?.row_counts?.carriers_details?.toLocaleString() || '—' }}
-          </div>
-          <div class="text-[10px] text-slate-500 mt-1">Full federal census baseline</div>
-        </div>
-
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Direct Correspondence</div>
-          <div class="text-lg font-bold text-slate-900 font-mono">
-            {{ meta?.email_coverage?.publishing_email?.toLocaleString() || '—' }}
-          </div>
-          <div class="text-[10px] text-slate-500 mt-1">Carriers with official email on file</div>
-        </div>
-
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Pipeline Freshness</div>
-          <div class="text-lg font-bold text-slate-800 flex items-center gap-1.5">
-            <Activity class="w-4 h-4 text-emerald-600 shrink-0" /> {{ freshnessLabel }}
-          </div>
-          <div class="text-[10px] text-slate-500 mt-1">Daily refresh at 12:17 UTC</div>
-        </div>
+    <section v-if="meta" class="status-facts" aria-label="This snapshot">
+      <div>
+        <span>Snapshot date</span>
+        <strong><CheckCircle class="w-4 h-4" /> {{ meta.dataset_version }}</strong>
+        <em v-if="fmtWhen(meta.generated_at)">Cut {{ fmtWhen(meta.generated_at) }}</em>
       </div>
-
-      <!-- UPSTREAM GOVERNMENT SOURCES WITH DIRECT CSV/JSON RECEIPT LINKS -->
-      <div class="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div class="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 class="font-bold text-slate-900 text-sm flex items-center gap-2">
-              <Server class="w-4 h-4 text-emerald-600" /> Upstream Government Datasets &amp; Direct Socrata Links
-            </h2>
-            <p class="text-slate-500 text-xs mt-0.5">
-              FMCSA open data endpoints hosted on <code>data.transportation.gov</code>. Verify raw source files directly against government servers.
-            </p>
-          </div>
-          <a
-            href="https://github.com/AndrianBalanescu/fmcsa-census/actions/workflows/ingest.yml"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition self-start sm:self-auto"
-          >
-            <ExternalLink class="w-3.5 h-3.5" /> Ingest Pipeline Runs
-          </a>
-        </div>
-
-        <div class="divide-y divide-slate-100">
-          <div v-for="source in UPSTREAM_SOURCES" :key="source.id" class="p-4 hover:bg-slate-50/75 transition space-y-2">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-bold text-slate-900 text-xs sm:text-sm">{{ source.name }}</span>
-                <span class="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono text-slate-700 font-semibold">
-                  {{ source.id }}
-                </span>
-                <span class="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded text-[10px] font-medium">
-                  {{ source.dataCategory }}
-                </span>
-              </div>
-              <div class="text-[11px] font-mono text-slate-500">
-                <span class="text-slate-400">Upstream timestamp:</span>
-                <span class="font-semibold text-slate-700 ml-1">
-                  {{ fmtEpochUtc(upstreamUpdated[source.key]) }}
-                </span>
-              </div>
-            </div>
-
-            <p class="text-xs text-slate-600 leading-relaxed">
-              {{ source.description }}
-            </p>
-
-            <!-- Direct Verification Links -->
-            <div class="flex flex-wrap items-center gap-2 pt-1 text-xs">
-              <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Direct Receipts:</span>
-              <a
-                :href="source.csvUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 font-mono text-[11px] transition"
-                title="Download full raw CSV directly from data.transportation.gov"
-              >
-                <Download class="w-3 h-3 text-emerald-600" /> Official Raw CSV
-              </a>
-              <a
-                :href="source.jsonMetaUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50 text-slate-700 hover:text-blue-800 font-mono text-[11px] transition"
-                title="Inspect Socrata JSON metadata containing rowsUpdatedAt and schema columns"
-              >
-                <FileText class="w-3 h-3 text-blue-600" /> Socrata JSON Metadata
-              </a>
-              <a
-                :href="source.portalUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-100 text-slate-600 text-[11px] transition"
-                title="Open official catalog landing page on data.transportation.gov"
-              >
-                <ExternalLink class="w-3 h-3 text-slate-400" /> Web Portal
-              </a>
-            </div>
-          </div>
-        </div>
+      <div>
+        <span>Census rows</span>
+        <strong>{{ meta.row_counts?.carriers_details?.toLocaleString() || '—' }}</strong>
+        <em>carriers_details.parquet</em>
       </div>
+      <div>
+        <span>Rows with an email</span>
+        <strong>{{ meta.email_coverage?.publishing_email?.toLocaleString() || '—' }}</strong>
+        <em v-if="meta.email_coverage?.total_carriers">of {{ meta.email_coverage.total_carriers.toLocaleString() }} census rows</em>
+      </div>
+    </section>
 
-      <!-- Verified Artifacts & SHA-256 Checksums -->
-      <div class="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div class="p-4 border-b border-slate-200 font-bold text-xs text-slate-800 flex items-center justify-between">
-          <span class="flex items-center gap-2"><Database class="w-4 h-4 text-emerald-600" /> Public Parquet Partitions &amp; Content Hashes</span>
-          <span class="text-[11px] text-slate-500 font-normal">HTTP Range addressable · Byte-level verifiable</span>
-        </div>
-        <div class="divide-y divide-slate-100 text-xs">
-          <div v-for="(hash, file) in meta?.sha256" :key="file" class="p-3.5 space-y-2">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="font-bold text-slate-900 font-mono text-sm">{{ manifestFileName(String(file)) }}</span>
-                  <span v-if="PARQUET_DESCRIPTIONS[String(file)]" class="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
-                    {{ PARQUET_DESCRIPTIONS[String(file)].label }}
-                  </span>
-                  <a
-                    :href="siteUrl(`data/${manifestFileName(String(file))}`)"
-                    download
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-600 text-[11px] transition cursor-pointer"
-                  >
-                    <Download class="w-3 h-3" /> Download
-                  </a>
-                </div>
-                <p v-if="PARQUET_DESCRIPTIONS[String(file)]" class="text-[11px] text-slate-500 mt-0.5">
-                  {{ PARQUET_DESCRIPTIONS[String(file)].desc }}
-                </p>
-              </div>
-              <span class="text-slate-500 font-mono text-[11px] shrink-0">
-                {{ meta?.bytes?.[file] ? (meta.bytes[file] / 1e6).toFixed(2) + ' MB' : '' }}
-                · {{ meta?.row_counts?.[file]?.toLocaleString() || 0 }} rows
-              </span>
-            </div>
-            <div class="flex items-center justify-between bg-slate-50 p-2 rounded-lg border border-slate-100 font-mono text-[11px] text-slate-600 gap-2">
-              <span class="break-all select-all">SHA-256: {{ hash }}</span>
-              <button
-                @click="copyText(String(hash), String(file))"
-                class="shrink-0 p-1 rounded hover:bg-slate-200 text-slate-500 transition"
-                :title="copiedKey === file ? 'Copied' : 'Copy Checksum'"
-              >
-                <Check v-if="copiedKey === file" class="w-3.5 h-3.5 text-emerald-600" />
-                <Copy v-else class="w-3.5 h-3.5" />
-              </button>
-            </div>
+    <section class="status-block">
+      <header>
+        <h2>Federal inputs</h2>
+        <p>Eight public datasets. The link is the dataset page. The hourly check reads that dataset’s current metadata and, when <code>rowsUpdatedAt</code> changes, downloads the current export. The export path is not a file we pin.</p>
+      </header>
+      <div class="source-grid">
+        <article v-for="source in INPUTS" :key="source.key">
+          <div class="source-title">
+            <h3>{{ source.name }}</h3>
+            <code>{{ source.id }}</code>
           </div>
-        </div>
+          <p>{{ source.use }}</p>
+          <dl>
+            <div v-if="metaStamp(source.key)">
+              <dt>rowsUpdatedAt in meta.json</dt>
+              <dd>{{ metaStamp(source.key) }}</dd>
+            </div>
+            <div v-if="feedStamp(source.key) && feedStamp(source.key) !== metaStamp(source.key)">
+              <dt>rowsUpdatedAt in change-feed-meta.json</dt>
+              <dd>{{ feedStamp(source.key) }}</dd>
+            </div>
+            <div v-if="!metaStamp(source.key) && !feedStamp(source.key)">
+              <dt>rowsUpdatedAt</dt>
+              <dd>Not in this manifest</dd>
+            </div>
+            <div v-if="inputFile(source.key)?.csv_bytes">
+              <dt>Downloaded CSV</dt>
+              <dd>{{ fmtBytes(inputFile(source.key)?.csv_bytes) }}</dd>
+            </div>
+          </dl>
+          <p v-if="inputFile(source.key)?.csv_sha256" class="source-hash">
+            <span>CSV SHA-256</span>
+            <code>{{ inputFile(source.key)?.csv_sha256 }}</code>
+            <button type="button" :title="copiedKey === source.key ? 'Copied' : 'Copy CSV hash'" @click="copyText(String(inputFile(source.key)?.csv_sha256), source.key)">
+              <Check v-if="copiedKey === source.key" class="w-3.5 h-3.5" />
+              <Copy v-else class="w-3.5 h-3.5" />
+            </button>
+          </p>
+          <a class="source-page" :href="catalogUrl(source.id)" target="_blank" rel="noopener noreferrer">{{ catalogUrl(source.id) }} <ExternalLink class="w-3 h-3" /></a>
+        </article>
       </div>
+      <p v-if="feed?.generated_at" class="status-note">change-feed-meta.json generated {{ fmtWhen(feed.generated_at) }}.</p>
+    </section>
 
-      <!-- Data Integrity Guarantees & Verification Guide -->
-      <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-xs shadow-2xs">
-        <h3 class="font-bold text-slate-900 flex items-center gap-2 text-sm">
-          <Terminal class="w-4 h-4 text-blue-600" /> Machine Verification &amp; OpenAPI
-        </h3>
-        <p class="text-slate-600 leading-relaxed">
-          Our pipeline produces reproducible parquet files directly queryable inside your browser using DuckDB-WASM with HTTP range requests. No backend database or proprietary black-box scoring sits between your device and federal data.
-        </p>
-        <div class="pt-1 flex gap-3">
-          <NuxtLink to="/api-docs" class="text-blue-700 hover:underline font-medium inline-flex items-center gap-1">
-            OpenAPI Specification <ExternalLink class="w-3 h-3" />
-          </NuxtLink>
-          <NuxtLink to="/sources" class="text-slate-600 hover:underline inline-flex items-center gap-1">
-            Data Pipeline Specs
-          </NuxtLink>
+    <section class="status-block">
+      <header>
+        <h2>Queried live, not stored in the snapshot</h2>
+        <p>The inspection docket asks Socrata for one USDOT at a time. Those citation rows are not one of the eight CSVs and are not in the Parquet hashes.</p>
+      </header>
+      <article class="live-source">
+        <div class="source-title">
+          <h3>FMCSR violation detail</h3>
+          <code>8mt8-2mdr</code>
         </div>
+        <p>Citation text for a carrier, requested in the browser by USDOT. A missing section title stays missing.</p>
+        <a class="source-page" href="https://data.transportation.gov/d/8mt8-2mdr" target="_blank" rel="noopener noreferrer">https://data.transportation.gov/d/8mt8-2mdr <ExternalLink class="w-3 h-3" /></a>
+      </article>
+    </section>
+
+    <section v-if="meta?.sha256" class="status-block">
+      <header>
+        <h2>Files this snapshot publishes</h2>
+        <p>SHA-256 of the file at this URL. The row count is that file, not a national total.</p>
+      </header>
+      <div class="output-list">
+        <article v-for="(hash, file) in meta.sha256" :key="file">
+          <div class="output-title">
+            <div>
+              <strong>{{ manifestFileName(String(file)) }}</strong>
+              <em v-if="OUTPUTS[String(file)]">{{ OUTPUTS[String(file)].label }}</em>
+              <p v-if="OUTPUTS[String(file)]">{{ OUTPUTS[String(file)].desc }}</p>
+            </div>
+            <span>
+              {{ fmtBytes(meta.bytes?.[file]) }}
+              <template v-if="meta.row_counts?.[file] != null"> · {{ meta.row_counts[file].toLocaleString() }} rows</template>
+            </span>
+          </div>
+          <p class="source-hash">
+            <span>SHA-256</span>
+            <code>{{ hash }}</code>
+            <a :href="siteUrl(`data/${manifestFileName(String(file))}`)" download title="Download this file"><Download class="w-3.5 h-3.5" /></a>
+            <button type="button" :title="copiedKey === file ? 'Copied' : 'Copy hash'" @click="copyText(String(hash), String(file))">
+              <Check v-if="copiedKey === file" class="w-3.5 h-3.5" />
+              <Copy v-else class="w-3.5 h-3.5" />
+            </button>
+          </p>
+        </article>
       </div>
-    </div>
+    </section>
+
+    <FuelBenchmarkCard />
+
+    <section class="status-block method">
+      <header>
+        <h2>What a number on a dossier is</h2>
+      </header>
+      <ul>
+        <li><b>Profile.</b> Census identity and contact fields, selected authority and insurance columns, the MCS-150 date, and the out-of-service order. An open order is the row with no rescind date. A past rescind is a different field.</li>
+        <li><b>Shipper names.</b> Text on inspection rows in this snapshot. The count is those rows. It is not a current customer and not a bill of lading.</li>
+        <li><b>Broker filing.</b> The BMC-84/85 row: surety or trust, policy number, effective date. The page shows the filing.</li>
+        <li><b>Safety.</b> Inspection, violation, out-of-service, and crash counts inside a 731-day window. Raw counts. No rate is shown as a grade.</li>
+      </ul>
+      <p class="status-limit">Matching an officer, address, or phone can support research. It does not prove fraud, common ownership, or identity.</p>
+      <p class="status-links">
+        <NuxtLink to="/api-docs">API &amp; Parquet</NuxtLink>
+        <NuxtLink to="/">Carrier search</NuxtLink>
+      </p>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.status-page { max-width: 1080px; margin: 0 auto; padding: 16px 14px 28px; display: flex; flex-direction: column; gap: 14px; color: #172b3a; }
+.status-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+.status-kicker { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 11px; font-weight: 750; letter-spacing: 0.08em; text-transform: uppercase; color: #087365; }
+.status-head h1 { margin: 0; font-size: 26px; letter-spacing: -0.04em; line-height: 1.1; }
+.status-head p { margin: 8px 0 0; max-width: 680px; font-size: 13px; line-height: 1.45; color: #526777; }
+.status-head button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid #d6e2e6; border-radius: 8px; background: #fff; color: #243b46; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.status-wait, .status-error { margin: 0; padding: 12px 14px; border-radius: 10px; font-size: 13px; }
+.status-wait { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #dce5eb; color: #526777; }
+.status-error { background: #fff1f3; border: 1px solid #f0c2c8; color: #8d2434; }
+.status-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.status-facts div { background: #fff; border: 1px solid #dce5eb; border-radius: 12px; padding: 10px 12px; }
+.status-facts span, .status-facts em { display: block; font-style: normal; font-size: 11px; color: #526777; }
+.status-facts strong { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 18px; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.status-facts svg { color: #087f73; }
+.status-block { background: #fff; border: 1px solid #dce5eb; border-radius: 14px; padding: 14px; }
+.status-block header h2 { margin: 0; font-size: 16px; letter-spacing: -0.02em; }
+.status-block header p, .status-note, .status-limit { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: #526777; }
+.source-grid, .output-list { display: grid; gap: 8px; margin-top: 12px; }
+.source-grid { grid-template-columns: 1fr 1fr; }
+.source-grid article, .live-source, .output-list article { border: 1px solid #e4ecef; border-radius: 10px; padding: 10px 12px; background: #f8fbfb; }
+.live-source { margin-top: 12px; }
+.source-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.source-title h3, .output-title strong { margin: 0; font-size: 14px; }
+.source-title code { font-size: 11px; font-weight: 700; color: #065f56; background: #e7f6f2; border-radius: 999px; padding: 1px 7px; }
+.source-grid p, .live-source p, .output-title p { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: #3d5562; }
+.source-grid dl { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; }
+.source-grid dt { font-size: 10px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
+.source-grid dd { margin: 1px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 650; }
+.source-hash { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 11px; }
+.source-hash span { flex-shrink: 0; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; font-size: 10px; }
+.source-hash code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: #243b46; }
+.source-hash button, .source-hash a { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: #fff; color: #526777; cursor: pointer; }
+.source-page { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; color: #0b5f55; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; text-decoration: none; }
+.source-page:hover { text-decoration: underline; }
+.output-title { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.output-title em { display: inline-block; margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: #065f56; }
+.output-title span { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: #526777; }
+.method ul { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; }
+.status-links { display: flex; gap: 14px; margin: 10px 0 0; font-size: 13px; font-weight: 700; }
+.status-links a { color: #087365; text-decoration: none; }
+.status-links a:hover { text-decoration: underline; }
+code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; }
+@media (max-width: 860px) {
+  .status-facts, .source-grid { grid-template-columns: 1fr; }
+  .status-head { flex-direction: column; }
+  .output-title { flex-direction: column; }
+}
+</style>

@@ -26,7 +26,7 @@
         </li>
         <li>
           Copy the key displayed on screen and paste it below.
-          <NuxtLink to="/verify" class="text-emerald-700 font-semibold hover:underline">Full guide ↗</NuxtLink>
+          <NuxtLink to="/verify" class="text-emerald-700 font-semibold hover:underline">Full guide (experimental) ↗</NuxtLink>
         </li>
       </ol>
       <div class="text-[10px] text-slate-500">

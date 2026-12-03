@@ -31,12 +31,12 @@
           <small class="sub">Active 24-month SMS window</small>
         </div>
         <div class="kpi-mini">
-          <span class="label">Mechanical OOS Baseline</span>
+          <span class="label">Mechanical OOS</span>
           <strong class="val val-voos">{{ analyticsData.national_vehicle_oos_rate }}%</strong>
           <small class="sub">{{ number(analyticsData.total_vehicle_oos) }} units grounded</small>
         </div>
         <div class="kpi-mini">
-          <span class="label">Driver OOS Baseline</span>
+          <span class="label">Driver OOS</span>
           <strong class="val val-doos">{{ analyticsData.national_driver_oos_rate }}%</strong>
           <small class="sub">{{ number(analyticsData.total_driver_oos) }} driver shutdowns</small>
         </div>
@@ -613,7 +613,7 @@ function decodeCurrentVin() {
   justify-content: space-between;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: 16px 24px;
   padding-bottom: 18px;
   border-bottom: 1px solid #e7eff3;
 }
@@ -680,14 +680,32 @@ function decodeCurrentVin() {
   flex-wrap: wrap;
 }
 
+@media (min-width: 1180px) {
+  .module-header {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .header-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .national-kpi-block {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+}
+
 .kpi-mini {
   background: #f8fafc;
   border: 1px solid #e2eaf0;
   border-radius: 12px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
-  min-width: 145px;
+  min-width: 132px;
 }
 
 .kpi-mini .label {

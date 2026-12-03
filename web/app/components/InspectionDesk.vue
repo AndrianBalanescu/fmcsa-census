@@ -154,7 +154,7 @@ function minutes(n: number): string {
         </div>
         <div>
           <span>Out-of-service</span>
-          <div class="obs-desk-split">
+          <div class="obs-desk-split obs-desk-oos">
             <div class="obs-desk-donut">
               <svg viewBox="0 0 42 42" aria-hidden="true">
                 <circle v-for="(slice, index) in oosSlices" :key="index" cx="21" cy="21" r="15.5" fill="none" :stroke="slice.color" stroke-width="6" :stroke-dasharray="slice.dash" :stroke-dashoffset="slice.offset" transform="rotate(-90 21 21)" />
@@ -179,15 +179,15 @@ function minutes(n: number): string {
         <div>
           <span>Where it happened</span>
           <div class="obs-desk-split">
-            <div class="obs-desk-donut">
-              <svg viewBox="0 0 42 42" aria-hidden="true">
+            <div class="obs-desk-donut" aria-hidden="true">
+              <svg viewBox="0 0 42 42">
                 <circle v-for="(slice, index) in placeSlices" :key="index" cx="21" cy="21" r="15.5" fill="none" :stroke="slice.color" stroke-width="6" :stroke-dasharray="slice.dash" :stroke-dashoffset="slice.offset" transform="rotate(-90 21 21)" />
               </svg>
-              <b>{{ share(inspections.fixed_scale_count, inspections.total) }}</b>
             </div>
             <ul>
-              <li><i class="scale" /> Scale <b>{{ share(inspections.fixed_scale_count, inspections.total) }}</b> <small>{{ share(inspections.fixed_scale_oos, inspections.fixed_scale_count) }} OOS</small></li>
-              <li><i class="road" /> Road <b>{{ share(inspections.roadside_count, inspections.total) }}</b> <small>{{ share(inspections.roadside_oos, inspections.roadside_count) }} OOS</small></li>
+              <li><i class="scale" /> Scale <b>{{ share(inspections.fixed_scale_count, inspections.total) }}</b></li>
+              <li><i class="road" /> Road <b>{{ share(inspections.roadside_count, inspections.total) }}</b></li>
+              <li class="note">Scale {{ share(inspections.fixed_scale_oos, inspections.fixed_scale_count) }} OOS · Road {{ share(inspections.roadside_oos, inspections.roadside_count) }} OOS</li>
             </ul>
           </div>
         </div>
@@ -222,7 +222,7 @@ function minutes(n: number): string {
 </template>
 
 <style scoped>
-.obs-desk { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.obs-desk { display: flex; flex-direction: column; gap: 6px; text-align: left; container-type: inline-size; }
 .obs-desk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .obs-desk-pair, .obs-desk-card { background: #f8fbfc; border: 1px solid #dfeaeef0; border-radius: 8px; min-width: 0; }
 .obs-desk-pair { display: grid; grid-template-columns: 1fr 1.15fr; }
@@ -233,12 +233,15 @@ function minutes(n: number): string {
 .obs-desk strong { display: block; font-size: 16px; font-weight: 750; letter-spacing: -0.03em; color: #122936; font-variant-numeric: tabular-nums; }
 .obs-desk strong em { margin-left: 6px; font-style: normal; font-size: 12px; font-weight: 650; color: #087568; }
 .obs-desk small { display: block; font-size: 11px; line-height: 1.35; color: #58707e; }
-.obs-desk-split { display: flex; align-items: center; gap: 8px; }
+.obs-desk-split { display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px; text-align: left; }
+.obs-desk-oos { align-items: flex-start; }
+.obs-desk-oos ul { flex: 1; }
 .obs-desk-donut { position: relative; width: 44px; height: 44px; flex: none; }
 .obs-desk-donut svg { width: 44px; height: 44px; display: block; }
 .obs-desk-donut b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 750; color: #122936; }
 .obs-desk ul { list-style: none; margin: 0; padding: 0; min-width: 0; }
 .obs-desk li { display: flex; align-items: baseline; gap: 5px; margin: 2px 0; font-size: 11.5px; color: #24434d; white-space: nowrap; }
+.obs-desk-split li { white-space: normal; }
 .obs-desk li i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .obs-desk li b { font-size: 11.5px; font-weight: 700; }
 .obs-desk li small { display: inline; font-size: 10.5px; }
@@ -256,7 +259,7 @@ function minutes(n: number): string {
 .obs-desk-lines b { margin-left: auto; }
 .obs-desk-lines small { color: #087568; font-weight: 650; }
 .obs-desk-src { align-self: flex-end; font-size: 10px; color: #7b909b; text-decoration: none; font-variant-numeric: tabular-nums; }
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .obs-desk-grid, .obs-desk-pair { grid-template-columns: 1fr; }
   .obs-desk-pair > div + div { border-left: 0; border-top: 1px solid #e4eef2; }
 }

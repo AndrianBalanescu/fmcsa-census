@@ -40,7 +40,7 @@ def fetch_live_eia_diesel() -> dict:
     req = urllib.request.Request(
         EIA_URL,
         headers={
-            "User-Agent": "TransparentDOT/1.0 (epistemic fuel verifier; +https://transparentdot.org)"
+            "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"
         }
     )
     
@@ -141,7 +141,7 @@ def fetch_eia_history() -> dict:
     """
     req = urllib.request.Request(
         EIA_HISTORY_XLS_URL,
-        headers={"User-Agent": "TransparentDOT/1.0 (epistemic fuel verifier; +https://transparentdot.org)"}
+        headers={"User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"}
     )
     import datetime as _dt
 

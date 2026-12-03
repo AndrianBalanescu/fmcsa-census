@@ -8,7 +8,7 @@ Type=oneshot
 WorkingDirectory=/opt/fmcsa-census
 Environment=ENV_FILE=/etc/fmcsa-census.env
 Environment=PYTHON=/opt/fmcsa-census/.venv/bin/python
-ExecStart=/bin/bash /opt/fmcsa-census/scripts/portable/fetch_publish.sh run
+ExecStart=/bin/bash /opt/fmcsa-census/scripts/portable/fetch_publish.sh watch
 TimeoutStartSec=12h
 UMask=0077
 Nice=10

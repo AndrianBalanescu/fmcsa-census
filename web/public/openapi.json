@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "TransparentDOT Open Machine API",
-    "version": "1.0.0",
-    "description": "Static, machine-readable access to public FMCSA-derived artifacts. Consult the manifest for the release vintage, row counts, hashes and byte sizes; read the actual Parquet schema for available columns.\n\nDuckDB and other compatible engines can query Parquet using HTTP range requests where the configured artifact host supports them. Transfer volume and latency depend on the query, network, cache and row-group layout; this API makes no sub-50ms or zero-compute-cost guarantee.\n\nAddress correspondence is not present mailbox control, delegation or approval of a load/payout. BEC and endpoint compromise can affect any participant. Historical inspection records are not current driver identity or operating authority. Bulk missing fields must not be converted into adverse verdicts.\n\nCorrection (2026-11-22): removed unsupported per-record competitor pricing, fixed row counts and sub-50ms/$0-compute claims. The former GitHub Pages live-origin assertion was not revalidated. Select the artifact origin actually configured for your deployment; this document does not establish a live deployment.\n\nThe allowed_to_operate column is deliberately nullable in the bulk artifact; this static API does not execute a live FMCSA QCMobile lookup. A sourced live result and its freshness remain separate from bulk fields.",
+    "version": "1.1.0",
+    "description": "Query service: `python scripts/query_api.py` reads a local Parquet directory and answers GET `/api/carriers`, `/api/safety`, `/api/inspections`, `/api/shippers`, `/api/bonds`, `/api/vehicles`, and `/api/changes` as JSON. GitHub Pages does not execute these routes. A browser URL such as `/?format=json` is an HTML page.\n\nEach published column is a query parameter. Repeat `dot`, or pass `dots` with commas or spaces, for several USDOTs. Dotted operators use a single dot: `name.contains`, `name.prefix`, `name.ieq`, `st.in`, `power_units.gte`, `email.null`. A request with no predicate is refused. `limit` defaults to 25 and caps at 100. `returned` is the page size, not a census total. NULL, 0, N, Y, and X stay distinct. `nat_*_oos_avg` values are the 2009-2010 literals in the safety file.\n\nStatic files below remain byte downloads. They are not this query service.\n\nStatic, machine-readable access to public FMCSA-derived artifacts. Consult the manifest for the release vintage, row counts, hashes and byte sizes; read the actual Parquet schema for available columns.\n\nDuckDB and other compatible engines can query Parquet using HTTP range requests where the configured artifact host supports them. Transfer volume and latency depend on the query, network, cache and row-group layout; this API makes no sub-50ms or zero-compute-cost guarantee.\n\nAddress correspondence is not present mailbox control, delegation or approval of a load/payout. BEC and endpoint compromise can affect any participant. Historical inspection records are not current driver identity or operating authority. Bulk missing fields must not be converted into adverse verdicts.\n\nCorrection (2026-11-22): removed unsupported per-record competitor pricing, fixed row counts and sub-50ms/$0-compute claims. The former GitHub Pages live-origin assertion was not revalidated. Select the artifact origin actually configured for your deployment; this document does not establish a live deployment.\n\nThe allowed_to_operate column is deliberately nullable in the bulk artifact; this static API does not execute a live FMCSA QCMobile lookup. A sourced live result and its freshness remain separate from bulk fields.",
     "contact": {
       "name": "TransparentDOT Community",
       "url": "https://github.com/TransparentDOT/transparentdot"
@@ -15,11 +15,19 @@
   },
   "servers": [
     {
+      "url": "http://127.0.0.1:8787",
+      "description": "Query service from python scripts/query_api.py. The static site does not serve these routes."
+    },
+    {
       "url": "/",
       "description": "Same-origin artifact layout when deployed here. External-artifact deployments must select their configured data origin."
     }
   ],
   "tags": [
+    {
+      "name": "Query",
+      "description": "JSON reads of the published Parquet files. One column parameter, several DOTs, or a dotted operator."
+    },
     {
       "name": "Metadata & Freshness",
       "description": "Dataset manifests, row counts, and synchronization timestamps"
@@ -34,6 +42,2073 @@
     }
   ],
   "paths": {
+    "/api/carriers": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryCarriers",
+        "summary": "Census profile rows (status A and P)",
+        "description": "Reads `carriers_details.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "dot"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive contains across name, dba, officer_1, officer_2, street, city, email, phone. A word that is all digits also matches dot and mc exactly. Each word must match. This scans the file.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "mc",
+            "in": "query",
+            "required": false,
+            "description": "Published column `mc` (int). A bare value is equality. Repeat it to match any of the values. `mc.ne`, `mc.in`, and `mc.null` are accepted. Numbers also accept `mc.gt`, `mc.gte`, `mc.lt`, `mc.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "Published column `name` (text). A bare value is equality. Repeat it to match any of the values. `name.ne`, `name.in`, and `name.null` are accepted. Text also accepts `name.contains`, `name.prefix`, and `name.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dba",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dba` (text). A bare value is equality. Repeat it to match any of the values. `dba.ne`, `dba.in`, and `dba.null` are accepted. Text also accepts `dba.contains`, `dba.prefix`, and `dba.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Published column `status` (text). A bare value is equality. Repeat it to match any of the values. `status.ne`, `status.in`, and `status.null` are accepted. Text also accepts `status.contains`, `status.prefix`, and `status.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "street",
+            "in": "query",
+            "required": false,
+            "description": "Published column `street` (text). A bare value is equality. Repeat it to match any of the values. `street.ne`, `street.in`, and `street.null` are accepted. Text also accepts `street.contains`, `street.prefix`, and `street.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "description": "Published column `city` (text). A bare value is equality. Repeat it to match any of the values. `city.ne`, `city.in`, and `city.null` are accepted. Text also accepts `city.contains`, `city.prefix`, and `city.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "st",
+            "in": "query",
+            "required": false,
+            "description": "Published column `st` (text). A bare value is equality. Repeat it to match any of the values. `st.ne`, `st.in`, and `st.null` are accepted. Text also accepts `st.contains`, `st.prefix`, and `st.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "zip",
+            "in": "query",
+            "required": false,
+            "description": "Published column `zip` (text). A bare value is equality. Repeat it to match any of the values. `zip.ne`, `zip.in`, and `zip.null` are accepted. Text also accepts `zip.contains`, `zip.prefix`, and `zip.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "description": "Published column `country` (text). A bare value is equality. Repeat it to match any of the values. `country.ne`, `country.in`, and `country.null` are accepted. Text also accepts `country.contains`, `country.prefix`, and `country.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "phone",
+            "in": "query",
+            "required": false,
+            "description": "Published column `phone` (text). A bare value is equality. Repeat it to match any of the values. `phone.ne`, `phone.in`, and `phone.null` are accepted. Text also accepts `phone.contains`, `phone.prefix`, and `phone.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "email",
+            "in": "query",
+            "required": false,
+            "description": "Published column `email` (text). A bare value is equality. Repeat it to match any of the values. `email.ne`, `email.in`, and `email.null` are accepted. Text also accepts `email.contains`, `email.prefix`, and `email.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "officer_1",
+            "in": "query",
+            "required": false,
+            "description": "Published column `officer_1` (text). A bare value is equality. Repeat it to match any of the values. `officer_1.ne`, `officer_1.in`, and `officer_1.null` are accepted. Text also accepts `officer_1.contains`, `officer_1.prefix`, and `officer_1.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "officer_2",
+            "in": "query",
+            "required": false,
+            "description": "Published column `officer_2` (text). A bare value is equality. Repeat it to match any of the values. `officer_2.ne`, `officer_2.in`, and `officer_2.null` are accepted. Text also accepts `officer_2.contains`, `officer_2.prefix`, and `officer_2.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "power_units",
+            "in": "query",
+            "required": false,
+            "description": "Published column `power_units` (int). A bare value is equality. Repeat it to match any of the values. `power_units.ne`, `power_units.in`, and `power_units.null` are accepted. Numbers also accept `power_units.gt`, `power_units.gte`, `power_units.lt`, `power_units.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "truck_units",
+            "in": "query",
+            "required": false,
+            "description": "Published column `truck_units` (int). A bare value is equality. Repeat it to match any of the values. `truck_units.ne`, `truck_units.in`, and `truck_units.null` are accepted. Numbers also accept `truck_units.gt`, `truck_units.gte`, `truck_units.lt`, `truck_units.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "bus_units",
+            "in": "query",
+            "required": false,
+            "description": "Published column `bus_units` (int). A bare value is equality. Repeat it to match any of the values. `bus_units.ne`, `bus_units.in`, and `bus_units.null` are accepted. Numbers also accept `bus_units.gt`, `bus_units.gte`, `bus_units.lt`, `bus_units.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "drivers",
+            "in": "query",
+            "required": false,
+            "description": "Published column `drivers` (int). A bare value is equality. Repeat it to match any of the values. `drivers.ne`, `drivers.in`, and `drivers.null` are accepted. Numbers also accept `drivers.gt`, `drivers.gte`, `drivers.lt`, `drivers.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "total_cdl",
+            "in": "query",
+            "required": false,
+            "description": "Published column `total_cdl` (int). A bare value is equality. Repeat it to match any of the values. `total_cdl.ne`, `total_cdl.in`, and `total_cdl.null` are accepted. Numbers also accept `total_cdl.gt`, `total_cdl.gte`, `total_cdl.lt`, `total_cdl.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "intrastate_drivers",
+            "in": "query",
+            "required": false,
+            "description": "Published column `intrastate_drivers` (int). A bare value is equality. Repeat it to match any of the values. `intrastate_drivers.ne`, `intrastate_drivers.in`, and `intrastate_drivers.null` are accepted. Numbers also accept `intrastate_drivers.gt`, `intrastate_drivers.gte`, `intrastate_drivers.lt`, `intrastate_drivers.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "mcs150_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `mcs150_date` (text). A bare value is equality. Repeat it to match any of the values. `mcs150_date.ne`, `mcs150_date.in`, and `mcs150_date.null` are accepted. Text also accepts `mcs150_date.contains`, `mcs150_date.prefix`, and `mcs150_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "add_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `add_date` (text). A bare value is equality. Repeat it to match any of the values. `add_date.ne`, `add_date.in`, and `add_date.null` are accepted. Text also accepts `add_date.contains`, `add_date.prefix`, and `add_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "op_type",
+            "in": "query",
+            "required": false,
+            "description": "Published column `op_type` (text). A bare value is equality. Repeat it to match any of the values. `op_type.ne`, `op_type.in`, and `op_type.null` are accepted. Text also accepts `op_type.contains`, `op_type.prefix`, and `op_type.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "safety_rating",
+            "in": "query",
+            "required": false,
+            "description": "Published column `safety_rating` (text). A bare value is equality. Repeat it to match any of the values. `safety_rating.ne`, `safety_rating.in`, and `safety_rating.null` are accepted. Text also accepts `safety_rating.contains`, `safety_rating.prefix`, and `safety_rating.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "safety_rating_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `safety_rating_date` (text). A bare value is equality. Repeat it to match any of the values. `safety_rating_date.ne`, `safety_rating_date.in`, and `safety_rating_date.null` are accepted. Text also accepts `safety_rating_date.contains`, `safety_rating_date.prefix`, and `safety_rating_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `review_date` (text). A bare value is equality. Repeat it to match any of the values. `review_date.ne`, `review_date.in`, and `review_date.null` are accepted. Text also accepts `review_date.contains`, `review_date.prefix`, and `review_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review_type",
+            "in": "query",
+            "required": false,
+            "description": "Published column `review_type` (text). A bare value is equality. Repeat it to match any of the values. `review_type.ne`, `review_type.in`, and `review_type.null` are accepted. Text also accepts `review_type.contains`, `review_type.prefix`, and `review_type.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hazmat_indicator",
+            "in": "query",
+            "required": false,
+            "description": "Published column `hazmat_indicator` (text). A bare value is equality. Repeat it to match any of the values. `hazmat_indicator.ne`, `hazmat_indicator.in`, and `hazmat_indicator.null` are accepted. Text also accepts `hazmat_indicator.contains`, `hazmat_indicator.prefix`, and `hazmat_indicator.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "general_freight",
+            "in": "query",
+            "required": false,
+            "description": "Published column `general_freight` (text). A bare value is equality. Repeat it to match any of the values. `general_freight.ne`, `general_freight.in`, and `general_freight.null` are accepted. Text also accepts `general_freight.contains`, `general_freight.prefix`, and `general_freight.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "carship",
+            "in": "query",
+            "required": false,
+            "description": "Published column `carship` (text). A bare value is equality. Repeat it to match any of the values. `carship.ne`, `carship.in`, and `carship.null` are accepted. Text also accepts `carship.contains`, `carship.prefix`, and `carship.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "business_org_desc",
+            "in": "query",
+            "required": false,
+            "description": "Published column `business_org_desc` (text). A bare value is equality. Repeat it to match any of the values. `business_org_desc.ne`, `business_org_desc.in`, and `business_org_desc.null` are accepted. Text also accepts `business_org_desc.contains`, `business_org_desc.prefix`, and `business_org_desc.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "common_authority_status",
+            "in": "query",
+            "required": false,
+            "description": "Published column `common_authority_status` (text). A bare value is equality. Repeat it to match any of the values. `common_authority_status.ne`, `common_authority_status.in`, and `common_authority_status.null` are accepted. Text also accepts `common_authority_status.contains`, `common_authority_status.prefix`, and `common_authority_status.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "contract_authority_status",
+            "in": "query",
+            "required": false,
+            "description": "Published column `contract_authority_status` (text). A bare value is equality. Repeat it to match any of the values. `contract_authority_status.ne`, `contract_authority_status.in`, and `contract_authority_status.null` are accepted. Text also accepts `contract_authority_status.contains`, `contract_authority_status.prefix`, and `contract_authority_status.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "broker_authority_status",
+            "in": "query",
+            "required": false,
+            "description": "Published column `broker_authority_status` (text). A bare value is equality. Repeat it to match any of the values. `broker_authority_status.ne`, `broker_authority_status.in`, and `broker_authority_status.null` are accepted. Text also accepts `broker_authority_status.contains`, `broker_authority_status.prefix`, and `broker_authority_status.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bipd_insurance_on_file",
+            "in": "query",
+            "required": false,
+            "description": "Published column `bipd_insurance_on_file` (text). A bare value is equality. Repeat it to match any of the values. `bipd_insurance_on_file.ne`, `bipd_insurance_on_file.in`, and `bipd_insurance_on_file.null` are accepted. Text also accepts `bipd_insurance_on_file.contains`, `bipd_insurance_on_file.prefix`, and `bipd_insurance_on_file.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bipd_insurance_required",
+            "in": "query",
+            "required": false,
+            "description": "Published column `bipd_insurance_required` (text). A bare value is equality. Repeat it to match any of the values. `bipd_insurance_required.ne`, `bipd_insurance_required.in`, and `bipd_insurance_required.null` are accepted. Text also accepts `bipd_insurance_required.contains`, `bipd_insurance_required.prefix`, and `bipd_insurance_required.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bipd_required_amount",
+            "in": "query",
+            "required": false,
+            "description": "Published column `bipd_required_amount` (int). A bare value is equality. Repeat it to match any of the values. `bipd_required_amount.ne`, `bipd_required_amount.in`, and `bipd_required_amount.null` are accepted. Numbers also accept `bipd_required_amount.gt`, `bipd_required_amount.gte`, `bipd_required_amount.lt`, `bipd_required_amount.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "bond_insurance_on_file",
+            "in": "query",
+            "required": false,
+            "description": "Published column `bond_insurance_on_file` (text). A bare value is equality. Repeat it to match any of the values. `bond_insurance_on_file.ne`, `bond_insurance_on_file.in`, and `bond_insurance_on_file.null` are accepted. Text also accepts `bond_insurance_on_file.contains`, `bond_insurance_on_file.prefix`, and `bond_insurance_on_file.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bond_insurance_required",
+            "in": "query",
+            "required": false,
+            "description": "Published column `bond_insurance_required` (text). A bare value is equality. Repeat it to match any of the values. `bond_insurance_required.ne`, `bond_insurance_required.in`, and `bond_insurance_required.null` are accepted. Text also accepts `bond_insurance_required.contains`, `bond_insurance_required.prefix`, and `bond_insurance_required.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cargo_insurance_on_file",
+            "in": "query",
+            "required": false,
+            "description": "Published column `cargo_insurance_on_file` (text). A bare value is equality. Repeat it to match any of the values. `cargo_insurance_on_file.ne`, `cargo_insurance_on_file.in`, and `cargo_insurance_on_file.null` are accepted. Text also accepts `cargo_insurance_on_file.contains`, `cargo_insurance_on_file.prefix`, and `cargo_insurance_on_file.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cargo_insurance_required",
+            "in": "query",
+            "required": false,
+            "description": "Published column `cargo_insurance_required` (text). A bare value is equality. Repeat it to match any of the values. `cargo_insurance_required.ne`, `cargo_insurance_required.in`, and `cargo_insurance_required.null` are accepted. Text also accepts `cargo_insurance_required.contains`, `cargo_insurance_required.prefix`, and `cargo_insurance_required.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "allowed_to_operate",
+            "in": "query",
+            "required": false,
+            "description": "Published column `allowed_to_operate` (text). A bare value is equality. Repeat it to match any of the values. `allowed_to_operate.ne`, `allowed_to_operate.in`, and `allowed_to_operate.null` are accepted. Text also accepts `allowed_to_operate.contains`, `allowed_to_operate.prefix`, and `allowed_to_operate.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mcs150_outdated",
+            "in": "query",
+            "required": false,
+            "description": "Published column `mcs150_outdated` (text). A bare value is equality. Repeat it to match any of the values. `mcs150_outdated.ne`, `mcs150_outdated.in`, and `mcs150_outdated.null` are accepted. Text also accepts `mcs150_outdated.contains`, `mcs150_outdated.prefix`, and `mcs150_outdated.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "oos_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `oos_date` (text). A bare value is equality. Repeat it to match any of the values. `oos_date.ne`, `oos_date.in`, and `oos_date.null` are accepted. Text also accepts `oos_date.contains`, `oos_date.prefix`, and `oos_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "oos_reason",
+            "in": "query",
+            "required": false,
+            "description": "Published column `oos_reason` (text). A bare value is equality. Repeat it to match any of the values. `oos_reason.ne`, `oos_reason.in`, and `oos_reason.null` are accepted. Text also accepts `oos_reason.contains`, `oos_reason.prefix`, and `oos_reason.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "oos_rescinded_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `oos_rescinded_date` (text). A bare value is equality. Repeat it to match any of the values. `oos_rescinded_date.ne`, `oos_rescinded_date.in`, and `oos_rescinded_date.null` are accepted. Text also accepts `oos_rescinded_date.contains`, `oos_rescinded_date.prefix`, and `oos_rescinded_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "auth_revocations",
+            "in": "query",
+            "required": false,
+            "description": "Published column `auth_revocations` (int). A bare value is equality. Repeat it to match any of the values. `auth_revocations.ne`, `auth_revocations.in`, and `auth_revocations.null` are accepted. Numbers also accept `auth_revocations.gt`, `auth_revocations.gte`, `auth_revocations.lt`, `auth_revocations.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "phone_carrier_count",
+            "in": "query",
+            "required": false,
+            "description": "Published column `phone_carrier_count` (int). A bare value is equality. Repeat it to match any of the values. `phone_carrier_count.ne`, `phone_carrier_count.in`, and `phone_carrier_count.null` are accepted. Numbers also accept `phone_carrier_count.gt`, `phone_carrier_count.gte`, `phone_carrier_count.lt`, `phone_carrier_count.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "email_carrier_count",
+            "in": "query",
+            "required": false,
+            "description": "Published column `email_carrier_count` (int). A bare value is equality. Repeat it to match any of the values. `email_carrier_count.ne`, `email_carrier_count.in`, and `email_carrier_count.null` are accepted. Numbers also accept `email_carrier_count.gt`, `email_carrier_count.gte`, `email_carrier_count.lt`, `email_carrier_count.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "address_carrier_count",
+            "in": "query",
+            "required": false,
+            "description": "Published column `address_carrier_count` (int). A bare value is equality. Repeat it to match any of the values. `address_carrier_count.ne`, `address_carrier_count.in`, and `address_carrier_count.null` are accepted. Numbers also accept `address_carrier_count.gt`, `address_carrier_count.gte`, `address_carrier_count.lt`, `address_carrier_count.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "insight_phone_key",
+            "in": "query",
+            "required": false,
+            "description": "Published column `insight_phone_key` (text). A bare value is equality. Repeat it to match any of the values. `insight_phone_key.ne`, `insight_phone_key.in`, and `insight_phone_key.null` are accepted. Text also accepts `insight_phone_key.contains`, `insight_phone_key.prefix`, and `insight_phone_key.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "insight_email_key",
+            "in": "query",
+            "required": false,
+            "description": "Published column `insight_email_key` (text). A bare value is equality. Repeat it to match any of the values. `insight_email_key.ne`, `insight_email_key.in`, and `insight_email_key.null` are accepted. Text also accepts `insight_email_key.contains`, `insight_email_key.prefix`, and `insight_email_key.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "insight_address_key",
+            "in": "query",
+            "required": false,
+            "description": "Published column `insight_address_key` (text). A bare value is equality. Repeat it to match any of the values. `insight_address_key.ne`, `insight_address_key.in`, and `insight_address_key.null` are accepted. Text also accepts `insight_address_key.contains`, `insight_address_key.prefix`, and `insight_address_key.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/safety": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "querySafety",
+        "summary": "24-month inspection and crash counts for one DOT",
+        "description": "Reads `safety.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "dot_number"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Alias of `dot_number`. Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "dot_number",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot_number` (int). A bare value is equality. Repeat it to match any of the values. `dot_number.ne`, `dot_number.in`, and `dot_number.null` are accepted. Numbers also accept `dot_number.gt`, `dot_number.gte`, `dot_number.lt`, `dot_number.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "insp_total",
+            "in": "query",
+            "required": false,
+            "description": "Published column `insp_total` (int). A bare value is equality. Repeat it to match any of the values. `insp_total.ne`, `insp_total.in`, and `insp_total.null` are accepted. Numbers also accept `insp_total.gt`, `insp_total.gte`, `insp_total.lt`, `insp_total.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "driver_insp",
+            "in": "query",
+            "required": false,
+            "description": "Published column `driver_insp` (int). A bare value is equality. Repeat it to match any of the values. `driver_insp.ne`, `driver_insp.in`, and `driver_insp.null` are accepted. Numbers also accept `driver_insp.gt`, `driver_insp.gte`, `driver_insp.lt`, `driver_insp.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "vehicle_insp",
+            "in": "query",
+            "required": false,
+            "description": "Published column `vehicle_insp` (int). A bare value is equality. Repeat it to match any of the values. `vehicle_insp.ne`, `vehicle_insp.in`, and `vehicle_insp.null` are accepted. Numbers also accept `vehicle_insp.gt`, `vehicle_insp.gte`, `vehicle_insp.lt`, `vehicle_insp.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "hazmat_insp",
+            "in": "query",
+            "required": false,
+            "description": "Published column `hazmat_insp` (int). A bare value is equality. Repeat it to match any of the values. `hazmat_insp.ne`, `hazmat_insp.in`, and `hazmat_insp.null` are accepted. Numbers also accept `hazmat_insp.gt`, `hazmat_insp.gte`, `hazmat_insp.lt`, `hazmat_insp.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "driver_oos",
+            "in": "query",
+            "required": false,
+            "description": "Published column `driver_oos` (int). A bare value is equality. Repeat it to match any of the values. `driver_oos.ne`, `driver_oos.in`, and `driver_oos.null` are accepted. Numbers also accept `driver_oos.gt`, `driver_oos.gte`, `driver_oos.lt`, `driver_oos.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "vehicle_oos",
+            "in": "query",
+            "required": false,
+            "description": "Published column `vehicle_oos` (int). A bare value is equality. Repeat it to match any of the values. `vehicle_oos.ne`, `vehicle_oos.in`, and `vehicle_oos.null` are accepted. Numbers also accept `vehicle_oos.gt`, `vehicle_oos.gte`, `vehicle_oos.lt`, `vehicle_oos.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "hazmat_oos",
+            "in": "query",
+            "required": false,
+            "description": "Published column `hazmat_oos` (int). A bare value is equality. Repeat it to match any of the values. `hazmat_oos.ne`, `hazmat_oos.in`, and `hazmat_oos.null` are accepted. Numbers also accept `hazmat_oos.gt`, `hazmat_oos.gte`, `hazmat_oos.lt`, `hazmat_oos.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "viol_total",
+            "in": "query",
+            "required": false,
+            "description": "Published column `viol_total` (int). A bare value is equality. Repeat it to match any of the values. `viol_total.ne`, `viol_total.in`, and `viol_total.null` are accepted. Numbers also accept `viol_total.gt`, `viol_total.gte`, `viol_total.lt`, `viol_total.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "last_insp_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `last_insp_date` (text). A bare value is equality. Repeat it to match any of the values. `last_insp_date.ne`, `last_insp_date.in`, and `last_insp_date.null` are accepted. Text also accepts `last_insp_date.contains`, `last_insp_date.prefix`, and `last_insp_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "driver_oos_rate",
+            "in": "query",
+            "required": false,
+            "description": "Published column `driver_oos_rate` (float). A bare value is equality. Repeat it to match any of the values. `driver_oos_rate.ne`, `driver_oos_rate.in`, and `driver_oos_rate.null` are accepted. Numbers also accept `driver_oos_rate.gt`, `driver_oos_rate.gte`, `driver_oos_rate.lt`, `driver_oos_rate.lte`.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "vehicle_oos_rate",
+            "in": "query",
+            "required": false,
+            "description": "Published column `vehicle_oos_rate` (float). A bare value is equality. Repeat it to match any of the values. `vehicle_oos_rate.ne`, `vehicle_oos_rate.in`, and `vehicle_oos_rate.null` are accepted. Numbers also accept `vehicle_oos_rate.gt`, `vehicle_oos_rate.gte`, `vehicle_oos_rate.lt`, `vehicle_oos_rate.lte`.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "hazmat_oos_rate",
+            "in": "query",
+            "required": false,
+            "description": "Published column `hazmat_oos_rate` (float). A bare value is equality. Repeat it to match any of the values. `hazmat_oos_rate.ne`, `hazmat_oos_rate.in`, and `hazmat_oos_rate.null` are accepted. Numbers also accept `hazmat_oos_rate.gt`, `hazmat_oos_rate.gte`, `hazmat_oos_rate.lt`, `hazmat_oos_rate.lte`.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "nat_driver_oos_avg",
+            "in": "query",
+            "required": false,
+            "description": "Published column `nat_driver_oos_avg` (float). A bare value is equality. Repeat it to match any of the values. `nat_driver_oos_avg.ne`, `nat_driver_oos_avg.in`, and `nat_driver_oos_avg.null` are accepted. Numbers also accept `nat_driver_oos_avg.gt`, `nat_driver_oos_avg.gte`, `nat_driver_oos_avg.lt`, `nat_driver_oos_avg.lte`.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "nat_vehicle_oos_avg",
+            "in": "query",
+            "required": false,
+            "description": "Published column `nat_vehicle_oos_avg` (float). A bare value is equality. Repeat it to match any of the values. `nat_vehicle_oos_avg.ne`, `nat_vehicle_oos_avg.in`, and `nat_vehicle_oos_avg.null` are accepted. Numbers also accept `nat_vehicle_oos_avg.gt`, `nat_vehicle_oos_avg.gte`, `nat_vehicle_oos_avg.lt`, `nat_vehicle_oos_avg.lte`.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "nat_hazmat_oos_avg",
+            "in": "query",
+            "required": false,
+            "description": "Published column `nat_hazmat_oos_avg` (float). A bare value is equality. Repeat it to match any of the values. `nat_hazmat_oos_avg.ne`, `nat_hazmat_oos_avg.in`, and `nat_hazmat_oos_avg.null` are accepted. Numbers also accept `nat_hazmat_oos_avg.gt`, `nat_hazmat_oos_avg.gte`, `nat_hazmat_oos_avg.lt`, `nat_hazmat_oos_avg.lte`.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "nat_avg_year",
+            "in": "query",
+            "required": false,
+            "description": "Published column `nat_avg_year` (text). A bare value is equality. Repeat it to match any of the values. `nat_avg_year.ne`, `nat_avg_year.in`, and `nat_avg_year.null` are accepted. Text also accepts `nat_avg_year.contains`, `nat_avg_year.prefix`, and `nat_avg_year.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "crash_total",
+            "in": "query",
+            "required": false,
+            "description": "Published column `crash_total` (int). A bare value is equality. Repeat it to match any of the values. `crash_total.ne`, `crash_total.in`, and `crash_total.null` are accepted. Numbers also accept `crash_total.gt`, `crash_total.gte`, `crash_total.lt`, `crash_total.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "crash_fatal",
+            "in": "query",
+            "required": false,
+            "description": "Published column `crash_fatal` (int). A bare value is equality. Repeat it to match any of the values. `crash_fatal.ne`, `crash_fatal.in`, and `crash_fatal.null` are accepted. Numbers also accept `crash_fatal.gt`, `crash_fatal.gte`, `crash_fatal.lt`, `crash_fatal.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "crash_injury",
+            "in": "query",
+            "required": false,
+            "description": "Published column `crash_injury` (int). A bare value is equality. Repeat it to match any of the values. `crash_injury.ne`, `crash_injury.in`, and `crash_injury.null` are accepted. Numbers also accept `crash_injury.gt`, `crash_injury.gte`, `crash_injury.lt`, `crash_injury.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "crash_tow",
+            "in": "query",
+            "required": false,
+            "description": "Published column `crash_tow` (int). A bare value is equality. Repeat it to match any of the values. `crash_tow.ne`, `crash_tow.in`, and `crash_tow.null` are accepted. Numbers also accept `crash_tow.gt`, `crash_tow.gte`, `crash_tow.lt`, `crash_tow.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "last_crash_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `last_crash_date` (text). A bare value is equality. Repeat it to match any of the values. `last_crash_date.ne`, `last_crash_date.in`, and `last_crash_date.null` are accepted. Text also accepts `last_crash_date.contains`, `last_crash_date.prefix`, and `last_crash_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inspections": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryInspections",
+        "summary": "Roadside inspection rows in the snapshot",
+        "description": "Reads `inspections_history.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "date"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "st",
+            "in": "query",
+            "required": false,
+            "description": "Published column `st` (text). A bare value is equality. Repeat it to match any of the values. `st.ne`, `st.in`, and `st.null` are accepted. Text also accepts `st.contains`, `st.prefix`, and `st.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `date` (int). A bare value is equality. Repeat it to match any of the values. `date.ne`, `date.in`, and `date.null` are accepted. Numbers also accept `date.gt`, `date.gte`, `date.lt`, `date.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "lvl",
+            "in": "query",
+            "required": false,
+            "description": "Published column `lvl` (int). A bare value is equality. Repeat it to match any of the values. `lvl.ne`, `lvl.in`, and `lvl.null` are accepted. Numbers also accept `lvl.gt`, `lvl.gte`, `lvl.lt`, `lvl.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "fac",
+            "in": "query",
+            "required": false,
+            "description": "Published column `fac` (text). A bare value is equality. Repeat it to match any of the values. `fac.ne`, `fac.in`, and `fac.null` are accepted. Text also accepts `fac.contains`, `fac.prefix`, and `fac.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "loc",
+            "in": "query",
+            "required": false,
+            "description": "Published column `loc` (text). A bare value is equality. Repeat it to match any of the values. `loc.ne`, `loc.in`, and `loc.null` are accepted. Text also accepts `loc.contains`, `loc.prefix`, and `loc.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "viol",
+            "in": "query",
+            "required": false,
+            "description": "Published column `viol` (int). A bare value is equality. Repeat it to match any of the values. `viol.ne`, `viol.in`, and `viol.null` are accepted. Numbers also accept `viol.gt`, `viol.gte`, `viol.lt`, `viol.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "oos",
+            "in": "query",
+            "required": false,
+            "description": "Published column `oos` (int). A bare value is equality. Repeat it to match any of the values. `oos.ne`, `oos.in`, and `oos.null` are accepted. Numbers also accept `oos.gt`, `oos.gte`, `oos.lt`, `oos.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "d_oos",
+            "in": "query",
+            "required": false,
+            "description": "Published column `d_oos` (int). A bare value is equality. Repeat it to match any of the values. `d_oos.ne`, `d_oos.in`, and `d_oos.null` are accepted. Numbers also accept `d_oos.gt`, `d_oos.gte`, `d_oos.lt`, `d_oos.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "v_oos",
+            "in": "query",
+            "required": false,
+            "description": "Published column `v_oos` (int). A bare value is equality. Repeat it to match any of the values. `v_oos.ne`, `v_oos.in`, and `v_oos.null` are accepted. Numbers also accept `v_oos.gt`, `v_oos.gte`, `v_oos.lt`, `v_oos.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "dur_min",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dur_min` (int). A bare value is equality. Repeat it to match any of the values. `dur_min.ne`, `dur_min.in`, and `dur_min.null` are accepted. Numbers also accept `dur_min.gt`, `dur_min.gte`, `dur_min.lt`, `dur_min.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "gcvw",
+            "in": "query",
+            "required": false,
+            "description": "Published column `gcvw` (int). A bare value is equality. Repeat it to match any of the values. `gcvw.ne`, `gcvw.in`, and `gcvw.null` are accepted. Numbers also accept `gcvw.gt`, `gcvw.gte`, `gcvw.lt`, `gcvw.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shippers": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryShippers",
+        "summary": "Shipper text recorded on inspection rows",
+        "description": "Reads `carrier_shippers.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "shipper"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "shipper",
+            "in": "query",
+            "required": false,
+            "description": "Published column `shipper` (text). A bare value is equality. Repeat it to match any of the values. `shipper.ne`, `shipper.in`, and `shipper.null` are accepted. Text also accepts `shipper.contains`, `shipper.prefix`, and `shipper.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "loads",
+            "in": "query",
+            "required": false,
+            "description": "Published column `loads` (int). A bare value is equality. Repeat it to match any of the values. `loads.ne`, `loads.in`, and `loads.null` are accepted. Numbers also accept `loads.gt`, `loads.gte`, `loads.lt`, `loads.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "last_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `last_date` (int). A bare value is equality. Repeat it to match any of the values. `last_date.ne`, `last_date.in`, and `last_date.null` are accepted. Numbers also accept `last_date.gt`, `last_date.gte`, `last_date.lt`, `last_date.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bonds": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryBonds",
+        "summary": "BMC-84 and BMC-85 filings on the snapshot",
+        "description": "Reads `broker_bonds.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "dot"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "docket",
+            "in": "query",
+            "required": false,
+            "description": "Published column `docket` (text). A bare value is equality. Repeat it to match any of the values. `docket.ne`, `docket.in`, and `docket.null` are accepted. Text also accepts `docket.contains`, `docket.prefix`, and `docket.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "form_code",
+            "in": "query",
+            "required": false,
+            "description": "Published column `form_code` (text). A bare value is equality. Repeat it to match any of the values. `form_code.ne`, `form_code.in`, and `form_code.null` are accepted. Text also accepts `form_code.contains`, `form_code.prefix`, and `form_code.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "surety_company",
+            "in": "query",
+            "required": false,
+            "description": "Published column `surety_company` (text). A bare value is equality. Repeat it to match any of the values. `surety_company.ne`, `surety_company.in`, and `surety_company.null` are accepted. Text also accepts `surety_company.contains`, `surety_company.prefix`, and `surety_company.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policy_no",
+            "in": "query",
+            "required": false,
+            "description": "Published column `policy_no` (text). A bare value is equality. Repeat it to match any of the values. `policy_no.ne`, `policy_no.in`, and `policy_no.null` are accepted. Text also accepts `policy_no.contains`, `policy_no.prefix`, and `policy_no.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "effective_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `effective_date` (text). A bare value is equality. Repeat it to match any of the values. `effective_date.ne`, `effective_date.in`, and `effective_date.null` are accepted. Text also accepts `effective_date.contains`, `effective_date.prefix`, and `effective_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cancel_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `cancel_date` (text). A bare value is equality. Repeat it to match any of the values. `cancel_date.ne`, `cancel_date.in`, and `cancel_date.null` are accepted. Text also accepts `cancel_date.contains`, `cancel_date.prefix`, and `cancel_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/vehicles": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryVehicles",
+        "summary": "Roadside VIN and plate sightings",
+        "description": "Reads `vin_plate_index.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "dot"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "vin",
+            "in": "query",
+            "required": false,
+            "description": "Alias of `vin_norm`. Published column `vin` (text). A bare value is equality. Repeat it to match any of the values. `vin.ne`, `vin.in`, and `vin.null` are accepted. Text also accepts `vin.contains`, `vin.prefix`, and `vin.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "plate",
+            "in": "query",
+            "required": false,
+            "description": "Alias of `plate_norm`. Published column `plate` (text). A bare value is equality. Repeat it to match any of the values. `plate.ne`, `plate.in`, and `plate.null` are accepted. Text also accepts `plate.contains`, `plate.prefix`, and `plate.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "report",
+            "in": "query",
+            "required": false,
+            "description": "Alias of `report_number`. Published column `report` (text). A bare value is equality. Repeat it to match any of the values. `report.ne`, `report.in`, and `report.null` are accepted. Text also accepts `report.contains`, `report.prefix`, and `report.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vin_norm",
+            "in": "query",
+            "required": false,
+            "description": "Published column `vin_norm` (text). A bare value is equality. Repeat it to match any of the values. `vin_norm.ne`, `vin_norm.in`, and `vin_norm.null` are accepted. Text also accepts `vin_norm.contains`, `vin_norm.prefix`, and `vin_norm.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "plate_norm",
+            "in": "query",
+            "required": false,
+            "description": "Published column `plate_norm` (text). A bare value is equality. Repeat it to match any of the values. `plate_norm.ne`, `plate_norm.in`, and `plate_norm.null` are accepted. Text also accepts `plate_norm.contains`, `plate_norm.prefix`, and `plate_norm.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "lic_state",
+            "in": "query",
+            "required": false,
+            "description": "Published column `lic_state` (text). A bare value is equality. Repeat it to match any of the values. `lic_state.ne`, `lic_state.in`, and `lic_state.null` are accepted. Text also accepts `lic_state.contains`, `lic_state.prefix`, and `lic_state.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "report_number",
+            "in": "query",
+            "required": false,
+            "description": "Published column `report_number` (text). A bare value is equality. Repeat it to match any of the values. `report_number.ne`, `report_number.in`, and `report_number.null` are accepted. Text also accepts `report_number.contains`, `report_number.prefix`, and `report_number.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "report_state",
+            "in": "query",
+            "required": false,
+            "description": "Published column `report_state` (text). A bare value is equality. Repeat it to match any of the values. `report_state.ne`, `report_state.in`, and `report_state.null` are accepted. Text also accepts `report_state.contains`, `report_state.prefix`, and `report_state.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "insp_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `insp_date` (text). A bare value is equality. Repeat it to match any of the values. `insp_date.ne`, `insp_date.in`, and `insp_date.null` are accepted. Text also accepts `insp_date.contains`, `insp_date.prefix`, and `insp_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/changes": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryChanges",
+        "summary": "Field changes kept in the rolling ledger",
+        "description": "Reads `changes.parquet` through DuckDB. GitHub Pages does not serve this route. At least one column, `dots`, or `q` is required. NULL stays null. `0`, `N`, `Y`, and `X` stay those published values. nat_*_oos_avg on safety is the 2009-2010 literal stored in the file.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 25, maximum 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip. Maximum 1000. `returned` is this page, not a census total.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "One published column name.",
+            "schema": {
+              "type": "string",
+              "default": "change_id"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of published columns.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Optional. Only `json` is served.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Same as format. Only `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "dots",
+            "in": "query",
+            "required": false,
+            "description": "Several USDOTs, separated by commas or spaces. Same match as repeating the DOT column.",
+            "schema": {
+              "type": "string",
+              "example": "1000206,325199"
+            }
+          },
+          {
+            "name": "change_id",
+            "in": "query",
+            "required": false,
+            "description": "Published column `change_id` (text). A bare value is equality. Repeat it to match any of the values. `change_id.ne`, `change_id.in`, and `change_id.null` are accepted. Text also accepts `change_id.contains`, `change_id.prefix`, and `change_id.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dot",
+            "in": "query",
+            "required": false,
+            "description": "Published column `dot` (int). A bare value is equality. Repeat it to match any of the values. `dot.ne`, `dot.in`, and `dot.null` are accepted. Numbers also accept `dot.gt`, `dot.gte`, `dot.lt`, `dot.lte`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "st",
+            "in": "query",
+            "required": false,
+            "description": "Published column `st` (text). A bare value is equality. Repeat it to match any of the values. `st.ne`, `st.in`, and `st.null` are accepted. Text also accepts `st.contains`, `st.prefix`, and `st.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "Published column `category` (text). A bare value is equality. Repeat it to match any of the values. `category.ne`, `category.in`, and `category.null` are accepted. Text also accepts `category.contains`, `category.prefix`, and `category.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "change_type",
+            "in": "query",
+            "required": false,
+            "description": "Published column `change_type` (text). A bare value is equality. Repeat it to match any of the values. `change_type.ne`, `change_type.in`, and `change_type.null` are accepted. Text also accepts `change_type.contains`, `change_type.prefix`, and `change_type.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "description": "Published column `title` (text). A bare value is equality. Repeat it to match any of the values. `title.ne`, `title.in`, and `title.null` are accepted. Text also accepts `title.contains`, `title.prefix`, and `title.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "description",
+            "in": "query",
+            "required": false,
+            "description": "Published column `description` (text). A bare value is equality. Repeat it to match any of the values. `description.ne`, `description.in`, and `description.null` are accepted. Text also accepts `description.contains`, `description.prefix`, and `description.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_updated_at",
+            "in": "query",
+            "required": false,
+            "description": "Published column `source_updated_at` (text). A bare value is equality. Repeat it to match any of the values. `source_updated_at.ne`, `source_updated_at.in`, and `source_updated_at.null` are accepted. Text also accepts `source_updated_at.contains`, `source_updated_at.prefix`, and `source_updated_at.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event_date",
+            "in": "query",
+            "required": false,
+            "description": "Published column `event_date` (text). A bare value is equality. Repeat it to match any of the values. `event_date.ne`, `event_date.in`, and `event_date.null` are accepted. Text also accepts `event_date.contains`, `event_date.prefix`, and `event_date.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "old_value",
+            "in": "query",
+            "required": false,
+            "description": "Published column `old_value` (text). A bare value is equality. Repeat it to match any of the values. `old_value.ne`, `old_value.in`, and `old_value.null` are accepted. Text also accepts `old_value.contains`, `old_value.prefix`, and `old_value.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "new_value",
+            "in": "query",
+            "required": false,
+            "description": "Published column `new_value` (text). A bare value is equality. Repeat it to match any of the values. `new_value.ne`, `new_value.in`, and `new_value.null` are accepted. Text also accepts `new_value.contains`, `new_value.prefix`, and `new_value.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "first_observed_at",
+            "in": "query",
+            "required": false,
+            "description": "Published column `first_observed_at` (text). A bare value is equality. Repeat it to match any of the values. `first_observed_at.ne`, `first_observed_at.in`, and `first_observed_at.null` are accepted. Text also accepts `first_observed_at.contains`, `first_observed_at.prefix`, and `first_observed_at.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_dataset",
+            "in": "query",
+            "required": false,
+            "description": "Published column `source_dataset` (text). A bare value is equality. Repeat it to match any of the values. `source_dataset.ne`, `source_dataset.in`, and `source_dataset.null` are accepted. Text also accepts `source_dataset.contains`, `source_dataset.prefix`, and `source_dataset.ieq`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published rows. `returned` counts this page. `snapshot` is dataset_version from meta.json when that file is present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown column, empty predicate, or a value that does not match the column kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Parquet file is not in QUERY_DATA_DIR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "operationId": "queryHealth",
+        "summary": "Query service data directory",
+        "description": "Reports the directory this process reads and which of the seven Parquet files are present. It does not count rows.",
+        "responses": {
+          "200": {
+            "description": "Process is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/data/meta.json": {
       "get": {
         "tags": [
@@ -93,7 +2168,7 @@
           "Columnar Parquet Datasets"
         ],
         "summary": "Full Carrier Profile Dataset (row count & bytes published in /data/meta.json)",
-        "description": "Hyper-compressed ZSTD-19 Parquet containing census, contact, operating authority, insurance filings, CDL counts, and out-of-service orders. **The served column set is trimmed and versioned: `meta.json` publishes `dataset_version`, per-file `sha256`, `row_counts`, `bytes`, and the `derived_fields` map — quote the manifest, never a column list remembered from prose. The full served column list is NOT published in `meta.json`; read it from the Parquet schema.**",
+        "description": "Hyper-compressed ZSTD-19 Parquet containing census, contact, operating authority, insurance filings, CDL counts, and out-of-service orders. **The served column set is trimmed and versioned: `meta.json` publishes `dataset_version`, per-file `sha256`, `row_counts`, `bytes`, and the `derived_fields` map \u2014 quote the manifest, never a column list remembered from prose. The full served column list is NOT published in `meta.json`; read it from the Parquet schema.**",
         "operationId": "getCarriersDetailsParquet",
         "parameters": [
           {
@@ -129,7 +2204,7 @@
           "Columnar Parquet Datasets"
         ],
         "summary": "Rolling 24-Month Safety & Crash Summaries (row count published in /data/meta.json)",
-        "description": "Inspections (total, driver, vehicle, hazmat), violation counts, rolling crashes (fatal, injury, tow-away), and driver/vehicle OOS rates derived per row. **A national-average OOS comparison baseline is NOT derived from the data: any `nat_*_oos_avg` value carried in the artifact is a hand-typed historical stand-in (a 2009–2010 figure), not a population mean — treat it as `Unverified` and never present it as a benchmark. Comparisons should stay disabled until a derived baseline replaces it.**",
+        "description": "Inspections (total, driver, vehicle, hazmat), violation counts, rolling crashes (fatal, injury, tow-away), and driver/vehicle OOS rates derived per row. **A national-average OOS comparison baseline is NOT derived from the data: any `nat_*_oos_avg` value carried in the artifact is a hand-typed historical stand-in (a 2009\u20132010 figure), not a population mean \u2014 treat it as `Unverified` and never present it as a benchmark. Comparisons should stay disabled until a derived baseline replaces it.**",
         "operationId": "getSafetyParquet",
         "parameters": [
           {
@@ -503,6 +2578,99 @@
           },
           "time_series": {
             "type": "object"
+          }
+        }
+      },
+      "QueryPage": {
+        "type": "object",
+        "required": [
+          "resource",
+          "file",
+          "limit",
+          "offset",
+          "returned",
+          "rows"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "dataset_version from meta.json, or null when that file is absent."
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "returned": {
+            "type": "integer",
+            "description": "Rows in this response, not the number of matching rows in the file and not a census population."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Requested columns absent from this snapshot."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "QueryError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data_dir": {
+            "type": "string"
+          }
+        }
+      },
+      "QueryHealth": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "data_dir": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
           }
         }
       }

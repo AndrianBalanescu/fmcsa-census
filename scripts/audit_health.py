@@ -533,7 +533,7 @@ def audit_live_fmcsa_api_parity(con):
     # Fetch ground truth from live federal API
     url = f"https://mobile.fmcsa.dot.gov/qc/services/carriers/53467?webKey={webkey}"
     try:
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
         with urllib.request.urlopen(req, timeout=15) as r:
             api_carrier = json.load(r).get("content", {}).get("carrier", {})
     except Exception as e:
@@ -603,7 +603,7 @@ def audit_live_fmcsa_api_parity(con):
     oos_status = "unverified"
     oos_url = f"https://mobile.fmcsa.dot.gov/qc/services/carriers/3231500?webKey={webkey}"
     try:
-        req = urllib.request.Request(oos_url, headers={"Accept": "application/json"})
+        req = urllib.request.Request(oos_url, headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
         with urllib.request.urlopen(req, timeout=15) as r:
             oos_api = json.load(r).get("content", {}).get("carrier", {})
         pq_oos_date, pq_oos_allowed = con.execute(f"""
@@ -643,7 +643,7 @@ def audit_live_fmcsa_api_parity(con):
     stale_status = "unverified"
     stale_url = f"https://mobile.fmcsa.dot.gov/qc/services/carriers/1438?webKey={webkey}"
     try:
-        req = urllib.request.Request(stale_url, headers={"Accept": "application/json"})
+        req = urllib.request.Request(stale_url, headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
         with urllib.request.urlopen(req, timeout=15) as r:
             stale_api = json.load(r).get("content", {}).get("carrier", {})
         row = con.execute(f"""
@@ -719,7 +719,7 @@ def audit_api_parity_sample(con):
 
     def api_carrier(dot):
         url = f"https://mobile.fmcsa.dot.gov/qc/services/carriers/{dot}?webKey={webkey}"
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.load(r).get("content", {}).get("carrier", {})
 
@@ -881,7 +881,7 @@ def audit_socrata_liveness():
         url = f"https://data.transportation.gov/api/views/{dsid}.json"
         try:
             req = urllib.request.Request(url, method="HEAD",
-                                         headers={"User-Agent": "TransparentDOT/1.0"})
+                                         headers={"User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 if resp.status == 200:
                     results.append(f"  ✅ {key} ({dsid}) — resolvable")

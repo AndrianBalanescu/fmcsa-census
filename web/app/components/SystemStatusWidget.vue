@@ -8,7 +8,7 @@ const meta = ref<DatasetMeta | null>(null)
 const carrierCount = computed(() => {
   const count = meta.value?.row_counts?.carriers_details
   if (!count) return ''
-  return `${(count / 1e6).toFixed(2)}M carriers`
+  return `${(count / 1e6).toFixed(2)}M`
 })
 
 const fileDate = computed(() => {
@@ -40,7 +40,7 @@ onMounted(async () => {
 <style scoped>
 .tdot-footer-file {
   width: fit-content;
-  color: var(--omc-muted, #526777);
+  color: inherit;
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

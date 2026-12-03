@@ -114,7 +114,7 @@ export function useDatasetSync() {
       return 'Dataset manifest unavailable (data/meta.json not found). Data files still load live from the site data folder. Click to re-check.'
     }
     const carriers = m.row_counts?.carriers_details
-    return `FMCSA dataset ${m.dataset_version} - generated ${m.generated_at} UTC${carriers ? ` - ${carriers.toLocaleString()} carrier profiles` : ''}. Hostinger harvest runs hourly at :17 UTC. Click to re-check.`
+    return `FMCSA dataset ${m.dataset_version} - generated ${m.generated_at} UTC${carriers ? ` - ${carriers.toLocaleString()} carrier profiles` : ''}. The publisher VM reads source timestamps every 5 minutes. Click to re-check.`
   })
 
   return { meta, status, checkedAt, label, tooltip, checkDataset, startDatasetWatch }
