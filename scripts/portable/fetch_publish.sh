@@ -168,6 +168,9 @@ for name in carriers_details safety changes inspections_history carrier_shippers
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet; do
+    if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
+done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"
 cp -R "$STATE_DIR/export/stats/." "$PROJECT_DIR/web/public/data/stats/"
 "$PYTHON" "$PROJECT_DIR/scripts/footer_stats.py"

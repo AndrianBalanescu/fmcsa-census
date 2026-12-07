@@ -90,7 +90,7 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // vin_plate_index.parquet is fetched on demand for VIN/plate search but is not
 // part of DATASET_FILES (the offline bulk download set) — accept it here
 // without changing the offline plan.
-type ResolvableFile = DatasetFile | 'vin_plate_index.parquet'
+type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet'
 
 export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
   const remote = siteUrl(`data/${filename}`)

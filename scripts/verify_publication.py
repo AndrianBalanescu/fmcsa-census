@@ -14,6 +14,10 @@ REQUIRED_JSON = (
     "fuel_latest.json", "fuel_history.json", "footer_stats.json",
     "processed/truck_analytics.json",
 )
+# Present after market_pulse runs. Absent on a fallback to an older release.
+OPTIONAL_JSON = ("market_weeks.json", "market_snapshots.json")
+# Written when the census CSV is present. Absent on a generation built before it.
+OPTIONAL_PARQUETS = ("inactive_contacts",)
 
 def digest(path):
     h = hashlib.sha256()
@@ -43,6 +47,15 @@ def verify(root):
             raise ValueError(f"required publication artifact missing or empty: {path}")
         json.loads(path.read_text(encoding="utf-8"))
         files.append(path)
+    for name in OPTIONAL_PARQUETS:
+        path = root / f"{name}.parquet"
+        if path.is_file() and path.stat().st_size > 0:
+            files.append(path)
+    for name in OPTIONAL_JSON:
+        path = root / name
+        if path.is_file() and path.stat().st_size > 0:
+            json.loads(path.read_text(encoding="utf-8"))
+            files.append(path)
     stats = root / "stats" / "index.json"
     if not stats.is_file() or stats.stat().st_size == 0:
         raise ValueError(f"required stats index missing: {stats}")

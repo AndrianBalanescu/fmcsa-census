@@ -143,7 +143,7 @@ header h2 { margin: 2px 0 0; font-size: 13px; letter-spacing: -0.02em; color: #1
 .bar span, .bar strong { font-size: 10.5px; color: #526b7a; font-variant-numeric: tabular-nums; }
 .bar strong { text-align: right; color: #24434d; font-weight: 700; }
 .bar i { display: block; height: 7px; background: #e7eef2; border-radius: 99px; overflow: hidden; }
-.bar b { display: block; height: 100%; background: #087f73; border-radius: inherit; }
+.bar b { display: block; height: 100%; background: #008938; border-radius: inherit; }
 .note, .src { margin: 0; font-size: 11px; line-height: 1.4; color: #58707e; }
 .note { margin: 0 10px 8px; padding: 8px; background: #f4f9f8; border: 1px solid #d2e7e3; border-radius: 8px; }
 .src { grid-column: 1 / -1; text-align: right; }

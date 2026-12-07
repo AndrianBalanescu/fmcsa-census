@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { highlightMatch } from '~/composables/useCarrierPresentation'
+import { carrierHeadline, highlightMatch } from '~/composables/useCarrierPresentation'
 import EntityChip from '~/components/EntityChip.vue'
 
 export interface CarrierIdentityProps {
@@ -53,8 +53,10 @@ const resolvedState = computed(() => {
   return s.trim().toUpperCase()
 })
 
+const headline = computed(() => carrierHeadline(props.name, props.dba))
+
 const displayName = computed(() => {
-  if (props.name && String(props.name).trim()) return String(props.name).trim()
+  if (headline.value.primary) return headline.value.primary
   if (props.dot) return `USDOT #${props.dot}`
   return ''
 })
@@ -99,8 +101,7 @@ const hasLocation = computed(() => {
 
 const nameTitle = computed(() => {
   const parts: string[] = []
-  if (props.name) parts.push(String(props.name))
-  if (props.dba) parts.push(`DBA: ${props.dba}`)
+  if (headline.value.title) parts.push(headline.value.title.replace(/\n/g, ' · '))
   if (props.dot) parts.push(`USDOT #${props.dot}`)
   if (props.mc) parts.push(`MC-${props.mc}`)
   if (rawLocationTooltip.value) parts.push(rawLocationTooltip.value)
@@ -140,13 +141,13 @@ const nameTitle = computed(() => {
       <slot name="suffix" />
     </div>
 
-    <!-- Line 2: DBA if present -->
+    <!-- Line 2: legal name when DBA leads the headline -->
     <div
-      v-if="dba && dba.trim()"
+      v-if="headline.showLegal"
       class="carrier-dba"
-      :title="'DBA: ' + dba"
+      :title="'Legal name on the census filing: ' + headline.legal"
     >
-      DBA: <span v-html="highlightMatch(dba, highlightQuery)" />
+      Legal: <span v-html="highlightMatch(headline.legal, highlightQuery)" />
     </div>
 
     <!-- Line 3: Location & Badges row -->

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Truck, Users } from 'lucide-vue-next'
+import BoardListModal from '~/components/BoardListModal.vue'
 import { getFleetStepLeaders, type FleetStepLeader } from '~/composables/useDuckDB'
 import { siteUrl } from '~/composables/useSiteUrl'
 
@@ -114,32 +115,28 @@ function searchHref(rows: FleetStepLeader[]): string {
       </article>
     </div>
 
-    <div v-if="modal" class="fleet-modal" role="dialog" aria-modal="true" :aria-label="`Top ${modalTitle}`">
-      <div class="fleet-modal-card">
-        <header>
-          <h3>Top {{ modalRows.length }} · {{ modalTitle }}</h3>
-          <div>
-            <a :href="searchHref(modalRows)">Open all in search</a>
-            <button type="button" @click="modal = null">Close</button>
-          </div>
-        </header>
-        <ol>
-          <li v-for="(row, i) in modalRows" :key="row.change_type + row.dot">
-            <span class="rank">{{ i + 1 }}</span>
-            <a :href="href(row.dot)">
-              <strong>{{ row.name }}</strong>
-              <small>USDOT {{ row.dot }}<template v-if="row.st"> · {{ row.st }}</template> · {{ observed(row.observed_at) }}</small>
-            </a>
-            <span class="step">
-              <span class="was">{{ row.old_n.toLocaleString() }}</span>
-              <span class="arrow">→</span>
-              <span class="now">{{ row.new_n.toLocaleString() }}</span>
-              <b>+{{ row.delta.toLocaleString() }}</b>
-            </span>
-          </li>
-        </ol>
-      </div>
-    </div>
+    <BoardListModal
+      v-if="modal"
+      :title="`Top ${modalRows.length} · ${modalTitle}`"
+      :search-href="searchHref(modalRows)"
+      @close="modal = null"
+    >
+      <ol>
+        <li v-for="(row, i) in modalRows" :key="row.change_type + row.dot">
+          <span class="rank">{{ i + 1 }}</span>
+          <a :href="href(row.dot)">
+            <strong>{{ row.name }}</strong>
+            <small>USDOT {{ row.dot }}<template v-if="row.st"> · {{ row.st }}</template> · {{ observed(row.observed_at) }}</small>
+          </a>
+          <span class="step">
+            <span class="was">{{ row.old_n.toLocaleString() }}</span>
+            <span class="arrow">→</span>
+            <span class="now">{{ row.new_n.toLocaleString() }}</span>
+            <b>+{{ row.delta.toLocaleString() }}</b>
+          </span>
+        </li>
+      </ol>
+    </BoardListModal>
   </section>
 </template>
 
@@ -152,29 +149,24 @@ function searchHref(rows: FleetStepLeader[]): string {
   margin: 0 0 14px;
 }
 .fleet-board-head { display: flex; justify-content: space-between; gap: 18px; align-items: flex-end; margin-bottom: 10px; }
-.fleet-kicker { margin: 0 0 2px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #087f73; }
+.fleet-kicker { margin: 0 0 2px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #008938; }
 .fleet-board h2 { margin: 0; font-size: 18px; letter-spacing: -.3px; color: #172b3a; }
 .fleet-note { margin: 0; max-width: 520px; font-size: 12px; line-height: 1.45; color: #5b7280; }
 .fleet-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .fleet-cols article { min-width: 0; }
 .fleet-cols h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; color: #172b3a; }
-.fleet-cols h3 button, .fleet-cols h3 a, .fleet-modal header a, .fleet-modal header button {
-  margin-left: auto; border: 1px solid #d6e2e6; background: #fff; color: #087f73;
+.fleet-cols h3 button, .fleet-cols h3 a {
+  margin-left: auto; border: 1px solid #d6e2e6; background: #fff; color: #008938;
   border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; cursor: pointer; text-decoration: none;
 }
 .fleet-cols h3 a { margin-left: 0; }
-.fleet-modal { position: fixed; inset: 0; z-index: 40; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.fleet-modal-card { width: min(760px, 100%); max-height: min(80vh, 720px); overflow: auto; background: #fff; border-radius: 14px; padding: 12px 14px 8px; }
-.fleet-modal header { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; background: #fff; padding-bottom: 8px; }
-.fleet-modal h3 { margin: 0; font-size: 16px; }
-.fleet-modal header div { display: flex; gap: 6px; }
 ol { list-style: none; margin: 0; padding: 0; }
 li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid #eef3f6; }
 .rank { font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 750; color: #8aa0ad; }
 a { min-width: 0; color: inherit; text-decoration: none; }
 a strong { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 a small { display: block; color: #64748b; font-size: 11px; }
-a:hover strong { color: #087f73; }
+a:hover strong { color: #008938; }
 .step { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
 .was { color: #64748b; text-decoration: line-through; }
 .arrow { color: #94a3b8; }

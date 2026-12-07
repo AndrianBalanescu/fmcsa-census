@@ -12,6 +12,7 @@ its root two levels above `scripts/portable`, independent of caller cwd.
 - `watch`: the same timestamp read. Exit immediately when nothing changed and the
   fuel file is under 24 hours old. Otherwise continue as `run`.
 - `harvest`: freshness-aware pipeline once, truck analytics, all seven Parquets,
+  plus `inactive_contacts.parquet` when the census CSV is present,
   scoped stats, footer, fresh EIA snapshot/history, complete receipt and integrity
   audit. No R2 credentials or publication required.
 - `run` (default): harvest, upload receipt-scoped objects to a unique immutable

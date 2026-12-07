@@ -9,14 +9,14 @@
   --tdot-sidebar-bg: var(--omc-sidebar, #102c36);
   --tdot-sidebar-border: #1a4250;
   --tdot-sidebar-hover: rgba(255, 255, 255, 0.08);
-  --tdot-sidebar-active: #0d7a56;
-  --tdot-sidebar-active-glow: rgba(13, 122, 86, 0.35);
+  --tdot-sidebar-active: #008938;
+  --tdot-sidebar-active-glow: rgba(0, 137, 56, 0.35);
   --tdot-sidebar-text: #e2e8f0;
   --tdot-sidebar-muted: #8ba2ad;
-  --tdot-sidebar-group: #7dd3fc;
-  --tdot-accent: var(--omc-accent, #087f73);
-  --tdot-accent-light: #34d399;
-  --tdot-focus-ring: #34d399;
+  --tdot-sidebar-group: #f2b701;
+  --tdot-accent: var(--omc-accent, #008938);
+  --tdot-accent-light: #f2b701;
+  --tdot-focus-ring: #008938;
   --tdot-footer-bg: #ffffff;
   --tdot-footer-border: #dce5eb;
   --tdot-footer-text: #475569;
@@ -33,7 +33,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 18px;
-  background: #0d7a56;
+  background: #008938;
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
@@ -72,9 +72,9 @@
 
 /* Desktop Sidebar */
 .tdot-sidebar {
-  width: 236px;
-  min-width: 236px;
-  max-width: 236px;
+  width: var(--omc-side-w, 13.25rem);
+  min-width: var(--omc-side-w, 13.25rem);
+  max-width: var(--omc-side-w, 13.25rem);
   height: 100vh;
   position: sticky;
   top: 0;
@@ -90,9 +90,9 @@
 }
 
 .tdot-sidebar.is-collapsed {
-  width: 68px;
-  min-width: 68px;
-  max-width: 68px;
+  width: var(--omc-side-collapsed, 3.75rem);
+  min-width: var(--omc-side-collapsed, 3.75rem);
+  max-width: var(--omc-side-collapsed, 3.75rem);
 }
 
 .tdot-sidebar-inner {
@@ -101,7 +101,7 @@
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 14px 12px;
+  padding: 0.75rem 0.65rem;
   scrollbar-width: thin;
   scrollbar-color: #1a4250 transparent;
 }
@@ -333,11 +333,11 @@
 .tdot-nav-link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.5rem;
   color: var(--tdot-sidebar-text);
-  font-size: 13px;
+  font-size: 0.8rem;
   font-weight: 550;
   text-decoration: none;
   transition: all 0.15s ease;
@@ -429,7 +429,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #34d399;
+  background: #008938;
   box-shadow: 0 0 6px rgba(52, 211, 153, 0.6);
   flex-shrink: 0;
 }
@@ -460,18 +460,96 @@
   outline: none;
 }
 
-/* Mobile Topbar (< 960px) */
-.tdot-mobile-bar {
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  height: 52px;
-  padding: 0 16px;
-  background: var(--tdot-sidebar-bg);
-  border-bottom: 1px solid var(--tdot-sidebar-border);
+/* The top bar is the same highway footer, stuck while the page scrolls. */
+.tdot-road--top {
   position: sticky;
   top: 0;
   z-index: 50;
+}
+
+.tdot-road--top .tdot-road-lanes {
+  grid-template-rows: 3px;
+  background: #0e242c;
+}
+
+.tdot-road--top .tdot-road-edge {
+  display: none;
+}
+
+.tdot-road--top .tdot-road-dash {
+  background: repeating-linear-gradient(
+    90deg,
+    #f2b701 0 10px,
+    #0e242c 10px 26px
+  );
+}
+
+.tdot-road--top .tdot-road-bar {
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  padding: 3px 12px 3px;
+  gap: 6px 18px;
+}
+
+.tdot-road--top .tdot-road-name {
+  min-width: 0;
+  line-height: 1;
+}
+
+.tdot-road--top .tdot-road-name .omc-word {
+  font-size: 20px;
+  line-height: 1.05;
+}
+
+.tdot-road--top .tdot-road-name em {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tdot-road--top .tdot-road-brand {
+  align-items: flex-start;
+  flex-shrink: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tdot-road--top .tdot-road-sign {
+  margin-top: 0;
+}
+
+.tdot-road--top .tdot-road-meta {
+  flex-direction: row;
+  align-items: center;
+  align-self: center;
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.tdot-road--top .tdot-road-file {
+  align-items: center;
+  gap: 14px;
+}
+
+.tdot-road--top .tdot-road-legal {
+  align-self: center;
+  padding-left: 0;
+  box-shadow: none;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+}
+
+.tdot-road--top .tdot-road-menu {
+  align-self: center;
+}
+
+.tdot-road-menu {
+  display: none;
 }
 
 .tdot-mobile-brand {
@@ -609,6 +687,7 @@
 .tdot-road {
   background: #0e242c;
   color: #d5e3e8;
+  overflow: visible;
 }
 
 .tdot-road-lanes {
@@ -624,7 +703,7 @@
 .tdot-road-dash {
   background: repeating-linear-gradient(
     90deg,
-    #f5c518 0 22px,
+    #f2b701 0 22px,
     transparent 22px 38px
   );
 }
@@ -633,7 +712,8 @@
   container: road / inline-size;
   max-width: 1300px;
   margin: 0 auto;
-  padding: 7px 14px 8px;
+  padding: 8px 14px 9px;
+  overflow: visible;
   display: flex;
   align-items: center;
   gap: 8px 16px;
@@ -643,53 +723,106 @@
 .tdot-road-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   color: #ffffff;
   text-decoration: none;
-  min-height: 32px;
+  min-height: 36px;
   flex-shrink: 0;
+  position: relative;
+  z-index: 2;
 }
 
-.tdot-road-brand:hover .tdot-road-name strong {
-  color: #f5c518;
+footer .tdot-road-brand {
+  margin-top: -8px;
 }
 
 .tdot-road-sign {
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
-  background: #f5c518;
+  background: #f2b701;
   color: #1a1400;
   border-radius: 3px;
   transform: rotate(45deg);
-  box-shadow: 0 0 0 1.5px #0e242c, 0 0 0 2.5px #f5c518;
+  box-shadow: 0 0 0 1.5px #0e242c, 0 0 0 2.5px #f2b701;
   flex-shrink: 0;
 }
 
 .tdot-road-sign svg {
-  width: 13px;
-  height: 13px;
+  width: 21px;
+  height: 21px;
   transform: rotate(-45deg);
 }
 
 .tdot-road-name {
   display: flex;
   flex-direction: column;
-  font-size: 13.5px;
+  font-size: 16px;
   font-weight: 750;
   letter-spacing: -0.3px;
   line-height: 1.05;
 }
 
-.tdot-road-name strong {
-  color: #7ddec8;
-  font-weight: 750;
+.omc-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
+
+.omc-word {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.22em;
+  color: #fff;
+  font-size: inherit;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+  line-height: inherit;
+  white-space: nowrap;
+}
+
+.omc-oh,
+.omc-gold {
+  font-style: normal;
+  font-weight: 750;
+  letter-spacing: inherit;
+  line-height: inherit;
+  -webkit-text-stroke: 2px #0e242c;
+  paint-order: stroke fill;
+}
+
+.omc-oh { color: #fff; }
+.omc-gold { color: #f2b701; }
+
+.omc-made {
+  display: block;
+  margin-top: 2px;
+  max-width: 28em;
+  color: #8eacb6;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  text-transform: none;
+}
+
+.omc-heart {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin: 0 0.04em;
+  color: #f2b701;
+  vertical-align: -0.16em;
+}
+
+.tdot-brand .omc-word { font-size: 15px; }
+.tdot-brand .tdot-brand-badge { margin-top: 1px; }
 
 .tdot-road-name em {
   font-style: normal;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -707,28 +840,28 @@
 .tdot-road-nav a {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
+  min-height: 29px;
   padding: 0 8px;
   color: #d5e3e8;
   text-decoration: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .tdot-road-nav a + a {
-  box-shadow: inset 1px 0 0 rgba(245, 197, 24, 0.45);
+  box-shadow: inset 1px 0 0 rgba(242, 183, 1, 0.45);
 }
 
 .tdot-road-nav a:hover {
-  color: #f5c518;
+  color: #f2b701;
 }
 
 .tdot-road-nav a:focus-visible,
 .tdot-road-brand:focus-visible,
 .tdot-road-meta a:focus-visible {
-  outline: 2px solid #f5c518;
+  outline: 2px solid #f2b701;
   outline-offset: 2px;
   border-radius: 3px;
 }
@@ -737,7 +870,7 @@
   width: 5px;
   height: 5px;
   margin: 0 7px;
-  background: #f5c518;
+  background: #f2b701;
   transform: rotate(45deg);
   flex-shrink: 0;
 }
@@ -755,14 +888,21 @@
 
 .tdot-road-meta {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
   margin-left: auto;
   color: #9ec4be;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.tdot-road-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .tdot-road-meta a {
@@ -771,30 +911,29 @@
 }
 
 .tdot-road-meta a:hover {
-  color: #f5c518;
+  color: #f2b701;
 }
 
 .tdot-road-legal {
   letter-spacing: 0.04em;
   color: #8eacb6;
   padding-left: 8px;
-  box-shadow: inset 1px 0 0 rgba(245, 197, 24, 0.45);
+  box-shadow: inset 1px 0 0 rgba(242, 183, 1, 0.45);
 }
 
 /* Responsive Breakpoints */
 @media (max-width: 960px) {
   .tdot-shell { flex-direction: column; }
-  .tdot-mobile-bar { width: 100%; flex-shrink: 0; }
-  .tdot-mobile-brand { min-height: 32px; }
+  .tdot-road-menu { display: inline-flex; }
   .tdot-brand-badge, .tdot-group-title,
   .tdot-nav-pill, .tdot-sidebar-status, .tdot-sidebar-legal { font-size: 12px; }
   .tdot-sidebar {
     display: none;
   }
+}
 
-  .tdot-mobile-bar {
-    display: flex;
-  }
+@media (min-width: 961px) {
+  .tdot-road-menu { display: none; }
 }
 
 @media (max-width: 720px) {

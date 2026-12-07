@@ -1,0 +1,189 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useHead } from '#imports'
+import QcKeyGuide from '~/components/QcKeyGuide.vue'
+import {
+  AUTHORITY_OPTIONS,
+  SEARCH_FIELD_OPTIONS,
+  useDeskSettings,
+  type DeskAuthority,
+  type DeskSearchField
+} from '~/composables/useDeskSettings'
+import { useQcMobile } from '~/composables/useQcMobile'
+
+useHead({
+  title: 'Settings — OhMyCarrier',
+  meta: [
+    { name: 'description', content: 'Browser settings: your FMCSA QCMobile web key, the search field and filters that open with the page, and the inactive-filing display.' }
+  ]
+})
+
+const {
+  showInactiveFilings,
+  defaultSearchField,
+  defaultAuthority,
+  defaultHazmatOnFile,
+  defaultOosOnFile,
+  setShowInactiveFilings,
+  setDefaultSearchField,
+  setDefaultAuthority,
+  setDefaultHazmatOnFile,
+  setDefaultOosOnFile,
+  exportSettings,
+  importSettings
+} = useDeskSettings()
+
+const { hasKey, qcPersistent, saveQcKey, forgetQcKey } = useQcMobile()
+const keyDraft = ref('')
+const rememberKey = ref(true)
+const keyError = ref<string | null>(null)
+const importError = ref<string | null>(null)
+const historyNote = ref<string | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+
+function saveKey() {
+  const clean = keyDraft.value.trim()
+  if (!clean) {
+    keyError.value = 'Paste your QCMobile web key first.'
+    return
+  }
+  keyError.value = null
+  saveQcKey(clean, rememberKey.value)
+  keyDraft.value = ''
+}
+
+function forgetKey() {
+  forgetQcKey()
+  keyDraft.value = ''
+  keyError.value = null
+}
+
+function clearSearchHistory() {
+  try { localStorage.removeItem('omc_history') } catch { /* storage blocked */ }
+  historyNote.value = 'Search history on this browser was cleared.'
+}
+
+async function onFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  importError.value = null
+  if (!file) return
+  try {
+    await importSettings(file)
+  } catch (err: any) {
+    importError.value = err?.message || String(err)
+  }
+}
+</script>
+
+<template>
+  <div class="max-w-3xl mx-auto px-4 py-8 space-y-4">
+    <div class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-2">
+      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-700">This browser</p>
+      <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Settings</h1>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        These choices stay on this browser. A shared search link still uses the query in that link. The JSON file below is the search and display choices. It does not contain the QCMobile web key.
+      </p>
+    </div>
+
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
+      <h2 class="text-lg font-bold text-slate-900">FMCSA QCMobile web key</h2>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        This is your key from FMCSA, not a key this site issues. The browser sends it only to mobile.fmcsa.dot.gov when you compare one carrier. A saved key is what the live “Allowed to operate” check uses.
+      </p>
+      <QcKeyGuide />
+      <p v-if="hasKey" class="text-sm font-semibold text-emerald-800">
+        {{ qcPersistent ? 'A key is saved in this browser.' : 'A key is saved for this tab.' }} The value is not shown again.
+      </p>
+      <input
+        v-model="keyDraft"
+        type="password"
+        autocomplete="off"
+        placeholder="Paste QCMobile web key"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+        @keyup.enter="saveKey"
+      >
+      <label class="flex items-center gap-2 text-sm text-slate-700">
+        <input v-model="rememberKey" type="checkbox">
+        <span>Keep the key in this browser after the tab closes</span>
+      </label>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold" @click="saveKey">Save key</button>
+        <button v-if="hasKey" type="button" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold" @click="forgetKey">Forget key</button>
+      </div>
+      <p v-if="keyError" class="text-xs text-rose-700">{{ keyError }}</p>
+    </section>
+
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
+      <h2 class="text-lg font-bold text-slate-900">Search opens on</h2>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        These are the starting choices on a blank search. Clearing the search box returns to them. A link that already names a USDOT, an MC number, or a text query uses that link.
+      </p>
+      <label class="block text-sm font-semibold text-slate-800">
+        Search field
+        <select
+          class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"
+          :value="defaultSearchField"
+          @change="setDefaultSearchField(($event.target as HTMLSelectElement).value as DeskSearchField)"
+        >
+          <option v-for="option in SEARCH_FIELD_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+      </label>
+      <label class="block text-sm font-semibold text-slate-800">
+        Authority letter
+        <select
+          class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"
+          :value="defaultAuthority"
+          @change="setDefaultAuthority(($event.target as HTMLSelectElement).value as DeskAuthority)"
+        >
+          <option v-for="option in AUTHORITY_OPTIONS" :key="option.value || 'none'" :value="option.value">{{ option.label }}</option>
+        </select>
+      </label>
+      <label class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+        <input type="checkbox" class="mt-1" :checked="defaultHazmatOnFile" @change="setDefaultHazmatOnFile(($event.target as HTMLInputElement).checked)">
+        <span>
+          <span class="block text-sm font-semibold text-slate-900">Start with hazmat on the filing</span>
+          <span class="block text-xs text-slate-600 mt-1">Limits a new search to rows whose census hazmat indicator is on file.</span>
+        </span>
+      </label>
+      <label class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+        <input type="checkbox" class="mt-1" :checked="defaultOosOnFile" @change="setDefaultOosOnFile(($event.target as HTMLInputElement).checked)">
+        <span>
+          <span class="block text-sm font-semibold text-slate-900">Start with a company out-of-service order on file</span>
+          <span class="block text-xs text-slate-600 mt-1">Limits a new search to rows that have an unrescinded company order date. This is the order file, not a roadside out-of-service mark.</span>
+        </span>
+      </label>
+    </section>
+
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
+      <h2 class="text-lg font-bold text-slate-900">Shared phone, email, and address</h2>
+      <label class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+        <input
+          type="checkbox"
+          class="mt-1"
+          :checked="showInactiveFilings"
+          @change="setShowInactiveFilings(($event.target as HTMLInputElement).checked)"
+        >
+        <span>
+          <span class="block text-sm font-semibold text-slate-900">Show inactive filings on a shared key</span>
+          <span class="block text-xs text-slate-600 mt-1 leading-relaxed">
+            The harvest already counts census status I rows that use the same phone, email, or address as an active registration. With this on, that count sits beside the active count, and opening one key also lists those inactive filings, each marked Inactive. The switch does not rescan the census.
+          </span>
+        </span>
+      </label>
+    </section>
+
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-3">
+      <h2 class="text-lg font-bold text-slate-900">Saved on this browser</h2>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold" @click="exportSettings">Export JSON</button>
+        <button type="button" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold" @click="fileInput?.click()">Import JSON</button>
+        <button type="button" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold" @click="clearSearchHistory">Clear search history</button>
+        <input ref="fileInput" type="file" accept="application/json,.json" class="hidden" @change="onFile">
+      </div>
+      <p v-if="importError" class="text-xs text-rose-700">{{ importError }}</p>
+      <p v-if="historyNote" class="text-xs text-slate-600">{{ historyNote }}</p>
+    </section>
+  </div>
+</template>

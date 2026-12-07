@@ -356,6 +356,7 @@ def build_inspection_supplementary(con, insp_csv, out_dir):
             try_strptime(nullif(trim(insp_start_time), ''), '%H%M')::TIME start_time,
             try_strptime(nullif(trim(insp_end_time), ''), '%H%M')::TIME end_time,
             try_cast(nullif(trim(gross_comb_veh_wt), '') AS INTEGER) gcvw,
+            nullif(trim(report_number), '') report_no,
             nullif(upper(regexp_replace(trim(shipper_name), '\\s+', ' ', 'g')), '') shipper
         FROM read_csv('{_sql_string(insp_csv)}', header=true, all_varchar=true)
         WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
@@ -366,9 +367,9 @@ def build_inspection_supplementary(con, insp_csv, out_dir):
             CASE WHEN start_time IS NOT NULL AND end_time IS NOT NULL
                        AND end_time >= start_time
                  THEN date_diff('minute', start_time, end_time)
-                 ELSE NULL END::INTEGER dur_min, gcvw
+                 ELSE NULL END::INTEGER dur_min, gcvw, report_no, shipper
             FROM supplementary_inspections
-            ORDER BY dot, date DESC, st, lvl, fac, loc, viol, oos, d_oos, v_oos, dur_min, gcvw
+            ORDER BY dot, date DESC, st, lvl, fac, loc, viol, oos, d_oos, v_oos, dur_min, gcvw, report_no, shipper
         """, os.path.join(out_dir, 'inspections_history.parquet'))
         # Explicit missing-value tokens observed in the federal shipper field;
         # no fuzzy corporate-name merging or guessed entity resolution.
@@ -409,7 +410,7 @@ def build_broker_bonds(con, insurance_csv, out_parquet):
 
 def _supplementary_schema_stale(con, out_dir):
     required = {
-        'inspections_history': {'dot', 'st', 'date', 'lvl', 'fac', 'loc', 'viol', 'oos', 'd_oos', 'v_oos', 'dur_min', 'gcvw'},
+        'inspections_history': {'dot', 'st', 'date', 'lvl', 'fac', 'loc', 'viol', 'oos', 'd_oos', 'v_oos', 'dur_min', 'gcvw', 'report_no', 'shipper'},
         'carrier_shippers': {'dot', 'shipper', 'loads', 'last_date'},
         'broker_bonds': {'dot', 'docket', 'form_code', 'surety_company', 'policy_no', 'effective_date', 'cancel_date'},
     }
@@ -535,7 +536,10 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
       nullif(trim(c.company_officer_1),'') officer_1, nullif(trim(c.company_officer_2),'') officer_2,
       nullif(trim(c.carrier_operation),'') op_type,nullif(trim(c.mcs150_date),'') mcs150_date,
       nullif(trim(c.add_date),'') add_date,nullif(trim(c.hm_ind),'') hazmat_indicator,nullif(trim(c.crgo_genfreight),'') general_freight,
+      try_cast(nullif(trim(c.mcs150_mileage),'') AS BIGINT) mcs150_mileage,nullif(trim(c.mcs150_mileage_year),'') mcs150_mileage_year,
       nullif(trim(a.common_stat),'') common_auth,nullif(trim(a.contract_stat),'') contract_auth,nullif(trim(a.broker_stat),'') broker_auth,
+      nullif(trim(a.property_chk),'') property_chk,nullif(trim(a.passenger_chk),'') passenger_chk,nullif(trim(a.hhg_chk),'') hhg_chk,
+      nullif(trim(a.private_auth_chk),'') private_auth_chk,nullif(trim(a.enterprise_chk),'') enterprise_chk,
       nullif(trim(a.bipd_file),'') bipd_on_file,nullif(trim(a.bond_file),'') bond_on_file,nullif(trim(a.cargo_file),'') cargo_file,
       try_cast(nullif(trim(a.min_cov_amount),'') AS INTEGER) bipd_required_amount,try_cast(nullif(trim(c.power_units),'') AS INTEGER) power_units,
       try_cast(nullif(trim(c.truck_units),'') AS INTEGER) truck_units,try_cast(nullif(trim(c.total_drivers),'') AS INTEGER) drivers,
@@ -557,13 +561,22 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
 
     # A first run establishes a baseline, rather than pretending all 2.2M existing carriers are new.
     if previous_snapshot and os.path.exists(previous_snapshot):
+        previous_cols = {row[0] for row in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{_sql_string(previous_snapshot)}')").fetchall()}
         fields=[('status','carrier_status','Operating status changed'),('op_type','operations','Carrier operation changed'),('mcs150_date','registration','MCS-150 date changed'),('hazmat_indicator','operations','Hazmat indicator changed'),
           ('general_freight','operations','General freight indicator changed'),('common_auth','authority','Common authority changed'),('contract_auth','authority','Contract authority changed'),
-          ('broker_auth','authority','Broker authority changed'),('bipd_on_file','insurance','BIPD filing changed'),('bond_on_file','insurance','Bond filing changed'),
+          ('broker_auth','authority','Broker authority changed'),
+          ('property_chk','authority','Property check changed'),('passenger_chk','authority','Passenger check changed'),
+          ('hhg_chk','authority','Household goods check changed'),('private_auth_chk','authority','Private authority check changed'),
+          ('enterprise_chk','authority','Enterprise check changed'),
+          ('bipd_on_file','insurance','BIPD filing changed'),('bond_on_file','insurance','Bond filing changed'),
           ('cargo_file','insurance','Cargo filing changed'),('bipd_required_amount','insurance','Required BIPD amount changed'),('power_units','fleet','Power units changed'),
           ('truck_units','fleet','Straight trucks changed'),('drivers','fleet','Driver count changed'),('cdl_drivers','fleet','CDL driver count changed'),
+          ('mcs150_mileage','fleet','Reported mileage changed'),('mcs150_mileage_year','fleet','Reported mileage year changed'),
           ('safety_rating','safety_rating','Safety rating changed')]
         for field,category,title in fields:
+            if field not in previous_cols:
+                continue
             parts.append(f"""SELECT 'profile:'||CAST(c.dot AS VARCHAR)||':{field}:'||hash(coalesce(CAST(p.{field} AS VARCHAR),'∅')||'→'||coalesce(CAST(c.{field} AS VARCHAR),'∅')) change_id,
               c.dot,c.st,'{category}' category,'{field}_changed' change_type,'{title}' title,
               'Observed by comparing successive FMCSA snapshots; effective date not supplied.' description,
@@ -623,8 +636,11 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
 PROFILE_HISTORY_FIELDS = (
     'st', 'status', 'name', 'dba', 'street', 'city', 'zip', 'phone', 'email', 'officer_1', 'officer_2',
     'op_type', 'mcs150_date', 'hazmat_indicator', 'general_freight',
-    'common_auth', 'contract_auth', 'broker_auth', 'bipd_on_file', 'bond_on_file', 'cargo_file',
-    'bipd_required_amount', 'power_units', 'truck_units', 'drivers', 'cdl_drivers', 'safety_rating',
+    'common_auth', 'contract_auth', 'broker_auth',
+    'property_chk', 'passenger_chk', 'hhg_chk', 'private_auth_chk', 'enterprise_chk',
+    'bipd_on_file', 'bond_on_file', 'cargo_file',
+    'bipd_required_amount', 'power_units', 'truck_units', 'drivers', 'cdl_drivers',
+    'mcs150_mileage', 'mcs150_mileage_year', 'safety_rating',
 )
 PROFILE_HISTORY_DAYS = 366 * 3
 
@@ -667,7 +683,7 @@ def get_24_month_cutoff():
     cutoff = datetime.now() - timedelta(days=731)
     return cutoff.strftime("%Y%m%d")
 
-def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parquet):
+def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parquet, insurance_csv=None):
     print("\n--- 1. Building carriers_details.parquet (Full Profile) ---")
     t0 = time.time()
     
@@ -683,6 +699,11 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
         NULL AS bond_insurance_required,
         NULL AS cargo_insurance_on_file,
         NULL AS cargo_insurance_required,
+        NULL AS property_chk,
+        NULL AS passenger_chk,
+        NULL AS hhg_chk,
+        NULL AS private_auth_chk,
+        NULL AS enterprise_chk,
     """
     if awh_csv and os.path.exists(awh_csv):
         # The All-With-History source carries one row per authority record; ~10.4k
@@ -705,7 +726,12 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                 nullif(trim(bond_file), '') AS bond_insurance_on_file,
                 coalesce(nullif(trim(bond_req), ''), 'N') AS bond_insurance_required,
                 nullif(trim(cargo_file), '') AS cargo_insurance_on_file,
-                coalesce(nullif(trim(cargo_req), ''), 'N') AS cargo_insurance_required
+                coalesce(nullif(trim(cargo_req), ''), 'N') AS cargo_insurance_required,
+                nullif(trim(property_chk), '') AS property_chk,
+                nullif(trim(passenger_chk), '') AS passenger_chk,
+                nullif(trim(hhg_chk), '') AS hhg_chk,
+                nullif(trim(private_auth_chk), '') AS private_auth_chk,
+                nullif(trim(enterprise_chk), '') AS enterprise_chk
             FROM (
                 SELECT * EXCLUDE(rn) FROM (
                     SELECT *, row_number() OVER (
@@ -727,6 +753,11 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
             awh.bond_insurance_required,
             awh.cargo_insurance_on_file,
             awh.cargo_insurance_required,
+            awh.property_chk,
+            awh.passenger_chk,
+            awh.hhg_chk,
+            awh.private_auth_chk,
+            awh.enterprise_chk,
         """
 
     # New-entrant OOS orders (Socrata p2mt-9ige). The dataset has NO order-status
@@ -824,6 +855,23 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
         """
         rev_select = "coalesce(rv.auth_revocations, 0) AS auth_revocations,"
 
+    # Motus c5y8-a4uz is one row per insurance form (BMC-91X, BMC-91, BMC-84, BMC-85).
+    # The broker-bond file keeps only BMC-84/85. This count is every form row for the DOT.
+    # Zero means the file was read and this DOT has no row. A missing file stays NULL.
+    ins_join = ""
+    ins_select = "NULL AS insurance_filings,"
+    if insurance_csv and os.path.exists(insurance_csv):
+        ins_join = f"""
+        LEFT JOIN (
+            SELECT try_cast(nullif(trim(usdot_number), '') AS UINTEGER) AS dot_num,
+                   count(*)::UINTEGER AS insurance_filings
+            FROM read_csv('{_sql_string(insurance_csv)}', header=true, all_varchar=true, ignore_errors=true)
+            WHERE try_cast(nullif(trim(usdot_number), '') AS UINTEGER) IS NOT NULL
+            GROUP BY 1
+        ) ins ON c.dot = ins.dot_num
+        """
+        ins_select = "coalesce(ins.insurance_filings, 0) AS insurance_filings,"
+
     query = f"""
     COPY (
         WITH c AS (
@@ -851,6 +899,8 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                 try_cast(nullif(trim(total_intrastate_drivers), '') AS UINTEGER) AS intrastate_drivers,
                 nullif(trim(mcs150_date), '') AS mcs150_date,
                 nullif(trim(add_date), '') AS add_date,
+                try_cast(nullif(trim(mcs150_mileage), '') AS BIGINT) AS mcs150_mileage,
+                nullif(trim(mcs150_mileage_year), '') AS mcs150_mileage_year,
                 nullif(trim(carrier_operation), '') AS op_type,
                 nullif(trim(safety_rating), '') AS safety_rating,
                 nullif(trim(safety_rating_date), '') AS safety_rating_date,
@@ -870,6 +920,7 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
             {awh_select}
             {oos_select}
             {rev_select}
+            {ins_select}
             -- Bulk FMCSA datasets do not provide official operating permission (allowedToOperate).
             -- We export NULL (unknown) to preserve schema compatibility without inventing permission;
             -- official Y/N is only displayed upon live identity-matched QCMobile verification.
@@ -881,6 +932,7 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
         {oos_join}
         {oos_hist_join}
         {rev_join}
+        {ins_join}
         ORDER BY c.st, c.city, c.name
     ) TO '{out_parquet}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19)
     """
@@ -915,7 +967,8 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             sum(try_cast(nullif(trim(viol_total),'') AS INTEGER)) AS viol_total,
             max(nullif(trim(insp_date),'')) AS last_insp_date,
             0 AS crash_total, 0 AS crash_fatal, 0 AS crash_injury, 0 AS crash_tow,
-            NULL AS last_crash_date
+            NULL AS last_crash_date,
+            0 AS crash_older
         FROM read_csv('{insp_csv}', header=true, all_varchar=true, ignore_errors=true)
         WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
           AND nullif(trim(insp_date),'') >= '{cutoff}'
@@ -933,10 +986,26 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             sum(CASE WHEN try_cast(nullif(trim(fatalities),'') AS INTEGER) > 0 THEN 1 ELSE 0 END) AS crash_fatal,
             sum(CASE WHEN try_cast(nullif(trim(injuries),'') AS INTEGER) > 0 THEN 1 ELSE 0 END) AS crash_injury,
             sum(CASE WHEN upper(trim(coalesce(tow_away,''))) = 'Y' THEN 1 ELSE 0 END) AS crash_tow,
-            max(nullif(trim(report_date),'')) AS last_crash_date
+            max(nullif(trim(report_date),'')) AS last_crash_date,
+            0 AS crash_older
         FROM read_csv('{crash_csv}', header=true, all_varchar=true, ignore_errors=true)
         WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
           AND nullif(trim(report_date),'') >= '{cutoff}'
+        GROUP BY 1
+        """)
+        parts.append(f"""
+        SELECT
+            try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_number,
+            0 AS insp_total, 0 AS driver_insp, 0 AS vehicle_insp, 0 AS hazmat_insp,
+            0 AS driver_viol_total, 0 AS driver_oos, 0 AS vehicle_viol_total, 0 AS vehicle_oos,
+            0 AS hazmat_viol_total, 0 AS hazmat_oos, 0 AS viol_total, NULL AS last_insp_date,
+            0 AS crash_total, 0 AS crash_fatal, 0 AS crash_injury, 0 AS crash_tow,
+            NULL AS last_crash_date,
+            count(*) AS crash_older
+        FROM read_csv('{crash_csv}', header=true, all_varchar=true, ignore_errors=true)
+        WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
+          AND nullif(trim(report_date),'') IS NOT NULL
+          AND nullif(trim(report_date),'') < '{cutoff}'
         GROUP BY 1
         """)
 
@@ -956,6 +1025,9 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             sum(driver_oos)::UINTEGER AS driver_oos,
             sum(vehicle_oos)::UINTEGER AS vehicle_oos,
             sum(hazmat_oos)::UINTEGER AS hazmat_oos,
+            sum(driver_viol_total)::UINTEGER AS driver_viol_total,
+            sum(vehicle_viol_total)::UINTEGER AS vehicle_viol_total,
+            sum(hazmat_viol_total)::UINTEGER AS hazmat_viol_total,
             sum(viol_total)::UINTEGER AS viol_total,
             max(last_insp_date) AS last_insp_date,
             -- Inspection-event rates: SAFER Help defines OOS as one or more
@@ -978,7 +1050,8 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             sum(crash_fatal)::UINTEGER AS crash_fatal,
             sum(crash_injury)::UINTEGER AS crash_injury,
             sum(crash_tow)::UINTEGER AS crash_tow,
-            max(last_crash_date) AS last_crash_date
+            max(last_crash_date) AS last_crash_date,
+            sum(crash_older)::UINTEGER AS crash_older
         FROM ({union_sql})
         GROUP BY dot_number
     ) TO '{out_parquet}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19)
@@ -1018,6 +1091,15 @@ def build_vin_plate_index(con, rbkj_csv, out_parquet):
     """)
     rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]
     print(f"  wrote {rows:,} VIN/plate rows in {time.time() - t0:.1f}s")
+
+
+def publish_market_pulse(out_dir):
+    """Write the weekly outcome file and append this snapshot's pooled row."""
+    try:
+        from ingest.market_pulse import write_market_pulse
+    except ImportError:
+        from market_pulse import write_market_pulse
+    write_market_pulse(out_dir, RAW_DIR)
 
 
 def write_dataset_meta(out_dir, source_versions=None):
@@ -1207,6 +1289,7 @@ def main():
                 _restore_missing_sources(('inspections', 'crashes'))
                 generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR)
                 write_dataset_meta(OUT_DIR, source_versions)
+                publish_market_pulse(OUT_DIR)
                 github_output = os.environ.get("GITHUB_OUTPUT")
                 if github_output:
                     with open(github_output, "a", encoding="utf-8") as output:
@@ -1214,6 +1297,7 @@ def main():
                 print("✨ Derived insights rebuild complete.")
                 sys.exit(0)
             else:
+                publish_market_pulse(OUT_DIR)
                 github_output = os.environ.get("GITHUB_OUTPUT")
                 if github_output:
                     with open(github_output, "a", encoding="utf-8") as output:
@@ -1243,7 +1327,7 @@ def main():
     # Preserve the previous successful snapshot until diff generation completes.
     previous_snapshot = snapshot_path if os.path.exists(snapshot_path) else None
     con = duckdb.connect()
-    build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, os.path.join(OUT_DIR, "carriers_details.parquet"))
+    build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, os.path.join(OUT_DIR, "carriers_details.parquet"), SOURCE_PATHS["insurance"])
 
     if not args.skip_safety:
         build_safety_24mo(con, crash_csv, insp_csv, os.path.join(OUT_DIR, "safety.parquet"))
@@ -1303,6 +1387,7 @@ def main():
         save_source_versions(source_versions)
 
     write_dataset_meta(OUT_DIR, source_versions)
+    publish_market_pulse(OUT_DIR)
 
     print("\n✨ FMCSA datasets and 30-day change ledger generated.")
 

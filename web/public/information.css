@@ -9,8 +9,8 @@
   --header-text: #ffffff;
   --header-muted: #b2c9ce;
   --header-hover: rgba(255, 255, 255, 0.09);
-  --header-active-bg: #087568;
-  --header-active-border: #14b8a6;
+  --header-active-bg: #008938;
+  --header-active-border: #f2b701;
   --header-active-text: #ffffff;
   --header-divider: rgba(255, 255, 255, 0.15);
   --scalar-custom-header-height: 54px;
@@ -25,11 +25,11 @@
   --text-subtle: #7a919f;
 
   /* Brand & Accents */
-  --accent: #087568;
-  --accent-hover: #065b51;
-  --accent-light: #edf7f5;
-  --accent-border: #a4d7ce;
-  --focus-ring: #0d9488;
+  --accent: #008938;
+  --accent-hover: #007c38;
+  --accent-light: #edf7f2;
+  --accent-border: #9dccae;
+  --focus-ring: #008938;
 
   /* Footer Palette */
   --footer-bg: #0b1e25;
@@ -66,7 +66,7 @@ body {
   position: absolute;
   top: -100px;
   left: 16px;
-  background: #087568;
+  background: #008938;
   color: #ffffff;
   padding: 8px 14px;
   border-radius: 6px;
@@ -135,7 +135,7 @@ button:focus-visible {
 .brand-icon {
   width: 20px;
   height: 20px;
-  color: #34d399;
+  color: #f2b701;
   flex-shrink: 0;
 }
 .brand-name {
@@ -389,7 +389,7 @@ li strong {
   margin-top: 6px;
 }
 .sources dt a {
-  color: #087568;
+  color: #008938;
   text-decoration: none;
   font-weight: 700;
 }
@@ -452,7 +452,7 @@ code {
 .footer-brand-icon {
   width: 18px;
   height: 18px;
-  color: #34d399;
+  color: #f2b701;
 }
 
 .footer-tag {

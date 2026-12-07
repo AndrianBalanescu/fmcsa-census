@@ -121,6 +121,31 @@ export function formatCount(val: number | null | undefined, emptyVal = '—'): s
 }
 
 /**
+ * List-cell count. Under one million the grouped digits are the label.
+ * One million and above prints millions or billions (`2.1mln`) so the
+ * cell stays within about seven characters. The exact count stays on the title.
+ */
+export function formatFitCount(val: number | null | undefined, emptyVal = '—'): string {
+  if (val === null || val === undefined) return emptyVal
+  const n = Number(val)
+  if (isNaN(n)) return emptyVal
+  const sign = n < 0 ? '-' : ''
+  const v = Math.abs(n)
+  if (v < 1_000_000) return sign + Math.round(v).toLocaleString('en-US')
+  const millions = v / 1_000_000
+  if (millions < 999.95 && Math.round(millions) < 1000) return sign + fitMagnitude(millions, 'mln')
+  return sign + fitMagnitude(v / 1_000_000_000, 'bln')
+}
+
+function fitMagnitude(scaled: number, unit: 'mln' | 'bln'): string {
+  const tenth = Math.round(scaled * 10) / 10
+  const body = scaled < 100 && Math.abs(tenth - Math.round(tenth)) >= 0.05
+    ? tenth.toFixed(1)
+    : String(Math.round(scaled))
+  return body + unit
+}
+
+/**
  * Formats US/international phone number for clean compact display.
  */
 export function formatPhoneDisplay(phone: string | null | undefined): string {
@@ -155,6 +180,54 @@ export function formatCityState(
   return parts.join(' ') || '—'
 }
 
+/** Soft cap for trade-name / DBA display. Full census text stays in the title. */
+export const TRADE_NAME_LIMIT = 52
+
+/**
+ * Truncates a census DBA / trade-name string for list and card headlines.
+ * Prefers cutting on an " OR " boundary so multi-name filings stay readable.
+ * Does not pick a "primary" brand — the ellipsis is display-only.
+ */
+export function truncateTradeName(text: string | null | undefined, max = TRADE_NAME_LIMIT): string {
+  const raw = String(text ?? '').trim()
+  if (!raw || raw.length <= max) return raw
+  const cut = raw.slice(0, Math.max(8, max - 1))
+  const orAt = cut.lastIndexOf(' OR ')
+  if (orAt >= Math.floor(max * 0.4)) return `${cut.slice(0, orAt)}…`
+  const word = cut.replace(/\s+\S*$/, '').trimEnd()
+  return `${word || cut}…`
+}
+
+/**
+ * Headline hierarchy: trade name (DBA) leads when present; legal name stays secondary.
+ * Absence of DBA keeps the legal name as the only headline. Copy/export still use raw fields.
+ */
+export function carrierHeadline(
+  legal: string | null | undefined,
+  dba: string | null | undefined,
+  max = TRADE_NAME_LIMIT
+): { primary: string; primaryFull: string; legal: string; showLegal: boolean; title: string } {
+  const name = String(legal ?? '').trim()
+  const trade = String(dba ?? '').trim()
+  if (trade) {
+    const same = !!name && name.toUpperCase() === trade.toUpperCase()
+    return {
+      primary: truncateTradeName(trade, max),
+      primaryFull: trade,
+      legal: name,
+      showLegal: !!name && !same,
+      title: name ? `DBA: ${trade}\nLegal: ${name}` : `DBA: ${trade}`,
+    }
+  }
+  return {
+    primary: name || '(NAME NOT ON FILE)',
+    primaryFull: name || '',
+    legal: name,
+    showLegal: false,
+    title: name || 'Legal name not on file',
+  }
+}
+
 /**
  * HTML escaper for safe v-html highlighting.
  */
@@ -168,6 +241,22 @@ export function escapeHtml(str: string): string {
  * Highlights search matches within text using an accessible, bold highlight tag.
  * Splits on unescaped text first to prevent accidental HTML entity corruption.
  */
+function markHit(text: string): string {
+  return `<mark class="omc-hit">${escapeHtml(text)}</mark>`
+}
+
+/** A digit query still marks a phone or docket that shows dashes between the digits. */
+function highlightDigits(text: string, digits: string): string | null {
+  const positions: number[] = []
+  for (let i = 0; i < text.length; i++) if (/\d/.test(text[i]!)) positions.push(i)
+  const stream = positions.map(i => text[i]).join('')
+  const at = stream.indexOf(digits)
+  if (at < 0) return null
+  const start = positions[at]!
+  const end = positions[at + digits.length - 1]!
+  return escapeHtml(text.slice(0, start)) + markHit(text.slice(start, end + 1)) + escapeHtml(text.slice(end + 1))
+}
+
 export function highlightMatch(
   text: string | number | null | undefined,
   query?: string
@@ -177,14 +266,19 @@ export function highlightMatch(
   const q = query?.trim()
   if (!q) return escapeHtml(str)
 
-  const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const regex = new RegExp(`(${escapedQ})`, 'gi')
-  const parts = str.split(regex)
+  const tokens = [...new Set(q.split(/\s+/).map(part => part.trim()).filter(part => part.length >= 2))]
+    .sort((a, b) => b.length - a.length)
+  const digits = q.replace(/\D/g, '')
+  if (digits.length >= 3 && !tokens.some(token => str.toLowerCase().includes(token.toLowerCase()))) {
+    const loose = highlightDigits(str, digits)
+    if (loose) return loose
+  }
+  if (!tokens.length) return escapeHtml(str)
 
-  return parts.map(part => {
-    if (part.toLowerCase() === q.toLowerCase()) {
-      return `<mark class="bg-amber-100 text-slate-900 font-bold px-0.5 rounded">${escapeHtml(part)}</mark>`
-    }
-    return escapeHtml(part)
+  const pattern = tokens.map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const regex = new RegExp(`(${pattern})`, 'gi')
+  return str.split(regex).map(part => {
+    const hit = tokens.some(token => part.toLowerCase() === token.toLowerCase())
+    return hit ? markHit(part) : escapeHtml(part)
   }).join('')
 }

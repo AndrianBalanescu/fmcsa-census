@@ -670,7 +670,7 @@ function decodeCurrentVin() {
   background: #eef3f6;
   padding: 1px 5px;
   border-radius: 4px;
-  color: #087568;
+  color: #008938;
   font-weight: 650;
 }
 
@@ -748,7 +748,7 @@ function decodeCurrentVin() {
 .oem-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 750; }
 .oem-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .share-cell { display: grid; grid-template-columns: 1fr 52px; align-items: center; gap: 8px; min-width: 140px; }
-.share-cell i { display: block; height: 8px; border-radius: 99px; background: #087568; }
+.share-cell i { display: block; height: 8px; border-radius: 99px; background: #008938; }
 .share-cell b { font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 @media (max-width: 1100px) {
   .tractor-board { grid-template-columns: 1fr; }
@@ -775,12 +775,12 @@ function decodeCurrentVin() {
 }
 
 .tractor-nav-tabs button:hover {
-  color: #087568;
+  color: #008938;
   background: rgba(255, 255, 255, 0.6);
 }
 
 .tractor-nav-tabs button.active {
-  background: #087568;
+  background: #008938;
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(8, 117, 104, 0.25);
 }
@@ -1345,9 +1345,9 @@ function decodeCurrentVin() {
 }
 
 .preset-chip:hover {
-  background: #087568;
+  background: #008938;
   color: #ffffff;
-  border-color: #087568;
+  border-color: #008938;
 }
 
 .vin-input-bar {
@@ -1363,7 +1363,7 @@ function decodeCurrentVin() {
 
 .vin-input-wrapper input {
   width: 100%;
-  border: 2px solid #087568;
+  border: 2px solid #008938;
   border-radius: 10px;
   padding: 10px 60px 10px 14px;
   font-size: 15px;
@@ -1385,7 +1385,7 @@ function decodeCurrentVin() {
 }
 
 .decode-action-btn {
-  background: #087568;
+  background: #008938;
   color: #ffffff;
   border: 0;
   border-radius: 10px;
@@ -1480,7 +1480,7 @@ function decodeCurrentVin() {
 
 .vin-echo {
   font-size: 12px;
-  color: #087568;
+  color: #008938;
   font-weight: 700;
 }
 

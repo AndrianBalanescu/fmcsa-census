@@ -7,11 +7,13 @@ import {
   BarChart3,
   ShieldCheck,
   Info,
+  ListChecks,
+  Settings,
+  CircleHelp,
   Github,
   ExternalLink,
   Menu,
   X,
-  Truck,
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-vue-next'
@@ -197,6 +199,12 @@ const navSections = computed<NavSection[]>(() => [
         to: '/status',
         icon: ShieldCheck,
         description: 'Snapshot checksums, the eight FMCSA source URLs, and row counts'
+      },
+      {
+        label: 'Settings',
+        to: '/settings',
+        icon: Settings,
+        description: 'Local display choices. The inactive-filing switch reads published counts.'
       }
     ]
   },
@@ -208,6 +216,18 @@ const navSections = computed<NavSection[]>(() => [
         to: '/about',
         icon: Info,
         description: 'What this lookup does and what a row does not prove'
+      },
+      {
+        label: 'Practice',
+        to: '/practice',
+        icon: ListChecks,
+        description: 'Five checks before the rate confirmation goes out or the truck rolls.'
+      },
+      {
+        label: 'FAQ',
+        to: '/faq',
+        icon: CircleHelp,
+        description: 'When a message, a call, or an accusation shows up, what to do next.'
       },
       {
         label: 'GitHub Repository',
@@ -236,27 +256,6 @@ function isActive(item: NavItem): boolean {
       Skip to main content
     </a>
 
-    <!-- Mobile Top Navigation Bar (< 960px) -->
-    <header class="tdot-mobile-bar" aria-label="Mobile Header" :inert="mobileOpen ? '' : undefined">
-      <div class="tdot-mobile-lead">
-        <button
-          ref="toggleButtonRef"
-          type="button"
-          class="tdot-mobile-toggle"
-          :aria-expanded="mobileOpen ? 'true' : 'false'"
-          aria-controls="tdot-mobile-drawer"
-          :aria-label="mobileOpen ? 'Close navigation menu' : 'Open navigation menu'"
-          @click="toggleMobile"
-        >
-          <X v-if="mobileOpen" class="w-5 h-5" aria-hidden="true" />
-          <Menu v-else class="w-5 h-5" aria-hidden="true" />
-        </button>
-        <NuxtLink to="/" class="tdot-mobile-brand" aria-label="OhMyCarrier Home">
-          <Truck class="tdot-brand-icon" aria-hidden="true" />
-          <span class="tdot-brand-name">OhMy<strong>Carrier</strong></span>
-        </NuxtLink>
-      </div>
-    </header>
 
     <!-- Mobile Drawer Backdrop -->
     <div
@@ -279,12 +278,10 @@ function isActive(item: NavItem): boolean {
       aria-label="Mobile Navigation Menu"
     >
       <div class="tdot-drawer-head">
-        <NuxtLink to="/" class="tdot-brand" @click="closeMobile(false)">
-          <Truck class="tdot-brand-icon" aria-hidden="true" />
-          <div class="tdot-brand-meta">
-            <span class="tdot-brand-name">OhMy<strong>Carrier</strong></span>
+        <NuxtLink to="/" class="tdot-brand" aria-label="Oh! MyCarrier home" @click="closeMobile(false)">
+          <BrandLockup mark="flat">
             <span class="tdot-brand-badge">Public snapshot</span>
-          </div>
+          </BrandLockup>
         </NuxtLink>
         <button
           type="button"
@@ -359,13 +356,12 @@ function isActive(item: NavItem): boolean {
           <NuxtLink
             to="/"
             class="tdot-brand"
-            :title="isCollapsed ? 'OhMyCarrier — Home Search' : 'OhMyCarrier — Return to home search'"
+            :title="isCollapsed ? 'Oh! MyCarrier — Home Search' : 'Oh! MyCarrier — Return to home search'"
+            aria-label="Oh! MyCarrier home"
           >
-            <Truck class="tdot-brand-icon" aria-hidden="true" />
-            <div v-show="!isCollapsed" class="tdot-brand-meta">
-              <span class="tdot-brand-name">OhMy<strong>Carrier</strong></span>
-              <span class="tdot-brand-badge">Public snapshot</span>
-            </div>
+            <BrandLockup mark="flat" :word="!isCollapsed">
+              <span v-show="!isCollapsed" class="tdot-brand-badge">Public snapshot</span>
+            </BrandLockup>
           </NuxtLink>
           <button
             type="button"
@@ -444,6 +440,22 @@ function isActive(item: NavItem): boolean {
 
     <!-- Main Workspace Area -->
     <div class="tdot-main-wrap" :inert="mobileOpen ? '' : undefined">
+      <RoadBar class="tdot-road--top" label="Primary" :show-nav="false" stack-census>
+        <template #lead>
+          <button
+            ref="toggleButtonRef"
+            type="button"
+            class="tdot-mobile-toggle tdot-road-menu"
+            :aria-expanded="mobileOpen ? 'true' : 'false'"
+            aria-controls="tdot-mobile-drawer"
+            :aria-label="mobileOpen ? 'Close navigation menu' : 'Open navigation menu'"
+            @click="toggleMobile"
+          >
+            <X v-if="mobileOpen" class="w-5 h-5" aria-hidden="true" />
+            <Menu v-else class="w-5 h-5" aria-hidden="true" />
+          </button>
+        </template>
+      </RoadBar>
       <div id="main-content" class="tdot-main-content" tabindex="-1">
         <slot />
       </div>
@@ -454,45 +466,13 @@ function isActive(item: NavItem): boolean {
           <DeskCycle v-if="nationalShown" :phase="nationalPhase" />
           <!-- EIA weekly diesel, one price per candle -->
           <FooterStatsStrip />
+          <FooterRunLine />
         </div>
-
-        <div class="tdot-road">
-          <div class="tdot-road-lanes" aria-hidden="true">
-            <span class="tdot-road-edge" />
-            <span class="tdot-road-dash" />
-            <span class="tdot-road-edge" />
-          </div>
-          <div class="tdot-road-bar">
-            <NuxtLink to="/" class="tdot-road-brand" aria-label="OhMyCarrier home">
-              <span class="tdot-road-sign" aria-hidden="true">
-                <Truck />
-              </span>
-              <span class="tdot-road-name">
-                <span>OhMy<strong>Carrier</strong></span>
-                <em>Public FMCSA file</em>
-              </span>
-            </NuxtLink>
-
-            <nav class="tdot-road-nav" aria-label="Footer">
-              <NuxtLink to="/">Search</NuxtLink>
-              <NuxtLink to="/stats">Stats</NuxtLink>
-              <NuxtLink to="/status">Status</NuxtLink>
-              <span class="tdot-road-gap" aria-hidden="true" />
-              <NuxtLink to="/about">About</NuxtLink>
-              <NuxtLink to="/license">License</NuxtLink>
-              <a
-                href="https://github.com/AndrianBalanescu/fmcsa-census"
-                target="_blank"
-                rel="noopener noreferrer"
-              >GitHub</a>
-            </nav>
-
-            <div class="tdot-road-meta">
-              <SystemStatusWidget />
-              <span class="tdot-road-legal">AGPL-3.0</span>
-            </div>
-          </div>
-        </div>
+        <RoadBar label="Footer" made>
+          <template #meters>
+            <TabMeters />
+          </template>
+        </RoadBar>
       </footer>
     </div>
 

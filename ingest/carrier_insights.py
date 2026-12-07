@@ -74,6 +74,7 @@ def load_suppressed_keys() -> tuple[set[str], set[str]]:
 DERIVED_INSIGHT_COLUMNS = [
     "insight_phone_key", "insight_email_key", "insight_address_key",
     "phone_carrier_count", "email_carrier_count", "address_carrier_count",
+    "phone_inactive_count", "email_inactive_count", "address_inactive_count",
     # rank_* were removed on purpose (2026-10-27): only 100 of 2,244,301 rows were
     # ever populated, and a rank we compute ourselves is a verdict about a carrier,
     # not a federal fact. useDuckDB already refused to read them. The leaderboards
@@ -937,6 +938,112 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
         GROUP BY address_key;
         """)
 
+        # Inactive census filings that share a phone, email, or address with an
+        # active registration. The profile stays active/pending. These counts
+        # and the companion file are the inactive half of the same key.
+        census_csv = os.path.join(os.path.dirname(out_dir), "census_raw.csv")
+        inactive_path = os.path.join(out_dir, "inactive_contacts.parquet")
+        if os.path.exists(census_csv):
+            census_sql = census_csv.replace("'", "''")
+            print("  [carrier_insights] Counting inactive filings on active contact keys...")
+            con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE t_inactive_keys AS
+            WITH raw_keys AS (
+                SELECT
+                    try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot,
+                    coalesce(nullif(trim(legal_name), ''), '(NAME NOT ON FILE)') AS name,
+                    nullif(trim(phy_street), '') AS street,
+                    nullif(trim(phy_city), '') AS city,
+                    nullif(trim(phy_state), '') AS st,
+                    nullif(trim(phy_zip), '') AS zip,
+                    CASE
+                        WHEN length(regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g')) = 11
+                         AND starts_with(regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g'), '1')
+                        THEN substr(regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g'), 2)
+                        WHEN length(regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g')) = 10
+                        THEN regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g')
+                        ELSE NULL
+                    END AS raw_phone,
+                    lower(trim(email_address)) AS raw_email,
+                    upper(trim(regexp_replace(coalesce(phy_street, ''), '\\s+', ' ', 'g'))) AS street_clean,
+                    upper(trim(regexp_replace(coalesce(phy_city, ''), '\\s+', ' ', 'g'))) AS city_clean,
+                    upper(trim(regexp_replace(coalesce(phy_state, ''), '\\s+', ' ', 'g'))) AS st_clean,
+                    upper(trim(regexp_replace(coalesce(phy_zip, ''), '\\s+', ' ', 'g'))) AS zip_clean,
+                    upper(trim(regexp_replace(coalesce(phy_country, ''), '\\s+', ' ', 'g'))) AS country_clean
+                FROM read_csv('{census_sql}', header=true, all_varchar=true, ignore_errors=true)
+                WHERE status_code = 'I'
+                  AND try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
+            )
+            SELECT
+                dot, name, street, city, st, zip,
+                CASE
+                    WHEN raw_phone IS NOT NULL
+                     AND raw_phone NOT IN ('0000000000', '1111111111', '2222222222', '3333333333', '4444444444', '5555555555', '6666666666', '7777777777', '8888888888', '9999999999', '1234567890', '0123456789', '9876543210')
+                     AND NOT starts_with(raw_phone, '0')
+                     AND NOT starts_with(raw_phone, '1')
+                    THEN raw_phone ELSE NULL
+                END AS phone_key,
+                CASE
+                    WHEN length(raw_email) >= 5 AND raw_email LIKE '%@%.%' AND raw_email NOT LIKE '% %'
+                     AND raw_email NOT IN ('none@none.com', 'no@email.com', 'na@na.com', 'noemail@noemail.com', 'test@test.com', 'refused@refused.com', 'n/a@n/a.com', 'none@gmail.com', 'null@null.com', 'no@no.com', 'fake@fake.com', 'none@yahoo.com')
+                    THEN raw_email ELSE NULL
+                END AS email_key,
+                CASE
+                    WHEN length(street_clean) > 3
+                     AND street_clean NOT IN ('PO BOX', 'P.O. BOX', 'P O BOX', 'UNKNOWN', 'NONE', 'N/A', 'NA', 'SAME', 'SAME AS ABOVE', 'TBD', '.', 'NOT APPLICABLE', 'NULL')
+                     AND length(city_clean) > 1 AND length(st_clean) >= 2
+                    THEN street_clean || '|' || city_clean || '|' || st_clean || '|' || zip_clean || '|' || coalesce(nullif(country_clean, ''), 'US')
+                    ELSE NULL
+                END AS address_key
+            FROM raw_keys
+            """)
+            con.execute("""
+            CREATE OR REPLACE TEMP TABLE t_phone_inactive AS
+            SELECT phone_key, count(DISTINCT dot)::UINTEGER AS p_in
+            FROM t_inactive_keys
+            WHERE phone_key IS NOT NULL
+              AND phone_key IN (SELECT phone_key FROM t_clean_active_keys WHERE phone_key IS NOT NULL)
+            GROUP BY phone_key;
+            CREATE OR REPLACE TEMP TABLE t_email_inactive AS
+            SELECT email_key, count(DISTINCT dot)::UINTEGER AS e_in
+            FROM t_inactive_keys
+            WHERE email_key IS NOT NULL
+              AND email_key IN (SELECT email_key FROM t_clean_active_keys WHERE email_key IS NOT NULL)
+            GROUP BY email_key;
+            CREATE OR REPLACE TEMP TABLE t_address_inactive AS
+            SELECT address_key, count(DISTINCT dot)::UINTEGER AS a_in
+            FROM t_inactive_keys
+            WHERE address_key IS NOT NULL
+              AND address_key IN (SELECT address_key FROM t_clean_active_keys WHERE address_key IS NOT NULL)
+            GROUP BY address_key;
+            """)
+            inactive_out = inactive_path.replace("'", "''")
+            con.execute(f"""
+            COPY (
+                SELECT dot, name, 'I' AS status, street, city, st, zip,
+                       phone_key AS insight_phone_key,
+                       email_key AS insight_email_key,
+                       address_key AS insight_address_key
+                FROM t_inactive_keys
+                WHERE phone_key IN (SELECT phone_key FROM t_phone_inactive)
+                   OR email_key IN (SELECT email_key FROM t_email_inactive)
+                   OR address_key IN (SELECT address_key FROM t_address_inactive)
+                ORDER BY dot
+            ) TO '{inactive_out}' (FORMAT PARQUET, COMPRESSION ZSTD)
+            """)
+            inactive_rows = con.execute(f"SELECT count(*) FROM read_parquet('{inactive_out}')").fetchone()[0]
+            print(f"  [carrier_insights] inactive contact rows that share an active key: {inactive_rows:,}")
+        else:
+            print("  [carrier_insights] census CSV absent; inactive contact counts stay empty")
+            con.execute("""
+            CREATE OR REPLACE TEMP TABLE t_phone_inactive AS
+            SELECT CAST(NULL AS VARCHAR) AS phone_key, 0::UINTEGER AS p_in WHERE false;
+            CREATE OR REPLACE TEMP TABLE t_email_inactive AS
+            SELECT CAST(NULL AS VARCHAR) AS email_key, 0::UINTEGER AS e_in WHERE false;
+            CREATE OR REPLACE TEMP TABLE t_address_inactive AS
+            SELECT CAST(NULL AS VARCHAR) AS address_key, 0::UINTEGER AS a_in WHERE false;
+            """)
+
         # Step 4: Active safety metrics table
         safety_join = ""
         safety_cols = """
@@ -1094,6 +1201,19 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                 })
             return items
 
+        def attach_inactive(items, table, key_col, count_col):
+            if not items:
+                return
+            keys = ",".join("'" + sql_escape(item.get("key") or "") + "'" for item in items)
+            found = {
+                row[0]: int(row[1])
+                for row in con.execute(
+                    f"SELECT {key_col}, {count_col} FROM {table} WHERE {key_col} IN ({keys})"
+                ).fetchall()
+            }
+            for item in items:
+                item["inactiveCount"] = found.get(item.get("key"), 0)
+
         for sc in all_scopes:
             scope_st = None if sc == "ALL" else sc
             scope_dict = {}
@@ -1117,6 +1237,9 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                 item["name"] = format_phone_display(item["name"])
 
             scope_dict["emails"] = get_top_shared("email_key", "email_key", "Shared Contact Email", "Active Carriers", scope_state=scope_st)
+            attach_inactive(scope_dict["addresses"], "t_address_inactive", "address_key", "a_in")
+            attach_inactive(scope_dict["phones"], "t_phone_inactive", "phone_key", "p_in")
+            attach_inactive(scope_dict["emails"], "t_email_inactive", "email_key", "e_in")
 
             if scope_st:
                 filtered_cities = [c for c in cities_agg if c[1] == scope_st][:100]
@@ -1247,11 +1370,17 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                 b.*,
                 pc.p_cnt AS phone_carrier_count,
                 ec.e_cnt AS email_carrier_count,
-                ac.a_cnt AS address_carrier_count
+                ac.a_cnt AS address_carrier_count,
+                coalesce(pi.p_in, 0) AS phone_inactive_count,
+                coalesce(ei.e_in, 0) AS email_inactive_count,
+                coalesce(ai.a_in, 0) AS address_inactive_count
             FROM base_evaluated b
             LEFT JOIN t_phone_counts pc ON b.insight_phone_key = pc.phone_key
             LEFT JOIN t_email_counts ec ON b.insight_email_key = ec.email_key
             LEFT JOIN t_address_counts ac ON b.insight_address_key = ac.address_key
+            LEFT JOIN t_phone_inactive pi ON b.insight_phone_key = pi.phone_key
+            LEFT JOIN t_email_inactive ei ON b.insight_email_key = ei.email_key
+            LEFT JOIN t_address_inactive ai ON b.insight_address_key = ai.address_key
         ) TO '{enriched_tmp}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19);
         """
         con.execute(query_enrich)

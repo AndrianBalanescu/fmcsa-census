@@ -25,7 +25,8 @@
           Open <em>My WebKeys</em> → <em>Get a new WebKey</em> and submit the form.
         </li>
         <li>
-          Copy the key displayed on screen and paste it below.
+          Copy the key displayed on screen and paste it below, or save it on
+          <NuxtLink to="/settings" class="text-emerald-700 font-semibold hover:underline">Settings</NuxtLink>.
           <NuxtLink to="/verify" class="text-emerald-700 font-semibold hover:underline">Full guide (experimental) ↗</NuxtLink>
         </li>
       </ol>
