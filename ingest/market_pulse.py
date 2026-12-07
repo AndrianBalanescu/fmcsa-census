@@ -215,14 +215,20 @@ def _tractor_weeks(con, roadside_csv):
     rows = con.execute("""
     WITH base AS (
         SELECT
-            date_trunc('week', try_strptime(nullif(trim(insp_date), ''), '%Y%m%d'))::DATE AS week,
+            date_trunc('week', coalesce(
+                try_strptime(nullif(trim(insp_date), ''), '%Y%m%d'),
+                try_strptime(nullif(trim(insp_date), ''), '%d-%b-%y')
+            ))::DATE AS week,
             upper(trim(coalesce(unit_type_desc, ''))) AS unit_type,
             nullif(trim(driver_oos_total), '') IS NOT NULL
                 AND nullif(trim(driver_oos_total), '') <> '0' AS driver_oos,
             nullif(trim(vehicle_oos_total), '') IS NOT NULL
                 AND nullif(trim(vehicle_oos_total), '') <> '0' AS vehicle_oos
         FROM read_csv(?, header=true, all_varchar=true, ignore_errors=true)
-        WHERE try_strptime(nullif(trim(insp_date), ''), '%Y%m%d') IS NOT NULL
+        WHERE coalesce(
+            try_strptime(nullif(trim(insp_date), ''), '%Y%m%d'),
+            try_strptime(nullif(trim(insp_date), ''), '%d-%b-%y')
+        ) IS NOT NULL
     ),
     all_w AS (
         SELECT week, count(*)::INTEGER AS all_units
