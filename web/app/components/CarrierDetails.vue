@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useDeskSettings } from '~/composables/useDeskSettings'
 import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuckDB'
 import { getCarrierInspectionHistory } from '~/composables/useDuckDB'
-import { fetchCarrierFleetDNA, type CarrierFleetDNA, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
+import { fetchCarrierFleetDNA, matchInspectionUnits, type CarrierFleetDNA, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
 import type { DatasetMeta } from '~/composables/useDatasetSync'
 import { useQcMobile, createBenchmarkDiff, type QcCompareResult } from '~/composables/useQcMobile'
 import {
@@ -23,13 +24,15 @@ import CarrierField from '~/components/CarrierField.vue'
 import CarrierSection from '~/components/CarrierSection.vue'
 import CarrierOperatingStatus from '~/components/CarrierOperatingStatus.vue'
 import EntityChip from '~/components/EntityChip.vue'
+import MapsMark from '~/components/MapsMark.vue'
 import QcKeyGuide from '~/components/QcKeyGuide.vue'
 import QcLiveDiffModal from '~/components/QcLiveDiffModal.vue'
 import {
-  Building2, ExternalLink, MapPin, Phone, Mail, User, Truck,
+  Building2, ExternalLink, Phone, Mail, User, Truck,
   ShieldCheck, RefreshCw, AlertCircle, Scale, ChevronDown, ChevronUp, AlertTriangle
 } from 'lucide-vue-next'
 
+const { showInactiveFilings } = useDeskSettings()
 const props = withDefaults(defineProps<{
   carrier: CarrierSearchResult
   datasetMeta?: DatasetMeta | null
@@ -156,20 +159,6 @@ function formatInspDate(d: number): string {
   return `${s.substring(0, 4)}-${s.substring(4, 6)}-${s.substring(6, 8)}`
 }
 
-const MONTHS: Record<string, string> = {
-  JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
-  JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
-}
-
-// rbkj-cgst reports dates as DD-MON-YY (e.g. "31-OCT-24"); the docket keys on
-// YYYYMMDD. Unparseable values return '' so they can never match a docket row.
-function federalDateToYmd(raw: string): string {
-  const m = /^(\d{2})-([A-Z]{3})-(\d{2})$/.exec(raw.trim().toUpperCase())
-  const month = m ? MONTHS[m[2]!] : undefined
-  if (!m || !month) return ''
-  return `20${m[3]}${month}${m[1]}`
-}
-
 function getLevelLabel(lvl: number): string {
   switch (lvl) {
     case 1: return 'L1 Full Standard'
@@ -182,22 +171,13 @@ function getLevelLabel(lvl: number): string {
   }
 }
 
-// The docket query carries no VIN, so tractor identity is joined from the live
-// rbkj-cgst records (Fleet DNA) on inspection date + state. Multiple units on the
-// same day and state are all listed; no unit is guessed.
-const tractorIndex = computed(() => {
-  const index = new Map<string, RoadsideTractorRecord[]>()
-  for (const r of fleetDNA.value?.records ?? []) {
-    const key = `${federalDateToYmd(r.inspDate)}|${r.reportState}`
-    const bucket = index.get(key)
-    if (bucket) bucket.push(r)
-    else index.set(key, [r])
-  }
-  return index
-})
+function unitMatch(insp: InspectionRecord) {
+  return matchInspectionUnits(insp, fleetDNA.value?.records ?? [])
+}
 
 function tractorsFor(insp: InspectionRecord): RoadsideTractorRecord[] {
-  return tractorIndex.value.get(`${insp.date}|${insp.st}`) ?? []
+  const match = unitMatch(insp)
+  return match.assigned ? match.units : []
 }
 
 // Unit filter: keep only docket rows whose matched tractor matches the query.
@@ -382,7 +362,7 @@ const safetyStats = computed<SafetyStat[]>(() => {
         <!-- Physical Location & Contact -->
         <CarrierSection
           title="Location & Contact"
-          :icon="MapPin"
+          :icon="MapsMark"
           :columns="1"
           dense
         >
@@ -413,7 +393,7 @@ const safetyStats = computed<SafetyStat[]>(() => {
               class="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded cursor-pointer hover:bg-slate-200 transition"
               @click="emit('open-group', { type: 'address', key: carrier.insight_address_key })"
             >
-              <span>Shared address with {{ carrier.address_carrier_count }} active carriers ↗</span>
+              <span>Shared address with {{ carrier.address_carrier_count }} active carriers<template v-if="showInactiveFilings && carrier.address_inactive_count != null"> · {{ carrier.address_inactive_count }} inactive</template> ↗</span>
             </button>
           </div>
 
@@ -433,7 +413,7 @@ const safetyStats = computed<SafetyStat[]>(() => {
                   class="text-[9.5px] text-slate-600 bg-slate-100 border border-slate-200 px-1 py-0.2 rounded hover:bg-slate-200 cursor-pointer font-sans"
                   @click="emit('open-group', { type: 'phone', key: carrier.insight_phone_key })"
                 >
-                  {{ carrier.phone_carrier_count }} shared
+                  {{ carrier.phone_carrier_count }} shared<template v-if="showInactiveFilings && carrier.phone_inactive_count != null"> · {{ carrier.phone_inactive_count }} inactive</template>
                 </button>
               </div>
               <span v-else class="text-slate-400 italic">Not on filing</span>
@@ -453,7 +433,7 @@ const safetyStats = computed<SafetyStat[]>(() => {
                   class="text-[9.5px] text-slate-600 bg-slate-100 border border-slate-200 px-1 py-0.2 rounded hover:bg-slate-200 cursor-pointer font-sans"
                   @click="emit('open-group', { type: 'email', key: carrier.insight_email_key })"
                 >
-                  {{ carrier.email_carrier_count }} shared
+                  {{ carrier.email_carrier_count }} shared<template v-if="showInactiveFilings && carrier.email_inactive_count != null"> · {{ carrier.email_inactive_count }} inactive</template>
                 </button>
               </div>
               <span v-else class="text-slate-400 italic">Not on filing</span>
@@ -937,19 +917,19 @@ const safetyStats = computed<SafetyStat[]>(() => {
                       </span>
                     </td>
                     <td class="p-1.5 whitespace-nowrap text-[10.5px]">
-                      <template v-if="tractorsFor(insp).length">
+                      <template v-if="tractorsFor(insp).length === 1">
                         <button
                           type="button"
                           class="inline-flex items-baseline gap-1 rounded px-1 -mx-1 hover:bg-slate-100 cursor-pointer"
-                          :title="`Filter docket to VIN ${tractorsFor(insp)[0].vin}`"
-                          @click="toggleVinFilter(tractorsFor(insp)[0].vin)"
+                          :title="`Filter docket to VIN ${tractorsFor(insp)[0]!.vin}`"
+                          @click="toggleVinFilter(tractorsFor(insp)[0]!.vin)"
                         >
-                          <span class="text-slate-700">{{ tractorLabel(tractorsFor(insp)[0]) }}</span>
-                          <span class="font-mono text-[10px] text-slate-400">{{ tractorsFor(insp)[0].vin }}</span>
-                          <span v-if="tractorsFor(insp)[0].license" class="font-mono text-[10px] text-slate-500">{{ tractorsFor(insp)[0].licenseState }} {{ tractorsFor(insp)[0].license }}</span>
+                          <span class="text-slate-700">{{ tractorLabel(tractorsFor(insp)[0]!) }}</span>
+                          <span class="font-mono text-[10px] text-slate-400">{{ tractorsFor(insp)[0]!.vin }}</span>
+                          <span v-if="tractorsFor(insp)[0]!.license" class="font-mono text-[10px] text-slate-500">{{ tractorsFor(insp)[0]!.licenseState }} {{ tractorsFor(insp)[0]!.license }}</span>
                         </button>
-                        <span v-if="tractorsFor(insp).length > 1" class="text-slate-400 ml-1">+{{ tractorsFor(insp).length - 1 }}</span>
                       </template>
+                      <span v-else-if="!unitMatch(insp).assigned" class="text-slate-400">Several units this date</span>
                       <span v-else class="text-slate-300">—</span>
                     </td>
                     <td class="p-1.5 text-slate-700 max-w-[200px] truncate" :title="insp.loc || 'Roadside Patrol'">

@@ -177,7 +177,7 @@ function filingValue(change: CarrierChange, raw: string | null): string {
   padding: 3px 8px; font-size: 12px; font-weight: 650; cursor: pointer;
 }
 .brief-lanes button span { margin-left: 4px; font-variant-numeric: tabular-nums; color: #64748b; }
-.brief-lanes button.on, .brief-stats button.on, .sort-row button.on { background: #ecfdf5; border-color: #34d399; color: #065f46; }
+.brief-lanes button.on, .brief-stats button.on, .sort-row button.on { background: #ecfdf5; border-color: #008938; color: #065f46; }
 .sort-row span, .level-chip { font-size: 11px; color: #64748b; }
 .level-chip { padding: 2px 6px; border-radius: 999px; background: #f8fafc; border: 1px solid #e2e8f0; }
 .brief-lane { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; }

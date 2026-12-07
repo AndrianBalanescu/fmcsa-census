@@ -57,13 +57,15 @@ export default defineNuxtConfig({
       '/verify': { ssr: true },
       '/license': { ssr: true },
       '/status': { ssr: false },
-      '/stats': { ssr: false }
+      '/stats': { ssr: false },
+      '/teststats': { ssr: false }
     },
     prerender: {
       routes: [
         '/',
         '/status',
         '/stats',
+        '/teststats',
         '/about',
         '/sources',
         '/license',

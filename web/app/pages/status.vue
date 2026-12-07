@@ -326,7 +326,7 @@ useHead({
 .status-facts div { background: #fff; border: 1px solid #dce5eb; border-radius: 12px; padding: 10px 12px; }
 .status-facts span, .status-facts em { display: block; font-style: normal; font-size: 11px; color: #526777; }
 .status-facts strong { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 18px; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-.status-facts svg { color: #087f73; }
+.status-facts svg { color: #008938; }
 .status-block { background: #fff; border: 1px solid #dce5eb; border-radius: 14px; padding: 14px; }
 .status-block header h2 { margin: 0; font-size: 16px; letter-spacing: -0.02em; }
 .status-block header p, .status-note, .status-limit { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: #526777; }
@@ -336,7 +336,7 @@ useHead({
 .live-source { margin-top: 12px; }
 .source-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .source-title h3, .output-title strong { margin: 0; font-size: 14px; }
-.source-title code { font-size: 11px; font-weight: 700; color: #065f56; background: #e7f6f2; border-radius: 999px; padding: 1px 7px; }
+.source-title code { font-size: 11px; font-weight: 700; color: #007c38; background: #e7f6f2; border-radius: 999px; padding: 1px 7px; }
 .source-grid p, .live-source p, .output-title p { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: #3d5562; }
 .source-grid dl { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; }
 .source-grid dt { font-size: 10px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
@@ -348,7 +348,7 @@ useHead({
 .source-page { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; color: #0b5f55; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; text-decoration: none; }
 .source-page:hover { text-decoration: underline; }
 .output-title { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
-.output-title em { display: inline-block; margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: #065f56; }
+.output-title em { display: inline-block; margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: #007c38; }
 .output-title span { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: #526777; }
 .method ul { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; }
 .status-links { display: flex; gap: 14px; margin: 10px 0 0; font-size: 13px; font-weight: 700; }

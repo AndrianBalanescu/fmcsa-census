@@ -4,7 +4,7 @@ import { useHead } from '#imports'
 useHead({
   title: 'About — OhMyCarrier',
   meta: [
-    { name: 'description', content: 'Look up a carrier by DOT, MC, name, phone, email, VIN, or plate. Authority, insurance, inspections, and the snapshot date. In your browser.' }
+    { name: 'description', content: 'No software prevents the fraud for you. The leak is the person on the other end of the message. The tool is a dated public FMCSA snapshot.' }
   ]
 })
 </script>
@@ -12,11 +12,15 @@ useHead({
 <template>
   <div class="max-w-4xl mx-auto px-4 py-8 space-y-6">
     <div class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
+      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-700">The point of the project</p>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
-        The public carrier record, open in your browser.
+        No software prevents the fraud for you.
       </h1>
       <p class="text-slate-600 text-sm leading-relaxed">
-        One dated FMCSA snapshot. The company, the out-of-service order, the authority filing, the fleet, and the inspections, without sending the search to a server.
+        I started this project disgusted by the products on the market. Each one stays under review until the leak in the pipe is found. The leak is the person on the other end of the message. You match the filing, then you call the number you looked up. The driver is the one in the cab, at highway speed, with the freight behind him. The office holds the email. He holds the truck, and he is the one who cannot buy diesel when a wrong report freezes the week.
+      </p>
+      <p class="text-slate-600 text-sm leading-relaxed">
+        The tool under that is one dated FMCSA snapshot, open in your browser: the company, the out-of-service order, the authority filing, the fleet, and the inspections.
       </p>
       <div>
         <NuxtLink to="/" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition">
@@ -29,7 +33,7 @@ useHead({
     <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-3">
       <h2 class="text-lg font-bold text-slate-900">Why this exists</h2>
       <p class="text-slate-600 text-sm leading-relaxed">
-        A dispatcher has a phone number and half a minute. OhMyCarrier opens that company's public record: who filed it, whether an out-of-service order is on the snapshot, what authority is on file, and what changed since the previous extract. A blank safety rating stays Unrated.
+        A dispatcher has a phone number and half a minute. The page opens that company's public record: who filed it, whether an out-of-service order is on the snapshot, what authority is on file, and what changed since the previous extract. A blank safety rating stays Unrated. The record is the filing. The person still makes the call.
       </p>
     </div>
 

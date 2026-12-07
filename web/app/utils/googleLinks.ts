@@ -114,11 +114,13 @@ export function googleImagesSearchUrl(
   const terms: string[] = []
   for (const v of [make, model]) {
     const p = normalizePart(v)
-    if (p !== null && !IMAGE_LABEL_PLACEHOLDERS.has(p.toLowerCase())) {
+    // "Series BD49" is an unmapped VIN fragment, not a model name.
+    if (p !== null && !IMAGE_LABEL_PLACEHOLDERS.has(p.toLowerCase()) && !/^series\s+[a-z0-9]+$/i.test(p)) {
       terms.push(p)
     }
   }
   if (terms.length === 0) return null
+  if (terms.length === 1) terms.push('truck')
   const params = new URLSearchParams()
   params.set('q', terms.join(' '))
   params.set('udm', '2')

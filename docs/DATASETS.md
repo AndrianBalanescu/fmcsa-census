@@ -19,7 +19,8 @@ The links below identify Socrata datasets, not fixed daily snapshots. Rows and m
 | `oos_orders` | [data.transportation.gov/d/p2mt-9ige](https://data.transportation.gov/d/p2mt-9ige) | OOS orders and rescind history |
 | `revocations` | [data.transportation.gov/d/wb4f-neki](https://data.transportation.gov/d/wb4f-neki) | Motus suspension-history row counts |
 | `roadside_units` | [data.transportation.gov/d/rbkj-cgst](https://data.transportation.gov/d/rbkj-cgst) | Recorded VIN/plate observations |
-| `insurance` | [data.transportation.gov/d/c5y8-a4uz](https://data.transportation.gov/d/c5y8-a4uz) | Motus BMC-84/85 filings |
+| `insurance` | [data.transportation.gov/d/c5y8-a4uz](https://data.transportation.gov/d/c5y8-a4uz) | Motus insurance form rows. The profile counts every form. `broker_bonds.parquet` keeps BMC-84/85. |
+| `authority_history` | [data.transportation.gov/d/9mw4-x3tu](https://data.transportation.gov/d/9mw4-x3tu) | Live AuthHist read when a record opens. Not one of the seven browser files. |
 
 ## Seven Parquet outputs
 
@@ -33,7 +34,9 @@ The links below identify Socrata datasets, not fixed daily snapshots. Rows and m
 | `broker_bonds.parquet` | `build_broker_bonds` | BMC-84/85 policy records and effective dates |
 | `vin_plate_index.parquet` | `build_vin_plate_index` | Normalized VIN/plate, DOT and inspection references |
 
-`meta.json` supplies version, generation time, file hashes, byte sizes and row counts. Read a release's actual schema for its columns/types; the manifest's `derived_fields` is only a subset. Other outputs include change-feed metadata, scoped stats, inspection analytics, truck analytics and fuel/footer JSONs; see the publication inventory in OPERATIONS.
+`inactive_contacts.parquet` is written beside those seven when `census_raw.csv` is present. It keeps status I identity rows whose phone, email, or address key also appears on an active registration. The Hostinger harvest copies it when the file is there. It is not one of the seven required downloads. A browser asks for it only after the local setting for inactive filings is on and a shared key is opened.
+
+`meta.json` supplies version, generation time, file hashes, byte sizes and row counts. Read a release's actual schema for its columns/types; the manifest's `derived_fields` is only a subset. Other outputs include change-feed metadata, scoped stats, inspection analytics, the weekly outcome file `market_weeks.json` (history weeks plus optional `crash_weeks` and `tractor_weeks` when raw crash / roadside unit CSVs are present), the snapshot ledger `market_snapshots.json`, truck analytics and fuel/footer JSONs; see the publication inventory in OPERATIONS.
 
 Inspect a generated schema from the repository root:
 

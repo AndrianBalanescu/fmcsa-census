@@ -1,6 +1,14 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { siteUrl } from './useSiteUrl'
+import {
+  missingPredicateColumns,
+  predicateCacheKey,
+  predicateUsesSafety,
+  type CarrierPredicate,
+  type SortKey
+} from './useCarrierFilters'
 import { resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
+import { HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
 
 let db: DuckDB.AsyncDuckDB | null = null
 let conn: DuckDB.AsyncDuckDBConnection | null = null
@@ -87,6 +95,9 @@ export interface CarrierSearchResult {
   intrastate_drivers: number | null
   mcs150_date: string | null
   add_date: string | null
+  /** MCS-150 reported miles for mcs150_mileage_year. Null when the snapshot has no column or the filing left it blank. Not an odometer. */
+  mcs150_mileage: number | null
+  mcs150_mileage_year: string | null
   op_type: string | null
   safety_rating: string | null
   safety_rating_date: string | null
@@ -97,6 +108,12 @@ export interface CarrierSearchResult {
   common_auth: string | null
   contract_auth: string | null
   broker_auth: string | null
+  /** 6eyk-hxee checkboxes on the one authority row kept for this DOT. Y/N, or null when absent. */
+  property_chk: string | null
+  passenger_chk: string | null
+  hhg_chk: string | null
+  private_auth_chk: string | null
+  enterprise_chk: string | null
   bipd_on_file: string | null
   bipd_required: string | null
   bipd_required_amount: number | null
@@ -112,6 +129,10 @@ export interface CarrierSearchResult {
   oos_reason: string | null
   oos_rescinded_date: string | null
   auth_revocations: number
+  /** Motus c5y8-a4uz form rows for this DOT. Null when that column is not in the snapshot. */
+  insurance_filings: number | null
+  /** True when this row was read from the live census because the snapshot had no exact DOT or MC hit. */
+  live_census?: boolean
   driver_oos: number
   vehicle_oos: number
   hazmat_oos: number
@@ -129,16 +150,26 @@ export interface CarrierSearchResult {
   nat_avg_year: string | null
   insp_total: number
   viol_total: number
+  /** Null when this snapshot's safety file has no category violation column. */
+  driver_viol_total: number | null
+  vehicle_viol_total: number | null
+  hazmat_viol_total: number | null
   crash_total: number
   crash_fatal: number
   crash_injury: number
   crash_tow: number
+  /** Crash-file rows older than the 731-day window. Null when the snapshot has no column. */
+  crash_older: number | null
   last_crash_date: string | null
   last_insp_date: string | null
   // Build-time insights; absent safely when browsing an older dataset release.
   phone_carrier_count: number | null
   email_carrier_count: number | null
   address_carrier_count: number | null
+  /** Census status I filings on the same key. Null when this snapshot did not compute them. */
+  phone_inactive_count: number | null
+  email_inactive_count: number | null
+  address_inactive_count: number | null
   insight_phone_key: string | null
   insight_email_key: string | null
   insight_address_key: string | null
@@ -157,6 +188,10 @@ export interface InspectionRecord {
   v_oos: number
   dur_min: number | null
   gcvw: number | null
+  /** Present when the history artifact carries `report_no`. */
+  report: string | null
+  /** Recorded shipper text on that report, when the artifact carries it. */
+  shipper: string | null
 }
 
 export interface BrokerBondRecord {
@@ -167,6 +202,53 @@ export interface BrokerBondRecord {
   policyNo: string | null
   effectiveDate: string | null
   cancelDate: string | null
+}
+
+export interface InsuranceFilingRow {
+  docket: string
+  formCode: string
+  typeCode: string
+  classCode: string
+  company: string
+  policyNo: string | null
+  effectiveDate: string | null
+  maxCoverage: string | null
+  underlyingLimit: string | null
+  posted: string | null
+}
+
+function ymd(raw: string | null | undefined): string | null {
+  const text = String(raw || '').trim()
+  if (!text) return null
+  return /^\d{8}$/.test(text) ? `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}` : text
+}
+
+/** Live Motus rows for one USDOT. c5y8-a4uz is active and pending forms. It has no cancellation date. */
+export async function getInsuranceFilings(dot: number): Promise<InsuranceFilingRow[]> {
+  const clean = Math.floor(dot)
+  if (!Number.isSafeInteger(clean) || clean <= 0) return []
+  const padded = String(clean).padStart(8, '0')
+  const url = `https://data.transportation.gov/resource/c5y8-a4uz.json?${new URLSearchParams({
+    '$where': `usdot_number='${clean}' OR usdot_number='${padded}'`,
+    '$order': 'effective_date DESC',
+    '$limit': '200'
+  })}`
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+  if (!res.ok) throw new Error(`Insurance file HTTP ${res.status}`)
+  const rows = await res.json()
+  if (!Array.isArray(rows)) return []
+  return rows.map((row: Record<string, string>) => ({
+    docket: String(row.docket_number || ''),
+    formCode: String(row.ins_form_code || ''),
+    typeCode: String(row.ins_type_code || ''),
+    classCode: String(row.ins_class_code || ''),
+    company: String(row.insurance_company_name || ''),
+    policyNo: row.policy_no ? String(row.policy_no) : null,
+    effectiveDate: ymd(row.effective_date),
+    maxCoverage: row.max_cov_amount ? String(row.max_cov_amount) : null,
+    underlyingLimit: row.underl_lim_amount ? String(row.underl_lim_amount) : null,
+    posted: ymd(row.trans_date)
+  }))
 }
 
 export async function getBrokerBondInfo(dotNumber: number): Promise<BrokerBondRecord | null> {
@@ -248,6 +330,23 @@ export function normalizeShipperName(raw: string): string {
   return s
 }
 
+/** Legal name on the census profile for each USDOT that is in the file. */
+export async function lookupCarrierNames(dots: number[]): Promise<Map<number, string>> {
+  const unique = [...new Set(dots.filter(n => Number.isSafeInteger(n) && n > 0))].slice(0, 100)
+  const names = new Map<number, string>()
+  if (!unique.length) return names
+  const { db, conn } = await getDuckDB()
+  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+  const sql = `SELECT dot::BIGINT AS dot, name FROM '${detailsUrl}' WHERE dot IN (${unique.join(',')})`
+  const rows = (await conn.query(sql)).toArray()
+  for (const row of rows) {
+    const dot = Number(row.dot)
+    const name = String(row.name || '').trim()
+    if (dot && name) names.set(dot, name)
+  }
+  return names
+}
+
 export async function getCarrierShippers(dotNumber: number, limit = 20): Promise<CarrierShipperRecord[]> {
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return []
@@ -257,7 +356,8 @@ export async function getCarrierShippers(dotNumber: number, limit = 20): Promise
   const shippersSource = `'${shippersUrl}'`
 
   try {
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)))
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
+    const fetchCap = Math.min(400, Math.max(safeLimit * 2, 40))
     const sql = `
       SELECT 
         dot::BIGINT as dot,
@@ -267,7 +367,7 @@ export async function getCarrierShippers(dotNumber: number, limit = 20): Promise
       FROM ${shippersSource}
       WHERE dot = ${cleanDot}
       ORDER BY loads DESC, last_date DESC
-      LIMIT 150
+      LIMIT ${fetchCap}
     `
     const res = await conn.query(sql)
     const rawRows = res.toArray().map((r: any) => ({
@@ -302,6 +402,36 @@ export async function getCarrierShippers(dotNumber: number, limit = 20): Promise
   } catch (err) {
     console.warn(`Could not query shipper network for DOT ${cleanDot}:`, err)
     return []
+  }
+}
+
+/** Recorded shipper text for one USDOT. This reads the artifact, not the ranked head. */
+export async function searchCarrierShippers(dotNumber: number, query: string, limit = 40): Promise<CarrierShipperRecord[]> {
+  const cleanDot = Math.floor(Number(dotNumber))
+  const needle = String(query || '').trim().toUpperCase().replace(/[%_]/g, '').replace(/'/g, "''")
+  if (!cleanDot || cleanDot <= 0 || needle.length < 2) return []
+
+  const { db, conn } = await getDuckDB()
+  const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
+  const safeLimit = Math.max(1, Math.min(80, Math.floor(limit)))
+  try {
+    const sql = `
+      SELECT dot::BIGINT as dot, shipper, loads::INTEGER as loads, last_date::INTEGER as last_date
+      FROM '${shippersUrl}'
+      WHERE dot = ${cleanDot} AND shipper ILIKE '%${needle}%'
+      ORDER BY loads DESC, last_date DESC
+      LIMIT ${safeLimit}
+    `
+    const res = await conn.query(sql)
+    return res.toArray().map((r: any) => ({
+      dot: Number(r.dot),
+      shipper: normalizeShipperName(String(r.shipper || '')),
+      loads: Number(r.loads || 0),
+      lastDate: Number(r.last_date || 0)
+    })).filter(row => row.shipper.length >= 2)
+  } catch (err) {
+    console.warn(`Could not search shipper names for DOT ${cleanDot}:`, err)
+    throw err
   }
 }
 
@@ -500,7 +630,9 @@ function mapInspectionRow(r: any): InspectionRecord {
     d_oos: Number(r.d_oos || 0),
     v_oos: Number(r.v_oos || 0),
     dur_min: r.dur_min !== null ? Number(r.dur_min) : null,
-    gcvw: r.gcvw !== null ? Number(r.gcvw) : null
+    gcvw: r.gcvw !== null ? Number(r.gcvw) : null,
+    report: r.report_no ? String(r.report_no) : null,
+    shipper: r.shipper ? String(r.shipper) : null
   }
 }
 
@@ -519,28 +651,799 @@ const INSPECTION_HISTORY_COLUMNS = `
   gcvw::INTEGER as gcvw
 `
 
+async function inspectionHistorySql(conn: any, historyUrl: string, where: string, order: string, limit?: number): Promise<string> {
+  const cols = await availableColumns(conn, historyUrl)
+  const from = historyUrl.startsWith('omc_cache_') ? `'${historyUrl}'` : `'${historyUrl}'`
+  const tail = limit ? ` LIMIT ${limit}` : ''
+  return `
+    SELECT ${INSPECTION_HISTORY_COLUMNS},
+      ${colExpr('', cols, 'report_no')},
+      ${colExpr('', cols, 'shipper')}
+    FROM ${from}
+    ${where}
+    ${order}${tail}
+  `
+}
+
 export async function getCarrierInspectionHistory(dotNumber: number, limit = 50): Promise<InspectionRecord[]> {
+  return queryCarrierInspections(dotNumber, limit)
+}
+
+/** History rows for one USDOT whose date is inside an inclusive YYYYMMDD span. */
+export async function getCarrierInspectionsBetween(dotNumber: number, start: number, end: number, limit = 200): Promise<InspectionRecord[]> {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 19000101 || end > 21001231 || start > end) return []
+  return queryCarrierInspections(dotNumber, limit, `AND date >= ${start} AND date <= ${end}`)
+}
+
+async function queryCarrierInspections(dotNumber: number, limit: number, extraWhere = ''): Promise<InspectionRecord[]> {
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return []
 
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const historySource = `'${historyUrl}'`
 
   try {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
-    const sql = `
-      SELECT ${INSPECTION_HISTORY_COLUMNS}
-      FROM ${historySource}
-      WHERE dot = ${cleanDot}
-      ORDER BY date DESC
-      LIMIT ${safeLimit}
-    `
+    const sql = await inspectionHistorySql(conn, historyUrl, `WHERE dot = ${cleanDot} ${extraWhere}`, 'ORDER BY date DESC', safeLimit)
     const res = await conn.query(sql)
     return res.toArray().map(mapInspectionRow)
   } catch (err) {
     console.warn(`Could not query inspection history for DOT ${cleanDot}:`, err)
     return []
+  }
+}
+
+export interface HistoryRunSpan {
+  start: number
+  end: number
+}
+
+export interface HistoryOosRun {
+  count: number
+  span: HistoryRunSpan | null
+}
+
+export interface HistoryRunLengths {
+  clean: number
+  violations: number
+  /** First and last inspection dates of the longest clean run. Null when that run has no dates. */
+  cleanSpan: HistoryRunSpan | null
+  /** First and last inspection dates of the longest violation run. Null when that run has no dates. */
+  violationSpan: HistoryRunSpan | null
+  /** Longest run of rows whose vehicle OOS total is blank or zero, and the longest run above zero. */
+  vehicleClear: HistoryOosRun
+  vehicleOos: HistoryOosRun
+  /** Longest run of rows whose driver OOS total is blank or zero, and the longest run above zero. */
+  driverClear: HistoryOosRun
+  driverOos: HistoryOosRun
+  /** Rows from the newest inspection with a blank or zero vehicle OOS total, until one is above zero. */
+  vehicleClearNow: number
+  /** Rows from the newest inspection with a blank or zero driver OOS total, until one is above zero. */
+  driverClearNow: number
+}
+
+function historyYmd(value: unknown): number | null {
+  if (value == null || value === '') return null
+  const n = typeof value === 'bigint' ? Number(value) : Number(value)
+  if (!Number.isInteger(n) || n < 19000101 || n > 21001231) return null
+  return n
+}
+
+function historySpan(count: number, start: unknown, end: unknown): HistoryRunSpan | null {
+  const a = historyYmd(start)
+  const b = historyYmd(end)
+  if (count <= 0 || a == null || b == null) return null
+  return a <= b ? { start: a, end: b } : { start: b, end: a }
+}
+
+function historyOosRun(count: number, start: unknown, end: unknown): HistoryOosRun {
+  return { count, span: historySpan(count, start, end) }
+}
+
+/** Longest runs in the history file for one USDOT.
+ *  Clean and violation runs keep the violation-total rule used by the stats boards.
+ *  Vehicle and driver runs follow the OOS totals: a blank count is zero, matching the green bar.
+ *  A day with no inspection is not a row. When several runs share a length, the one whose last
+ *  inspection is latest is kept, then the one whose first inspection is latest.
+ *  Null means the query failed. */
+export async function getHistoryRunLengths(dotNumber: number): Promise<HistoryRunLengths | null> {
+  const cleanDot = Math.floor(Number(dotNumber))
+  if (!cleanDot || cleanDot <= 0) return null
+  const { db, conn } = await getDuckDB()
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const historySource = `'${historyUrl.replace(/'/g, "''")}'`
+  try {
+    const sql = `
+      WITH ordered AS (
+        SELECT date::INTEGER AS date,
+          row_number() OVER (ORDER BY date, st, lvl, fac, loc) AS n,
+          (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
+            AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean,
+          (viol IS NOT NULL AND viol > 0) AS marked,
+          (coalesce(v_oos, 0) > 0) AS vehicle_oos,
+          (coalesce(d_oos, 0) > 0) AS driver_oos
+        FROM ${historySource}
+        WHERE dot = ${cleanDot}
+      ),
+      tagged AS (
+        SELECT date, n, 'clean' AS kind FROM ordered WHERE clean
+        UNION ALL SELECT date, n, 'viol' FROM ordered WHERE marked
+        UNION ALL SELECT date, n, 'vclear' FROM ordered WHERE NOT vehicle_oos
+        UNION ALL SELECT date, n, 'voos' FROM ordered WHERE vehicle_oos
+        UNION ALL SELECT date, n, 'dclear' FROM ordered WHERE NOT driver_oos
+        UNION ALL SELECT date, n, 'doos' FROM ordered WHERE driver_oos
+      ),
+      best AS (
+        SELECT kind, cnt, start_date, end_date
+        FROM (
+          SELECT kind, cnt, start_date, end_date,
+            row_number() OVER (PARTITION BY kind ORDER BY cnt DESC, end_date DESC, start_date DESC) AS rk
+          FROM (
+            SELECT kind, count(*)::INTEGER AS cnt,
+              min(date)::INTEGER AS start_date, max(date)::INTEGER AS end_date
+            FROM (
+              SELECT date, kind, n - row_number() OVER (PARTITION BY kind ORDER BY n) AS grp
+              FROM tagged
+            )
+            GROUP BY kind, grp
+          )
+        )
+        WHERE rk = 1
+      )
+      SELECT
+        coalesce((SELECT cnt FROM best WHERE kind = 'clean'), 0)::INTEGER AS clean,
+        (SELECT start_date FROM best WHERE kind = 'clean') AS clean_start,
+        (SELECT end_date FROM best WHERE kind = 'clean') AS clean_end,
+        coalesce((SELECT cnt FROM best WHERE kind = 'viol'), 0)::INTEGER AS violations,
+        (SELECT start_date FROM best WHERE kind = 'viol') AS viol_start,
+        (SELECT end_date FROM best WHERE kind = 'viol') AS viol_end,
+        coalesce((SELECT cnt FROM best WHERE kind = 'vclear'), 0)::INTEGER AS vclear,
+        (SELECT start_date FROM best WHERE kind = 'vclear') AS vclear_start,
+        (SELECT end_date FROM best WHERE kind = 'vclear') AS vclear_end,
+        coalesce((SELECT cnt FROM best WHERE kind = 'voos'), 0)::INTEGER AS voos,
+        (SELECT start_date FROM best WHERE kind = 'voos') AS voos_start,
+        (SELECT end_date FROM best WHERE kind = 'voos') AS voos_end,
+        coalesce((SELECT cnt FROM best WHERE kind = 'dclear'), 0)::INTEGER AS dclear,
+        (SELECT start_date FROM best WHERE kind = 'dclear') AS dclear_start,
+        (SELECT end_date FROM best WHERE kind = 'dclear') AS dclear_end,
+        coalesce((SELECT cnt FROM best WHERE kind = 'doos'), 0)::INTEGER AS doos,
+        (SELECT start_date FROM best WHERE kind = 'doos') AS doos_start,
+        (SELECT end_date FROM best WHERE kind = 'doos') AS doos_end
+    `
+    const res = await conn.query(sql)
+    const row = res.toArray()[0] as Record<string, unknown> | undefined
+    const clean = Number(row?.clean || 0)
+    const violations = Number(row?.violations || 0)
+    const vehicleClearCount = Number(row?.vclear || 0)
+    const vehicleOosCount = Number(row?.voos || 0)
+    const driverClearCount = Number(row?.dclear || 0)
+    const driverOosCount = Number(row?.doos || 0)
+    const nowSql = `
+      WITH ordered AS (
+        SELECT row_number() OVER (ORDER BY date DESC, st, lvl, fac, loc) AS n,
+          (coalesce(v_oos, 0) > 0) AS vehicle_oos,
+          (coalesce(d_oos, 0) > 0) AS driver_oos
+        FROM ${historySource}
+        WHERE dot = ${cleanDot}
+      )
+      SELECT
+        (SELECT count(*)::INTEGER FROM ordered
+          WHERE NOT vehicle_oos AND n < coalesce((SELECT min(n) FROM ordered WHERE vehicle_oos), 2147483647)) AS vclear_now,
+        (SELECT count(*)::INTEGER FROM ordered
+          WHERE NOT driver_oos AND n < coalesce((SELECT min(n) FROM ordered WHERE driver_oos), 2147483647)) AS dclear_now
+    `
+    const now = (await conn.query(nowSql)).toArray()[0] as { vclear_now?: number; dclear_now?: number } | undefined
+    return {
+      clean,
+      violations,
+      cleanSpan: historySpan(clean, row?.clean_start, row?.clean_end),
+      violationSpan: historySpan(violations, row?.viol_start, row?.viol_end),
+      vehicleClear: historyOosRun(vehicleClearCount, row?.vclear_start, row?.vclear_end),
+      vehicleOos: historyOosRun(vehicleOosCount, row?.voos_start, row?.voos_end),
+      driverClear: historyOosRun(driverClearCount, row?.dclear_start, row?.dclear_end),
+      driverOos: historyOosRun(driverOosCount, row?.doos_start, row?.doos_end),
+      vehicleClearNow: Number(now?.vclear_now || 0),
+      driverClearNow: Number(now?.dclear_now || 0),
+    }
+  } catch (err) {
+    console.warn(`Could not count inspection runs for DOT ${cleanDot}:`, err)
+    return null
+  }
+}
+
+/** Consecutive clean inspections from the newest row in inspections_history.
+ *  Clean means viol, oos, driver OOS, and vehicle OOS are all present and all zero.
+ *  A blank count stops the run. Null return means the query failed, not a streak of zero. */
+export async function getCurrentCleanStreak(dotNumber: number): Promise<number | null> {
+  const cleanDot = Math.floor(Number(dotNumber))
+  if (!cleanDot || cleanDot <= 0) return null
+  const { db, conn } = await getDuckDB()
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const historySource = `'${historyUrl.replace(/'/g, "''")}'`
+  try {
+    const sql = `
+      WITH ordered AS (
+        SELECT row_number() OVER (ORDER BY date DESC, st, lvl, fac, loc) AS n,
+          (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
+            AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean
+        FROM ${historySource}
+        WHERE dot = ${cleanDot}
+      )
+      SELECT count(*)::INTEGER AS streak
+      FROM ordered
+      WHERE clean
+        AND n < coalesce((SELECT min(n) FROM ordered WHERE NOT clean), 2147483647)
+    `
+    const res = await conn.query(sql)
+    const row = res.toArray()[0] as { streak?: number } | undefined
+    return row ? Number(row.streak) : 0
+  } catch (err) {
+    console.warn(`Could not count the clean inspection run for DOT ${cleanDot}:`, err)
+    return null
+  }
+}
+
+/** Longest run of consecutive clean inspections in the history file.
+ *  Same clean rule as getCurrentCleanStreak. Order is date, then the row keys.
+ *  Null means the query failed. Zero means no clean row. */
+export async function getBestCleanStreak(dotNumber: number): Promise<number | null> {
+  const cleanDot = Math.floor(Number(dotNumber))
+  if (!cleanDot || cleanDot <= 0) return null
+  const { db, conn } = await getDuckDB()
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const historySource = `'${historyUrl.replace(/'/g, "''")}'`
+  try {
+    const sql = `
+      WITH ordered AS (
+        SELECT row_number() OVER (ORDER BY date, st, lvl, fac, loc) AS n,
+          (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
+            AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean
+        FROM ${historySource}
+        WHERE dot = ${cleanDot}
+      ),
+      islands AS (
+        SELECT n - row_number() OVER (ORDER BY n) AS grp
+        FROM ordered
+        WHERE clean
+      )
+      SELECT coalesce(max(cnt), 0)::INTEGER AS streak
+      FROM (SELECT count(*)::INTEGER AS cnt FROM islands GROUP BY grp)
+    `
+    const res = await conn.query(sql)
+    const row = res.toArray()[0] as { streak?: number } | undefined
+    return row ? Number(row.streak) : 0
+  } catch (err) {
+    console.warn(`Could not count the longest clean inspection run for DOT ${cleanDot}:`, err)
+    return null
+  }
+}
+
+/** Pooled OOS rates for the safety file the page opened.
+ *  All out-of-service results of that kind divided by all inspections of that kind.
+ *  This is not the 2009-2010 constant stored on each row. Null means the query failed. */
+export interface SnapshotOosMarket {
+  vehicleRate: number | null
+  vehicleInsp: number
+  driverRate: number | null
+  driverInsp: number
+  hazmatRate: number | null
+  hazmatInsp: number
+  inspTotal: number
+  crashTotal: number
+}
+
+/** The 100 companies with the most crashes, and the 100 with the most violations.
+ *  Green is a whole-market score above zero. Holy is that score past HOLY_COW_POINTS.
+ *  A company with one empty inspection row has no whole-market score.
+ *  This is not a safety rating. Null means the query failed. */
+export interface HeavyCountGreens {
+  leaders: number
+  crashGreen: number
+  crashHoly: number
+  violGreen: number
+  violHoly: number
+}
+
+let snapshotOosMarket: Promise<SnapshotOosMarket | null> | null = null
+
+export function getSnapshotOosMarket(): Promise<SnapshotOosMarket | null> {
+  if (!snapshotOosMarket) {
+    snapshotOosMarket = loadSnapshotOosMarket().catch((err) => {
+      snapshotOosMarket = null
+      console.warn('Could not pool the snapshot OOS rates:', err)
+      return null
+    })
+  }
+  return snapshotOosMarket
+}
+
+let heavyCountGreens: Promise<HeavyCountGreens | null> | null = null
+
+export function getHeavyCountGreens(): Promise<HeavyCountGreens | null> {
+  if (!heavyCountGreens) {
+    heavyCountGreens = loadHeavyCountGreens().catch((err) => {
+      heavyCountGreens = null
+      console.warn('Could not count green scores among the heaviest crash and violation counts:', err)
+      return null
+    })
+  }
+  return heavyCountGreens
+}
+
+async function loadHeavyCountGreens(): Promise<HeavyCountGreens> {
+  const { db, conn } = await getDuckDB()
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  const source = `'${safetyUrl.replace(/'/g, "''")}'`
+  const vehicle = filePointSql('vehicle_oos', 'vehicle_insp', 'vehicle_oos_rate', 'pool.vehicle_rate')
+  const driver = filePointSql('driver_oos', 'driver_insp', 'driver_oos_rate', 'pool.driver_rate')
+  const res = await conn.query(`
+    WITH pool AS (
+      SELECT
+        100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
+        100.0 * sum(driver_oos) FILTER (WHERE driver_insp > 0) / nullif(sum(driver_insp) FILTER (WHERE driver_insp > 0), 0) AS driver_rate
+      FROM ${source}
+    ), scored AS (
+      SELECT crash_total, viol_total, dot_number,
+        CASE WHEN (${vehicle}) IS NULL OR (${driver}) IS NULL THEN NULL
+             ELSE round(((${vehicle}) + (${driver})) / 2, 1) END AS mean_pts
+      FROM ${source}
+      CROSS JOIN pool
+    ), ranked AS (
+      SELECT mean_pts,
+        row_number() OVER (ORDER BY crash_total DESC, dot_number ASC) AS crash_rank,
+        row_number() OVER (ORDER BY viol_total DESC, dot_number ASC) AS viol_rank
+      FROM scored
+    )
+    SELECT
+      count(*) FILTER (WHERE crash_rank <= ${HEAVY_COUNT_LEADERS} AND mean_pts > 0)::INTEGER AS crash_green,
+      count(*) FILTER (WHERE crash_rank <= ${HEAVY_COUNT_LEADERS} AND mean_pts > ${HOLY_COW_POINTS})::INTEGER AS crash_holy,
+      count(*) FILTER (WHERE viol_rank <= ${HEAVY_COUNT_LEADERS} AND mean_pts > 0)::INTEGER AS viol_green,
+      count(*) FILTER (WHERE viol_rank <= ${HEAVY_COUNT_LEADERS} AND mean_pts > ${HOLY_COW_POINTS})::INTEGER AS viol_holy
+    FROM ranked
+  `)
+  const row = res.toArray()[0] as {
+    crash_green?: number
+    crash_holy?: number
+    viol_green?: number
+    viol_holy?: number
+  } | undefined
+  return {
+    leaders: HEAVY_COUNT_LEADERS,
+    crashGreen: Number(row?.crash_green || 0),
+    crashHoly: Number(row?.crash_holy || 0),
+    violGreen: Number(row?.viol_green || 0),
+    violHoly: Number(row?.viol_holy || 0),
+  }
+}
+
+async function loadSnapshotOosMarket(): Promise<SnapshotOosMarket> {
+  const { db, conn } = await getDuckDB()
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  const source = `'${safetyUrl.replace(/'/g, "''")}'`
+  const sql = `
+    SELECT
+      sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0)::DOUBLE AS vehicle_oos,
+      sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0)::DOUBLE AS vehicle_insp,
+      sum(driver_oos) FILTER (WHERE driver_insp > 0)::DOUBLE AS driver_oos,
+      sum(driver_insp) FILTER (WHERE driver_insp > 0)::DOUBLE AS driver_insp,
+      sum(hazmat_oos) FILTER (WHERE hazmat_insp > 0)::DOUBLE AS hazmat_oos,
+      sum(hazmat_insp) FILTER (WHERE hazmat_insp > 0)::DOUBLE AS hazmat_insp,
+      sum(insp_total)::DOUBLE AS insp_total,
+      sum(crash_total)::DOUBLE AS crash_total
+    FROM ${source}
+  `
+  const res = await conn.query(sql)
+  const row = res.toArray()[0] as {
+    vehicle_oos?: number
+    vehicle_insp?: number
+    driver_oos?: number
+    driver_insp?: number
+    hazmat_oos?: number
+    hazmat_insp?: number
+    insp_total?: number
+    crash_total?: number
+  } | undefined
+  const vehicleInsp = Number(row?.vehicle_insp || 0)
+  const driverInsp = Number(row?.driver_insp || 0)
+  const hazmatInsp = Number(row?.hazmat_insp || 0)
+  return {
+    vehicleRate: vehicleInsp > 0 ? (Number(row?.vehicle_oos || 0) / vehicleInsp) * 100 : null,
+    vehicleInsp,
+    driverRate: driverInsp > 0 ? (Number(row?.driver_oos || 0) / driverInsp) * 100 : null,
+    driverInsp,
+    hazmatRate: hazmatInsp > 0 ? (Number(row?.hazmat_oos || 0) / hazmatInsp) * 100 : null,
+    hazmatInsp,
+    inspTotal: Number(row?.insp_total || 0),
+    crashTotal: Number(row?.crash_total || 0),
+  }
+}
+
+export interface StreakBoardRow {
+  rank: number
+  dot: number
+  name: string
+  subtext: string
+  value: number
+  metricLabel: string
+  st: string
+}
+
+/** One scan of the history file, kept for the session. Kinds are the longest run per USDOT. */
+let runTableTask: Promise<boolean> | null = null
+let runTableReady = false
+const runReadyListeners = new Set<() => void>()
+
+export function historyRunsReady(): boolean {
+  return runTableReady
+}
+
+/** Fires immediately when the run table is already built, otherwise when that scan finishes. */
+export function whenHistoryRunsReady(fn: () => void): () => void {
+  if (runTableReady) fn()
+  else runReadyListeners.add(fn)
+  return () => { runReadyListeners.delete(fn) }
+}
+
+async function buildRunTable(): Promise<boolean> {
+  const { db, conn } = await getDuckDB()
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const history = `'${historyUrl.replace(/'/g, "''")}'`
+  await conn.query(`
+    CREATE OR REPLACE TEMP TABLE run_best AS
+    WITH ordered AS (
+      SELECT dot,
+        row_number() OVER (PARTITION BY dot ORDER BY date, st, lvl, fac, loc) AS n,
+        (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
+          AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean,
+        (viol IS NOT NULL AND viol > 0) AS has_viol,
+        (coalesce(v_oos, 0) = 0) AS vclear,
+        (coalesce(d_oos, 0) = 0) AS dclear
+      FROM ${history}
+    ),
+    tagged AS (
+      SELECT dot, 'clean' AS kind, n - row_number() OVER (PARTITION BY dot ORDER BY n) AS grp FROM ordered WHERE clean
+      UNION ALL
+      SELECT dot, 'violation', n - row_number() OVER (PARTITION BY dot ORDER BY n) FROM ordered WHERE has_viol
+      UNION ALL
+      SELECT dot, 'vclear', n - row_number() OVER (PARTITION BY dot ORDER BY n) FROM ordered WHERE vclear
+      UNION ALL
+      SELECT dot, 'dclear', n - row_number() OVER (PARTITION BY dot ORDER BY n) FROM ordered WHERE dclear
+    )
+    SELECT dot, kind, max(cnt)::INTEGER AS streak FROM (
+      SELECT dot, kind, count(*)::INTEGER AS cnt FROM tagged GROUP BY dot, kind, grp
+    ) GROUP BY dot, kind
+  `)
+  runTableReady = true
+  for (const fn of runReadyListeners) fn()
+  runReadyListeners.clear()
+  return true
+}
+
+/** Builds the per-USDOT run table once. Later place lookups read that table. */
+export function ensureHistoryRuns(): Promise<boolean> {
+  if (!runTableTask) {
+    runTableTask = buildRunTable().catch((err) => {
+      runTableTask = null
+      runTableReady = false
+      console.warn('Could not rank inspection runs:', err)
+      return false
+    })
+  }
+  return runTableTask
+}
+
+export interface RunPlace {
+  place: number
+  carriers: number
+}
+
+/** Place of this USDOT's longest clear run. Place 1 is the longest run in the history file.
+ *  Null means the table is not ready, the query failed, or this USDOT has no such run. */
+export async function getClearRunPlace(dotNumber: number, kind: 'vclear' | 'dclear'): Promise<RunPlace | null> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return null
+  if (!await ensureHistoryRuns()) return null
+  const { conn } = await getDuckDB()
+  try {
+    const row = (await conn.query(`
+      SELECT
+        (SELECT count(*)::INTEGER FROM run_best WHERE kind = '${kind}' AND streak > coalesce((SELECT streak FROM run_best WHERE kind = '${kind}' AND dot = ${dot}), -1)) + 1 AS place,
+        (SELECT count(*)::INTEGER FROM run_best WHERE kind = '${kind}') AS carriers,
+        (SELECT streak FROM run_best WHERE kind = '${kind}' AND dot = ${dot}) AS streak
+    `)).toArray()[0] as { place?: number; carriers?: number; streak?: number } | undefined
+    if (!row || row.streak == null) return null
+    return { place: Number(row.place), carriers: Number(row.carriers) }
+  } catch (err) {
+    console.warn(`Could not place the ${kind} run for DOT ${dot}:`, err)
+    return null
+  }
+}
+
+const RUN_LABEL: Record<string, string> = {
+  clean: 'clean inspections in a row',
+  violation: 'inspections with a violation in a row',
+  vclear: 'history rows in a row without vehicle OOS',
+  dclear: 'history rows in a row without driver OOS',
+}
+
+/** Longest consecutive runs in the inspection history file, top 100 of each kind.
+ *  Clean: viol, oos, driver OOS, and vehicle OOS are all present and all zero.
+ *  Violation run: viol is present and greater than zero.
+ *  Vehicle-clear and driver-clear: a blank OOS count counts as zero.
+ *  Null means the query failed. */
+export async function getStreakBoards(): Promise<{
+  clean: StreakBoardRow[]
+  violation: StreakBoardRow[]
+  vehicleClear: StreakBoardRow[]
+  driverClear: StreakBoardRow[]
+} | null> {
+  if (!await ensureHistoryRuns()) return null
+  const { db, conn } = await getDuckDB()
+  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+  const details = `'${detailsUrl.replace(/'/g, "''")}'`
+  const sql = `
+    WITH ranked AS (
+      SELECT kind, streak, dot FROM (
+        SELECT kind, streak, dot,
+          row_number() OVER (PARTITION BY kind ORDER BY streak DESC, dot ASC) AS rk
+        FROM run_best
+        WHERE kind IN ('clean', 'violation', 'vclear', 'dclear')
+      ) WHERE rk <= 100
+    )
+    SELECT r.kind, r.streak, r.dot, c.name, c.city, c.st
+    FROM ranked r
+    LEFT JOIN ${details} c ON c.dot = r.dot
+    ORDER BY r.kind, r.streak DESC, r.dot
+  `
+  try {
+    const res = await conn.query(sql)
+    const clean: StreakBoardRow[] = []
+    const violation: StreakBoardRow[] = []
+    const vehicleClear: StreakBoardRow[] = []
+    const driverClear: StreakBoardRow[] = []
+    const buckets: Record<string, StreakBoardRow[]> = { clean, violation, vclear: vehicleClear, dclear: driverClear }
+    for (const row of res.toArray() as Array<{ kind?: string; streak?: number; dot?: number; name?: string; city?: string; st?: string }>) {
+      const kind = String(row.kind || '')
+      const bucket = buckets[kind]
+      if (!bucket) continue
+      const dot = Number(row.dot)
+      const city = String(row.city || '').trim()
+      const st = String(row.st || '').trim()
+      const loc = [city, st].filter(Boolean).join(', ')
+      bucket.push({
+        rank: bucket.length + 1,
+        dot,
+        name: String(row.name || '').trim() || '(NAME NOT ON FILE)',
+        subtext: `USDOT ${dot}${loc ? ` · ${loc}` : ''}`,
+        value: Number(row.streak || 0),
+        metricLabel: RUN_LABEL[kind] || 'history rows in a row',
+        st,
+      })
+    }
+    return { clean, violation, vehicleClear, driverClear }
+  } catch (err) {
+    console.warn('Could not rank inspection runs:', err)
+    return null
+  }
+}
+
+/** Top 100 by mean file points. Both the vehicle row and the driver row must exist.
+ *  The arithmetic matches filePoints(). Null means the query failed. */
+let meanFilePointsBoardCache: { url: string; rows: StreakBoardRow[] } | null = null
+
+export async function getMeanFilePointsBoard(): Promise<StreakBoardRow[] | null> {
+  const { db, conn } = await getDuckDB()
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  if (meanFilePointsBoardCache?.url === safetyUrl) return meanFilePointsBoardCache.rows
+  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+  const safety = `'${safetyUrl.replace(/'/g, "''")}'`
+  const details = `'${detailsUrl.replace(/'/g, "''")}'`
+  const vehicle = filePointSql('s.vehicle_oos', 's.vehicle_insp', 's.vehicle_oos_rate', 'pool.vehicle_rate')
+  const driver = filePointSql('s.driver_oos', 's.driver_insp', 's.driver_oos_rate', 'pool.driver_rate')
+  try {
+    const res = await conn.query(`
+      WITH pool AS (
+        SELECT
+          100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
+          100.0 * sum(driver_oos) FILTER (WHERE driver_insp > 0) / nullif(sum(driver_insp) FILTER (WHERE driver_insp > 0), 0) AS driver_rate
+        FROM ${safety}
+      ), scored AS (
+        SELECT s.dot_number AS dot, ${vehicle} AS vp, ${driver} AS dp, c.name, c.city, c.st
+        FROM ${safety} s
+        CROSS JOIN pool
+        LEFT JOIN ${details} c ON c.dot = s.dot_number
+      )
+      SELECT dot, round((vp + dp) / 2, 1) AS points, name, city, st
+      FROM scored
+      WHERE vp IS NOT NULL AND dp IS NOT NULL
+      ORDER BY points DESC, dot ASC
+      LIMIT 100
+    `)
+    const rows = (res.toArray() as Array<{ dot?: number; points?: number; name?: string; city?: string; st?: string }>).map((row, index) => {
+      const dot = Number(row.dot)
+      const city = String(row.city || '').trim()
+      const st = String(row.st || '').trim()
+      const loc = [city, st].filter(Boolean).join(', ')
+      return {
+        rank: index + 1,
+        dot,
+        name: String(row.name || '').trim() || '(NAME NOT ON FILE)',
+        subtext: `USDOT ${dot}${loc ? ` · ${loc}` : ''}`,
+        value: Number(row.points || 0),
+        metricLabel: 'mean file points',
+        st,
+      }
+    })
+    meanFilePointsBoardCache = { url: safetyUrl, rows }
+    return rows
+  } catch (err) {
+    console.warn('Could not rank mean file points:', err)
+    return null
+  }
+}
+
+export interface MeanFilePointPlace {
+  place: number
+  carriers: number
+  points: number
+}
+
+/** Places 1–1000 by mean file points. Same order as getMeanFilePointsBoard: highest average, then USDOT. */
+let meanFilePointTopCache: { url: string; rows: Map<number, MeanFilePointPlace> } | null = null
+
+export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPlace> | null> {
+  const { db, conn } = await getDuckDB()
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  if (meanFilePointTopCache?.url === safetyUrl) return meanFilePointTopCache.rows
+  const safety = `'${safetyUrl.replace(/'/g, "''")}'`
+  const vehicle = filePointSql('s.vehicle_oos', 's.vehicle_insp', 's.vehicle_oos_rate', 'pool.vehicle_rate')
+  const driver = filePointSql('s.driver_oos', 's.driver_insp', 's.driver_oos_rate', 'pool.driver_rate')
+  try {
+    const res = await conn.query(`
+      WITH pool AS (
+        SELECT
+          100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
+          100.0 * sum(driver_oos) FILTER (WHERE driver_insp > 0) / nullif(sum(driver_insp) FILTER (WHERE driver_insp > 0), 0) AS driver_rate
+        FROM ${safety}
+      ), scored AS (
+        SELECT s.dot_number AS dot, ${vehicle} AS vp, ${driver} AS dp
+        FROM ${safety} s
+        CROSS JOIN pool
+      ), ranked AS (
+        SELECT dot,
+          round((vp + dp) / 2, 1) AS points,
+          row_number() OVER (ORDER BY round((vp + dp) / 2, 1) DESC, dot ASC) AS place,
+          count(*) OVER () AS carriers
+        FROM scored
+        WHERE vp IS NOT NULL AND dp IS NOT NULL
+      )
+      SELECT dot, points, place::INTEGER AS place, carriers::INTEGER AS carriers
+      FROM ranked
+      WHERE place <= 1000
+    `)
+    const rows = new Map<number, MeanFilePointPlace>()
+    for (const row of res.toArray() as Array<{ dot?: number; points?: number; place?: number; carriers?: number }>) {
+      const dot = Number(row.dot)
+      const place = Number(row.place)
+      if (!dot || !place) continue
+      rows.set(dot, { place, carriers: Number(row.carriers || 0), points: Number(row.points || 0) })
+    }
+    meanFilePointTopCache = { url: safetyUrl, rows }
+    return rows
+  } catch (err) {
+    console.warn('Could not rank the top 1000 mean file points:', err)
+    return null
+  }
+}
+
+export interface OosRatePlace {
+  place: number
+  carriers: number
+}
+
+/** Place by the recorded out-of-service rate among carriers with at least five inspections of that kind.
+ *  Place 1 is the lowest rate. A carrier under five inspections is omitted. Null means the query failed. */
+export async function getOosRatePlaces(dotNumber: number): Promise<{ vehicle: OosRatePlace | null; driver: OosRatePlace | null } | null> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return null
+  const { db, conn } = await getDuckDB()
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  const safety = `'${safetyUrl.replace(/'/g, "''")}'`
+  try {
+    const row = (await conn.query(`
+      WITH mine AS (
+        SELECT vehicle_insp, vehicle_oos_rate, driver_insp, driver_oos_rate
+        FROM ${safety} WHERE dot_number = ${dot}
+      )
+      SELECT
+        (SELECT vehicle_insp FROM mine) AS vehicle_insp,
+        (SELECT driver_insp FROM mine) AS driver_insp,
+        CASE WHEN (SELECT vehicle_insp FROM mine) >= 5 THEN
+          (SELECT count(*)::INTEGER FROM ${safety} WHERE vehicle_insp >= 5 AND vehicle_oos_rate < (SELECT vehicle_oos_rate FROM mine)) + 1
+        END AS vehicle_place,
+        (SELECT count(*)::INTEGER FROM ${safety} WHERE vehicle_insp >= 5) AS vehicle_of,
+        CASE WHEN (SELECT driver_insp FROM mine) >= 5 THEN
+          (SELECT count(*)::INTEGER FROM ${safety} WHERE driver_insp >= 5 AND driver_oos_rate < (SELECT driver_oos_rate FROM mine)) + 1
+        END AS driver_place,
+        (SELECT count(*)::INTEGER FROM ${safety} WHERE driver_insp >= 5) AS driver_of
+    `)).toArray()[0] as Record<string, number | null> | undefined
+    if (!row) return { vehicle: null, driver: null }
+    const place = (p: number | null | undefined, of: number | null | undefined, insp: number | null | undefined): OosRatePlace | null => {
+      if (insp == null || Number(insp) < 5 || p == null) return null
+      return { place: Number(p), carriers: Number(of || 0) }
+    }
+    return {
+      vehicle: place(row.vehicle_place, row.vehicle_of, row.vehicle_insp),
+      driver: place(row.driver_place, row.driver_of, row.driver_insp),
+    }
+  } catch (err) {
+    console.warn(`Could not place OOS rates for DOT ${dot}:`, err)
+    return null
+  }
+}
+
+export interface HistoryMix {
+  rows: number
+  states: number
+  scaleRows: number
+  roadRows: number
+}
+
+/** States and facility split for one USDOT in the history file. F is a scale. R is the roadside. */
+export async function getHistoryMix(dotNumber: number): Promise<HistoryMix | null> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return null
+  const { db, conn } = await getDuckDB()
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const history = `'${historyUrl.replace(/'/g, "''")}'`
+  try {
+    const row = (await conn.query(`
+      SELECT count(*)::INTEGER AS rows,
+        count(DISTINCT st) FILTER (WHERE st IS NOT NULL AND st <> '')::INTEGER AS states,
+        count(*) FILTER (WHERE fac = 'F')::INTEGER AS scale_rows,
+        count(*) FILTER (WHERE fac = 'R')::INTEGER AS road_rows
+      FROM ${history} WHERE dot = ${dot}
+    `)).toArray()[0] as { rows?: number; states?: number; scale_rows?: number; road_rows?: number } | undefined
+    if (!row) return null
+    return {
+      rows: Number(row.rows || 0),
+      states: Number(row.states || 0),
+      scaleRows: Number(row.scale_rows || 0),
+      roadRows: Number(row.road_rows || 0),
+    }
+  } catch (err) {
+    console.warn(`Could not read the history mix for DOT ${dot}:`, err)
+    return null
+  }
+}
+
+export interface ShipperShare {
+  shipper: string
+  loads: number
+  namedLoads: number
+}
+
+/** The busiest shipper name and its share of this USDOT's named shipper rows.
+ *  A blank shipper is not in the denominator. */
+export async function getTopShipperShare(dotNumber: number): Promise<ShipperShare | null> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return null
+  const { db, conn } = await getDuckDB()
+  const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
+  const shippers = `'${shippersUrl.replace(/'/g, "''")}'`
+  try {
+    const row = (await conn.query(`
+      SELECT shipper, loads::INTEGER AS loads, sum(loads) OVER ()::INTEGER AS named_loads
+      FROM ${shippers} WHERE dot = ${dot}
+      ORDER BY loads DESC, last_date DESC
+      LIMIT 1
+    `)).toArray()[0] as { shipper?: string; loads?: number; named_loads?: number } | undefined
+    const name = String(row?.shipper || '').trim()
+    if (!row || !name || !row.loads) return null
+    return { shipper: name, loads: Number(row.loads), namedLoads: Number(row.named_loads || row.loads) }
+  } catch (err) {
+    console.warn(`Could not read the shipper share for DOT ${dot}:`, err)
+    return null
   }
 }
 
@@ -552,13 +1455,8 @@ export async function getCarrierInspectionsOnDate(dotNumber: number, ymd: number
 
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const historySource = `'${historyUrl}'`
   try {
-    const sql = `
-      SELECT ${INSPECTION_HISTORY_COLUMNS}
-      FROM ${historySource}
-      WHERE dot = ${cleanDot} AND date = ${date}
-    `
+    const sql = await inspectionHistorySql(conn, historyUrl, `WHERE dot = ${cleanDot} AND date = ${date}`, '')
     const res = await conn.query(sql)
     return res.toArray().map(mapInspectionRow)
   } catch (err) {
@@ -568,31 +1466,21 @@ export async function getCarrierInspectionsOnDate(dotNumber: number, ymd: number
 }
 
 export interface SearchFilters {
-  /** Single state, or several (multi-select chips). 'ALL'/empty means no state filter. */
-  state?: string | string[]
-  minTrucks?: number
-  maxTrucks?: number
-  city?: string
   searchField?: 'all' | 'name' | 'dot' | 'mc' | 'officer' | 'phone' | 'email' | 'vehicle'
-  /** Active authority letter on the census filing. Not an operating verdict. */
-  authority?: 'any' | 'common' | 'contract' | 'broker'
-  /** hazmat_indicator = Y on the census filing. */
-  hazmatOnFile?: boolean
-  /** An OOS order date is present on the filing. */
-  oosOnFile?: boolean
+  /** Census and 24-month predicates. Empty means no row filter. */
+  predicates?: CarrierPredicate[]
 }
 
 /** Normalise the state filter to a list of codes, or [] when unfiltered. */
-function stateList(state: SearchFilters['state']): string[] {
+function stateList(state: string[] | undefined): string[] {
   if (!state) return []
-  const raw = Array.isArray(state) ? state : [state]
-  return raw
+  return state
     .map(s => String(s).trim().toUpperCase())
     .filter(s => s && s !== 'ALL' && /^[A-Z0-9]{2,4}$/.test(s))
 }
 
 /** Build `col IN ('A','B')` (or a single equality) with escaping. */
-function stateClause(state: SearchFilters['state'], prefix = ''): string | null {
+function stateClause(state: string[] | undefined, prefix = ''): string | null {
   const list = stateList(state)
   if (list.length === 0) return null
   const col = `${prefix}st`
@@ -653,15 +1541,18 @@ const DETAIL_COLUMNS: Array<[string, string?]> = [
   ['phone'], ['email'], ['officer_1'], ['officer_2'],
   ['power_units', 'trucks'], ['power_units'], ['truck_units'], ['bus_units'], ['carship'], ['business_org_desc'],
   ['drivers'], ['total_cdl'], ['intrastate_drivers'],
-  ['mcs150_date'], ['add_date'], ['op_type'],
+  ['mcs150_date'], ['add_date'], ['mcs150_mileage'], ['mcs150_mileage_year'], ['op_type'],
   ['safety_rating'], ['safety_rating_date'], ['review_date'], ['review_type'],
   ['hazmat_indicator'], ['general_freight'],
   ['common_authority_status', 'common_auth'], ['contract_authority_status', 'contract_auth'], ['broker_authority_status', 'broker_auth'],
+  ['property_chk'], ['passenger_chk'], ['hhg_chk'], ['private_auth_chk'], ['enterprise_chk'],
   ['bipd_insurance_on_file', 'bipd_on_file'], ['bipd_insurance_required', 'bipd_required'], ['bipd_required_amount'],
   ['bond_insurance_on_file', 'bond_on_file'], ['bond_insurance_required', 'bond_required'],
   ['cargo_insurance_on_file', 'cargo_on_file'], ['cargo_insurance_required', 'cargo_required'],
   ['allowed_to_operate'], ['mcs150_outdated'], ['oos_date'], ['oos_reason'], ['oos_rescinded_date'], ['auth_revocations'],
+  ['insurance_filings'],
   ['phone_carrier_count'], ['email_carrier_count'], ['address_carrier_count'],
+  ['phone_inactive_count'], ['email_inactive_count'], ['address_inactive_count'],
   ['insight_phone_key'], ['insight_email_key'], ['insight_address_key'],
   // rank_* columns are not read and, as of 2026-10-27, no longer produced: a rank we
   // compute ourselves is a verdict about a carrier, and this product ships federal
@@ -674,7 +1565,7 @@ const SAFETY_COLUMNS: Array<[string]> = [
   ['driver_insp'], ['vehicle_insp'], ['hazmat_insp'],
   ['driver_oos_rate'], ['vehicle_oos_rate'], ['hazmat_oos_rate'],
   ['nat_driver_oos_avg'], ['nat_vehicle_oos_avg'], ['nat_hazmat_oos_avg'], ['nat_avg_year'],
-  ['insp_total'], ['viol_total'], ['crash_total'], ['crash_fatal'], ['crash_injury'], ['crash_tow'],
+  ['insp_total'], ['viol_total'], ['driver_viol_total'], ['vehicle_viol_total'], ['hazmat_viol_total'], ['crash_total'], ['crash_fatal'], ['crash_injury'], ['crash_tow'], ['crash_older'],
   ['last_crash_date'], ['last_insp_date']
 ]
 
@@ -683,8 +1574,27 @@ const SAFETY_COLUMNS: Array<[string]> = [
  * expression is resolved against the joined row, so safety columns are allowed.
  */
 export interface SortSpec {
-  key: 'carrier' | 'dot' | 'mc' | 'fleet' | 'drivers' | 'crash' | 'safety' | 'allowed'
+  key: SortKey
   direction: 'asc' | 'desc'
+}
+
+/** Same arithmetic as filePoints() in useFilePoints.ts. `pooled` is a percent. */
+function filePointSql(oos: string, insp: string, rate: string, pooled: string): string {
+  return `CASE
+    WHEN ${insp} IS NULL OR ${insp} < 1 OR ${pooled} IS NULL THEN NULL
+    WHEN ${insp} < 5 THEN round(${pooled} - (100.0 * (coalesce(${oos}, 0) + 10.0 * (${pooled} / 100.0)) / (${insp} + 10.0)), 1)
+    ELSE round(${pooled} - ${rate}, 1)
+  END`
+}
+
+function pooledRateSql(safetySource: string, oos: string, insp: string): string {
+  return `(SELECT 100.0 * sum(${oos}) FILTER (WHERE ${insp} > 0) / nullif(sum(${insp}) FILTER (WHERE ${insp} > 0), 0) FROM ${safetySource})`
+}
+
+function meanFilePointsSql(prefix: string, vehiclePooled: string, driverPooled: string): string {
+  const vehicle = filePointSql(`${prefix}vehicle_oos`, `${prefix}vehicle_insp`, `${prefix}vehicle_oos_rate`, vehiclePooled)
+  const driver = filePointSql(`${prefix}driver_oos`, `${prefix}driver_insp`, `${prefix}driver_oos_rate`, driverPooled)
+  return `CASE WHEN (${vehicle}) IS NULL OR (${driver}) IS NULL THEN NULL ELSE round(((${vehicle}) + (${driver})) / 2, 1) END`
 }
 
 /**
@@ -693,25 +1603,108 @@ export interface SortSpec {
  * live QCMobile verification exists — which lives in the browser, not in SQL — and
  * therefore falls back to power_units here.
  */
-function sortExpression(sort: SortSpec, scope: 'details' | 'joined' = 'details'): string {
+function sortExpression(sort: SortSpec, scope: 'details' | 'joined' = 'details', safetySource = ''): string {
   // In the details scope the row is aliased c (and safety s). After the safety join
   // the combined row is aliased `joined`, where safety columns are bare names.
   const d = scope === 'joined' ? 'joined' : 'c'
+  const safetyPrefix = scope === 'joined' ? '' : 's.'
   switch (sort.key) {
     case 'carrier': return `${d}.name`
     case 'dot': return `${d}.dot`
     case 'mc': return `coalesce(${d}.mc, 0)`
     case 'fleet': return `coalesce(${d}.power_units, 0)`
     case 'drivers': return `coalesce(${d}.drivers, 0)`
-    case 'crash': return `coalesce(${scope === 'joined' ? '' : 's.'}crash_total, 0)`
-    case 'safety': return `coalesce(${scope === 'joined' ? '' : 's.'}insp_total, 0)`
+    case 'cdl': return `coalesce(${d}.total_cdl, 0)`
+    case 'add_date': return `try_strptime(nullif(trim(cast(${d}.add_date AS VARCHAR)), ''), '%Y%m%d')`
+    case 'mcs150': return `try_strptime(nullif(trim(cast(${d}.mcs150_date AS VARCHAR)), ''), '%Y%m%d')`
+    case 'crash': return `coalesce(${safetyPrefix}crash_total, 0)`
+    case 'safety': return `coalesce(${safetyPrefix}insp_total, 0)`
+    case 'last_insp': return `try_strptime(nullif(trim(cast(${safetyPrefix}last_insp_date AS VARCHAR)), ''), '%Y%m%d')`
+    case 'filepoints': return meanFilePointsSql(
+      safetyPrefix,
+      pooledRateSql(safetySource, 'vehicle_oos', 'vehicle_insp'),
+      pooledRateSql(safetySource, 'driver_oos', 'driver_insp'),
+    )
     default: return `coalesce(${d}.power_units, 0)`
   }
 }
 
 /** True when the sort needs the safety artifact joined before LIMIT can be applied. */
 function sortNeedsSafety(sort?: SortSpec | null): boolean {
-  return !!sort && (sort.key === 'crash' || sort.key === 'safety')
+  return !!sort && (sort.key === 'crash' || sort.key === 'safety' || sort.key === 'filepoints' || sort.key === 'last_insp')
+}
+
+function sortNulls(sort?: SortSpec | null): string {
+  if (!sort) return ''
+  if (sort.key === 'filepoints' || sort.key === 'last_insp' || sort.key === 'add_date' || sort.key === 'mcs150') return ' NULLS LAST'
+  return ''
+}
+
+function buildSafetyFilteredQuery(
+  detailsSource: string,
+  safetySource: string,
+  dcols: Set<string>,
+  scols: Set<string>,
+  whereClause: string,
+  orderByClause: string,
+  limit: number,
+  offset: number,
+  withTotal: boolean,
+  sort: SortSpec | null | undefined,
+  safetyWhere: string,
+  oosColMarker: string
+): string {
+  const safeLimit = Math.max(1, Math.min(1000, Number.isFinite(limit) ? Math.floor(limit) : 50))
+  const safeOffset = Math.max(0, Number.isFinite(offset) ? Math.floor(offset) : 0)
+  const offsetClause = safeOffset > 0 ? `OFFSET ${safeOffset}` : ''
+  const dir = sort?.direction === 'asc' ? 'ASC' : 'DESC'
+  const nulls = sortNulls(sort)
+  const isFilePoints = sort?.key === 'filepoints'
+  const pool = isFilePoints ? `pool AS (
+      SELECT
+        100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
+        100.0 * sum(driver_oos) FILTER (WHERE driver_insp > 0) / nullif(sum(driver_insp) FILTER (WHERE driver_insp > 0), 0) AS driver_rate
+      FROM ${safetySource}
+    ),` : ''
+  const mean = isFilePoints
+    ? `, ${meanFilePointsSql('', 'pool.vehicle_rate', 'pool.driver_rate')} AS mean_file_points`
+    : ''
+  const poolJoin = isFilePoints ? 'CROSS JOIN pool' : ''
+  const safetySelect = SAFETY_COLUMNS.map(([n]) => colExpr('s', scols, n)).join(', ')
+  const safetyAliased = SAFETY_COLUMNS.map(([n]) => `"${n}"`).join(', ')
+  const detailJoined = DETAIL_COLUMNS.map(([n, a]) => colExpr('joined', dcols, n, a)).join(', ')
+  let order = ''
+  if (isFilePoints) {
+    order = `ORDER BY mean_file_points ${dir} NULLS LAST, joined.dot ASC`
+  } else if (sort) {
+    order = `ORDER BY ${sortExpression(sort, 'joined', safetySource)} ${dir}${nulls}${sort.key === 'dot' ? '' : ', joined.dot ASC'}`
+  } else {
+    const rankExpr = orderByClause ? orderByClause.replace(/^\s*ORDER BY\s*/i, '').trim() : ''
+    order = rankExpr ? `ORDER BY ${rankExpr.replace(/\bc\./g, 'joined.')}` : ''
+  }
+  return `
+    WITH ${pool} matched AS (
+      SELECT *
+      FROM ${detailsSource} c
+      ${whereClause}
+    ), joined_rows AS (
+      SELECT c.*, ${safetySelect}${mean}
+      FROM matched c
+      LEFT JOIN ${safetySource} s ON c.dot = s.dot_number
+      ${poolJoin}
+    ), filtered AS (
+      SELECT *${withTotal ? ', count(*) OVER () AS match_total' : ''}
+      FROM joined_rows
+      WHERE ${safetyWhere}
+    )
+    SELECT
+      ${detailJoined}${oosColMarker},
+      ${safetyAliased}${withTotal ? ',\n      match_total' : ''}
+    FROM filtered AS joined
+    ${order}
+    LIMIT ${safeLimit}
+    ${offsetClause}
+  `
 }
 
 function buildOptimizedProfileQuery(
@@ -724,7 +1717,8 @@ function buildOptimizedProfileQuery(
   limit: number,
   offset: number = 0,
   withTotal: boolean = false,
-  sort?: SortSpec | null
+  sort?: SortSpec | null,
+  safetyWhere = ''
 ): string {
   const s = SAFETY_COLUMNS.map(([n]) => colExpr('s', scols, n)).join(', ')
   const detailsSource = `'${detailsUrl}'`
@@ -746,8 +1740,15 @@ function buildOptimizedProfileQuery(
   // Applying it only outside the CTE sorts the current page, which is how
   // "sort by fleet" used to order 50 relevance-ranked rows instead of all matches.
   const dir = sort?.direction === 'asc' ? 'ASC' : 'DESC'
-  const detailsSortExpr = sort ? `${sortExpression(sort, 'details')} ${dir}${sort.key === 'dot' ? '' : ', c.dot ASC'}` : ''
-  const joinedSortExpr = sort ? `${sortExpression(sort, 'joined')} ${dir}${sort.key === 'dot' ? '' : ', joined.dot ASC'}` : ''
+  const nulls = sortNulls(sort)
+  if (safetyWhere.trim()) {
+    return buildSafetyFilteredQuery(
+      detailsSource, safetySource, dcols, scols, whereClause, orderByClause,
+      limit, offset, withTotal, sort, safetyWhere, oosColMarker
+    )
+  }
+  const detailsSortExpr = sort ? `${sortExpression(sort, 'details', safetySource)} ${dir}${nulls}${sort.key === 'dot' ? '' : ', c.dot ASC'}` : ''
+  const joinedSortExpr = sort ? `${sortExpression(sort, 'joined', safetySource)} ${dir}${nulls}${sort.key === 'dot' ? '' : ', joined.dot ASC'}` : ''
 
   const pageOrder = sort ? `ORDER BY ${detailsSortExpr}` : orderByClause
   const outerOrder = sort
@@ -756,6 +1757,35 @@ function buildOptimizedProfileQuery(
 
   // Sorting by a safety column needs the join before LIMIT, so the join moves into a
   // CTE over the filtered matches (still not over all 2.24M rows).
+  if (sort?.key === 'filepoints') {
+    const safetyAliased = SAFETY_COLUMNS.map(([n]) => `"${n}"`).join(', ')
+    const mean = meanFilePointsSql('', 'pool.vehicle_rate', 'pool.driver_rate')
+    return `
+    WITH pool AS (
+      SELECT
+        100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
+        100.0 * sum(driver_oos) FILTER (WHERE driver_insp > 0) / nullif(sum(driver_insp) FILTER (WHERE driver_insp > 0), 0) AS driver_rate
+      FROM ${safetySource}
+    ), matched AS (
+      SELECT * FROM ${detailsSource} c
+      ${whereClause}
+    ), joined AS (
+      SELECT c.*, ${s}${withTotal ? ',\n        count(*) OVER () AS match_total' : ''},
+        ${mean} AS mean_file_points
+      FROM matched c
+      LEFT JOIN ${safetySource} s ON c.dot = s.dot_number
+      CROSS JOIN pool
+    )
+    SELECT
+      ${DETAIL_COLUMNS.map(([n, a]) => colExpr('joined', dcols, n, a)).join(', ')}${oosColMarker},
+      ${safetyAliased}${withTotal ? ',\n      match_total' : ''}
+    FROM joined
+    ORDER BY mean_file_points ${dir} NULLS LAST, joined.dot ASC
+    LIMIT ${safeLimit}
+    ${offsetClause}
+  `
+  }
+
   if (sort && sortNeedsSafety(sort)) {
     const safetyAliased = SAFETY_COLUMNS.map(([n]) => `"${n}"`).join(', ')
     return `
@@ -771,7 +1801,7 @@ function buildOptimizedProfileQuery(
       LEFT JOIN ${safetySource} s ON c.dot = s.dot_number
     )
     SELECT
-      ${DETAIL_COLUMNS.map(([n, a]) => `joined.${n}${a ? ` AS ${a}` : ''}`).join(', ')}${oosColMarker},
+      ${DETAIL_COLUMNS.map(([n, a]) => colExpr('joined', dcols, n, a)).join(', ')}${oosColMarker},
       ${safetyAliased}${withTotal ? ',\n      match_total' : ''}
     FROM joined
     ORDER BY ${joinedSortExpr}
@@ -863,6 +1893,8 @@ function mapCarrierRow(row: any): CarrierSearchResult {
     intrastate_drivers: row.intrastate_drivers != null ? Number(row.intrastate_drivers) : null,
     mcs150_date: row.mcs150_date ? String(row.mcs150_date) : null,
     add_date: row.add_date ? String(row.add_date) : null,
+    mcs150_mileage: row.mcs150_mileage != null && row.mcs150_mileage !== '' ? Number(row.mcs150_mileage) : null,
+    mcs150_mileage_year: row.mcs150_mileage_year ? String(row.mcs150_mileage_year) : null,
     op_type: row.op_type ? String(row.op_type) : null,
     // Null, not a sentinel string: "no federal rating issued" is an absence of a
     // record, and exporting "NONE" into CSV/JSON would invent a value FMCSA never
@@ -876,6 +1908,11 @@ function mapCarrierRow(row: any): CarrierSearchResult {
     common_auth: row.common_auth ? String(row.common_auth) : null,
     contract_auth: row.contract_auth ? String(row.contract_auth) : null,
     broker_auth: row.broker_auth ? String(row.broker_auth) : null,
+    property_chk: row.property_chk ? String(row.property_chk) : null,
+    passenger_chk: row.passenger_chk ? String(row.passenger_chk) : null,
+    hhg_chk: row.hhg_chk ? String(row.hhg_chk) : null,
+    private_auth_chk: row.private_auth_chk ? String(row.private_auth_chk) : null,
+    enterprise_chk: row.enterprise_chk ? String(row.enterprise_chk) : null,
     bipd_on_file: row.bipd_on_file ? String(row.bipd_on_file) : null,
     bipd_required: row.bipd_required ? String(row.bipd_required) : null,
     bipd_required_amount: row.bipd_required_amount != null ? Number(row.bipd_required_amount) : null,
@@ -894,6 +1931,8 @@ function mapCarrierRow(row: any): CarrierSearchResult {
     oos_reason: row.oos_reason ? String(row.oos_reason) : null,
     oos_rescinded_date: row.oos_rescinded_date ? String(row.oos_rescinded_date) : null,
     auth_revocations: Number(row.auth_revocations || 0),
+    insurance_filings: row.insurance_filings != null && row.insurance_filings !== '' ? Number(row.insurance_filings) : null,
+    live_census: row.live_census === true,
     driver_oos: Number(row.driver_oos || 0),
     vehicle_oos: Number(row.vehicle_oos || 0),
     hazmat_oos: Number(row.hazmat_oos || 0),
@@ -915,15 +1954,22 @@ function mapCarrierRow(row: any): CarrierSearchResult {
     nat_avg_year: row.nat_avg_year ? String(row.nat_avg_year) : null,
     insp_total: Number(row.insp_total || 0),
     viol_total: Number(row.viol_total || 0),
+    driver_viol_total: row.driver_viol_total != null && row.driver_viol_total !== '' ? Number(row.driver_viol_total) : null,
+    vehicle_viol_total: row.vehicle_viol_total != null && row.vehicle_viol_total !== '' ? Number(row.vehicle_viol_total) : null,
+    hazmat_viol_total: row.hazmat_viol_total != null && row.hazmat_viol_total !== '' ? Number(row.hazmat_viol_total) : null,
     crash_total: Number(row.crash_total || 0),
     crash_fatal: Number(row.crash_fatal || 0),
     crash_injury: Number(row.crash_injury || 0),
     crash_tow: Number(row.crash_tow || 0),
+    crash_older: row.crash_older != null && row.crash_older !== '' ? Number(row.crash_older) : null,
     last_crash_date: row.last_crash_date ? String(row.last_crash_date) : null,
     last_insp_date: row.last_insp_date ? String(row.last_insp_date) : null,
     phone_carrier_count: row.phone_carrier_count != null ? Number(row.phone_carrier_count) : null,
     email_carrier_count: row.email_carrier_count != null ? Number(row.email_carrier_count) : null,
     address_carrier_count: row.address_carrier_count != null ? Number(row.address_carrier_count) : null,
+    phone_inactive_count: row.phone_inactive_count != null && row.phone_inactive_count !== '' ? Number(row.phone_inactive_count) : null,
+    email_inactive_count: row.email_inactive_count != null && row.email_inactive_count !== '' ? Number(row.email_inactive_count) : null,
+    address_inactive_count: row.address_inactive_count != null && row.address_inactive_count !== '' ? Number(row.address_inactive_count) : null,
     insight_phone_key: row.insight_phone_key ? String(row.insight_phone_key) : null,
     insight_email_key: row.insight_email_key ? String(row.insight_email_key) : null,
     insight_address_key: row.insight_address_key ? String(row.insight_address_key) : null
@@ -935,48 +1981,351 @@ const queryCache = new Map<string, CarrierSearchResult[]>()
 const MAX_CACHE_ENTRIES = 100
 
 function hasBrowseFilters(filters: SearchFilters): boolean {
-  return Boolean(
-    stateList(filters.state).length
-    || filters.city?.trim()
-    || (typeof filters.minTrucks === 'number' && filters.minTrucks > 0)
-    || (typeof filters.maxTrucks === 'number' && filters.maxTrucks > 0)
-    || filters.authority
-    || filters.hazmatOnFile
-    || filters.oosOnFile
-  )
+  return (filters.predicates?.length ?? 0) > 0
 }
 
-function scopeClauses(filters: SearchFilters, prefix = ''): string[] {
+function sqlLiteral(value: string): string {
+  return value.replace(/'/g, "''")
+}
+
+function qcol(prefix: string, name: string): string {
+  return `${prefix}${name}`
+}
+
+function blankColumn(column: string): string {
+  return `nullif(trim(cast(${column} AS VARCHAR)), '') IS NULL`
+}
+
+function flagYes(column: string): string {
+  return `upper(trim(cast(${column} AS VARCHAR))) IN ('Y', 'X')`
+}
+
+function flagNo(column: string): string {
+  return `upper(trim(cast(${column} AS VARCHAR))) = 'N'`
+}
+
+function flagBlank(column: string): string {
+  return `upper(trim(coalesce(cast(${column} AS VARCHAR), ''))) NOT IN ('Y', 'X', 'N')`
+}
+
+function ymdColumn(column: string): string {
+  return `replace(substr(trim(cast(${column} AS VARCHAR)), 1, 10), '-', '')`
+}
+
+function boundClause(column: string, min?: number, max?: number): string[] {
   const clauses: string[] = []
-  const state = stateClause(filters.state, prefix)
-  if (state) clauses.push(state)
-  if (filters.city?.trim()) {
-    const city = filters.city.trim().toUpperCase().replace(/'/g, "''")
-    clauses.push(`UPPER(${prefix}city) LIKE '%${city}%'`)
-  }
-  if (typeof filters.minTrucks === 'number' && Number.isFinite(filters.minTrucks) && filters.minTrucks > 0) {
-    clauses.push(`${prefix}power_units >= ${Math.floor(filters.minTrucks)}`)
-  }
-  if (typeof filters.maxTrucks === 'number' && Number.isFinite(filters.maxTrucks) && filters.maxTrucks > 0) {
-    clauses.push(`${prefix}power_units <= ${Math.floor(filters.maxTrucks)}`)
-  }
-  clauses.push(...filingClauses(filters, prefix))
+  if (typeof min === 'number' && Number.isFinite(min) && min >= 0) clauses.push(`${column} >= ${Math.trunc(min)}`)
+  if (typeof max === 'number' && Number.isFinite(max) && max >= 0) clauses.push(`${column} <= ${Math.trunc(max)}`)
   return clauses
 }
 
-function filingClauses(filters: SearchFilters, prefix = ''): string[] {
+function ageClause(column: string, op: 'within' | 'older' | 'none', days?: number): string {
+  const parsed = `try_strptime(nullif(trim(cast(${column} AS VARCHAR)), ''), '%Y%m%d')`
+  if (op === 'none') return `${parsed} IS NULL`
+  const n = Math.trunc(days ?? NaN)
+  if (!Number.isFinite(n) || n < 0) return 'FALSE'
+  if (op === 'within') return `${parsed} >= current_date - INTERVAL ${n} DAY`
+  return `${parsed} < current_date - INTERVAL ${n} DAY`
+}
+
+function censusClauses(predicates: CarrierPredicate[], prefix: string): string[] {
   const clauses: string[] = []
-  if (filters.authority === 'common') clauses.push(`${prefix}common_authority_status = 'A'`)
-  else if (filters.authority === 'contract') clauses.push(`${prefix}contract_authority_status = 'A'`)
-  else if (filters.authority === 'broker') clauses.push(`${prefix}broker_authority_status = 'A'`)
-  else if (filters.authority === 'any') clauses.push(`(${prefix}common_authority_status = 'A' OR ${prefix}contract_authority_status = 'A' OR ${prefix}broker_authority_status = 'A')`)
-  if (filters.hazmatOnFile) clauses.push(`${prefix}hazmat_indicator = 'Y'`)
-  if (filters.oosOnFile) clauses.push(`nullif(trim(cast(${prefix}oos_date AS VARCHAR)), '') IS NOT NULL`)
+  for (const predicate of predicates) {
+    if (predicate.kind === 'states') {
+      const state = stateClause(predicate.values, prefix)
+      if (state) clauses.push(state)
+    } else if (predicate.kind === 'text') {
+      const column = qcol(prefix, predicate.id)
+      const value = sqlLiteral(predicate.value.toUpperCase())
+      if (predicate.id === 'city' || predicate.id === 'business_org_desc') clauses.push(`UPPER(${column}) LIKE '%${value}%'`)
+      else if (predicate.id === 'zip') clauses.push(`UPPER(trim(cast(${column} AS VARCHAR))) LIKE '${sqlLiteral(predicate.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}%'`)
+      else if (predicate.id === 'country') clauses.push(`UPPER(trim(cast(${column} AS VARCHAR))) = '${sqlLiteral(predicate.value.toUpperCase())}'`)
+    } else if (predicate.kind === 'range' && !predicateUsesSafety(predicate)) {
+      clauses.push(...boundClause(qcol(prefix, predicate.field), predicate.min, predicate.max))
+    } else if (predicate.kind === 'op') {
+      const column = qcol(prefix, 'op_type')
+      const letters = predicate.values.filter(value => value !== 'blank').map(value => `'${value}'`)
+      const parts: string[] = []
+      if (letters.length === 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`)
+      else if (letters.length > 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
+      if (predicate.values.includes('blank')) parts.push(blankColumn(column))
+      if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
+    } else if (predicate.kind === 'authority') {
+      const column = qcol(prefix, predicate.field)
+      if (predicate.value === 'blank') clauses.push(blankColumn(column))
+      else clauses.push(`upper(trim(cast(${column} AS VARCHAR))) = '${predicate.value}'`)
+    } else if (predicate.kind === 'anyAuthority') {
+      clauses.push(`(${qcol(prefix, 'common_authority_status')} = 'A' OR ${qcol(prefix, 'contract_authority_status')} = 'A' OR ${qcol(prefix, 'broker_authority_status')} = 'A')`)
+    } else if (predicate.kind === 'flag') {
+      const column = qcol(prefix, predicate.field)
+      if (predicate.value === 'Y') clauses.push(flagYes(column))
+      else if (predicate.value === 'N') clauses.push(flagNo(column))
+      else clauses.push(flagBlank(column))
+    } else if (predicate.kind === 'rating') {
+      const column = qcol(prefix, 'safety_rating')
+      const letters = predicate.values.filter(value => value !== 'unrated').map(value => `'${value}'`)
+      const parts: string[] = []
+      if (letters.length === 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`)
+      else if (letters.length > 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
+      if (predicate.values.includes('unrated')) parts.push(`upper(trim(coalesce(cast(${column} AS VARCHAR), ''))) IN ('', 'NONE')`)
+      if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
+    } else if (predicate.kind === 'status') {
+      const column = qcol(prefix, 'status')
+      const letters = predicate.values.map(value => `'${value}'`)
+      clauses.push(letters.length === 1
+        ? `upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`
+        : `upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
+    } else if (predicate.kind === 'oos') {
+      const column = qcol(prefix, 'oos_date')
+      clauses.push(predicate.value === 'present' ? `NOT (${blankColumn(column)})` : blankColumn(column))
+    } else if (predicate.kind === 'date') {
+      const normalized = ymdColumn(qcol(prefix, predicate.field))
+      const cmp = predicate.op === 'before' ? '<=' : '>='
+      clauses.push(`(regexp_matches(${normalized}, '^[0-9]{8}$') AND ${normalized} ${cmp} '${predicate.day}')`)
+    }
+  }
   return clauses
+}
+
+function safetyClauses(predicates: CarrierPredicate[], prefix: string): string[] {
+  const clauses: string[] = []
+  for (const predicate of predicates) {
+    if (predicate.kind === 'range' && predicateUsesSafety(predicate)) {
+      clauses.push(...boundClause(qcol(prefix, predicate.field), predicate.min, predicate.max))
+    } else if (predicate.kind === 'age') {
+      clauses.push(ageClause(qcol(prefix, predicate.field), predicate.op, predicate.days))
+    }
+  }
+  return clauses
+}
+
+function assertPredicateColumns(predicates: CarrierPredicate[], census: Set<string>, safety: Set<string>) {
+  const missing = missingPredicateColumns(predicates, census, safety)
+  if (missing.length) {
+    throw new Error(`This snapshot has no ${missing.join(', ')} column, so that filter cannot run.`)
+  }
+}
+
+function censusText(value: unknown): string | null {
+  const text = String(value ?? '').trim()
+  return text ? text : null
+}
+
+function censusNumber(value: unknown): number | null {
+  if (value == null || value === '') return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+/** Exact DOT or MC from the live census when the active/pending snapshot has no row. */
+async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<CarrierSearchResult | null> {
+  const where = mcOnly
+    ? `docket1='${num}' AND docket1prefix='MC'`
+    : `dot_number='${num}'`
+  const url = `https://data.transportation.gov/resource/az4n-8mr2.json?${new URLSearchParams({
+    '$where': where,
+    '$limit': '2'
+  })}`
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+  if (!res.ok) return null
+  const rows = await res.json()
+  if (!Array.isArray(rows) || rows.length !== 1) return null
+  const row = rows[0] as Record<string, string>
+  const dot = Number(row.dot_number)
+  if (!Number.isSafeInteger(dot) || dot <= 0) return null
+  const status = String(row.status_code || '').trim().toUpperCase()
+  if (status !== 'A' && status !== 'P' && status !== 'I') return null
+  const mc = row.docket1prefix === 'MC' ? censusNumber(row.docket1) : null
+  return {
+    dot,
+    mc,
+    name: censusText(row.legal_name) || '(NAME NOT ON FILE)',
+    dba: censusText(row.dba_name),
+    status,
+    street: censusText(row.phy_street),
+    city: censusText(row.phy_city),
+    st: censusText(row.phy_state),
+    zip: censusText(row.phy_zip),
+    country: censusText(row.phy_country) || 'US',
+    phone: censusText(row.phone),
+    email: censusText(row.email_address),
+    officer_1: censusText(row.company_officer_1),
+    officer_2: censusText(row.company_officer_2),
+    trucks: censusNumber(row.power_units) ?? 0,
+    power_units: censusNumber(row.power_units) ?? 0,
+    truck_units: censusNumber(row.truck_units) ?? 0,
+    bus_units: censusNumber(row.bus_units),
+    carship: censusText(row.carship),
+    business_org_desc: censusText(row.business_org_desc),
+    drivers: censusNumber(row.total_drivers) ?? 0,
+    total_cdl: censusNumber(row.total_cdl) ?? 0,
+    intrastate_drivers: censusNumber(row.total_intrastate_drivers),
+    mcs150_date: censusText(row.mcs150_date),
+    add_date: censusText(row.add_date),
+    mcs150_mileage: censusNumber(row.mcs150_mileage),
+    mcs150_mileage_year: censusText(row.mcs150_mileage_year),
+    op_type: censusText(row.carrier_operation),
+    safety_rating: censusText(row.safety_rating),
+    safety_rating_date: censusText(row.safety_rating_date),
+    review_date: censusText(row.review_date),
+    review_type: censusText(row.review_type),
+    hazmat_indicator: censusText(row.hm_ind),
+    general_freight: censusText(row.crgo_genfreight),
+    common_auth: null,
+    contract_auth: null,
+    broker_auth: null,
+    property_chk: null,
+    passenger_chk: null,
+    hhg_chk: null,
+    private_auth_chk: null,
+    enterprise_chk: null,
+    bipd_on_file: null,
+    bipd_required: null,
+    bipd_required_amount: null,
+    bond_on_file: null,
+    bond_required: null,
+    cargo_on_file: null,
+    cargo_required: null,
+    allowed_to_operate: null,
+    mcs150_outdated: 'N',
+    oos_date: null,
+    oos_col_present: false,
+    oos_reason: null,
+    oos_rescinded_date: null,
+    auth_revocations: 0,
+    insurance_filings: null,
+    live_census: true,
+    driver_oos: 0,
+    vehicle_oos: 0,
+    hazmat_oos: 0,
+    driver_insp: 0,
+    vehicle_insp: 0,
+    hazmat_insp: 0,
+    driver_oos_rate: 0,
+    vehicle_oos_rate: 0,
+    hazmat_oos_rate: 0,
+    nat_driver_oos_avg: null,
+    nat_vehicle_oos_avg: null,
+    nat_hazmat_oos_avg: null,
+    nat_avg_year: null,
+    insp_total: 0,
+    viol_total: 0,
+    driver_viol_total: null,
+    vehicle_viol_total: null,
+    hazmat_viol_total: null,
+    crash_total: 0,
+    crash_fatal: 0,
+    crash_injury: 0,
+    crash_tow: 0,
+    crash_older: null,
+    last_crash_date: null,
+    last_insp_date: null,
+    phone_carrier_count: null,
+    email_carrier_count: null,
+    address_carrier_count: null,
+    phone_inactive_count: null,
+    email_inactive_count: null,
+    address_inactive_count: null,
+    insight_phone_key: null,
+    insight_email_key: null,
+    insight_address_key: null
+  }
+}
+
+export interface AuthorityEvent {
+  docket: string
+  authority: string
+  action: string
+  served: string
+  disposition: string | null
+  dispositionServed: string | null
+}
+
+/** Live AuthHist rows for one DOT. The 4.9M-row file is not in the browser download. */
+export async function getAuthorityHistory(dot: number): Promise<AuthorityEvent[]> {
+  const clean = Math.floor(dot)
+  if (!Number.isSafeInteger(clean) || clean <= 0) return []
+  const padded = String(clean).padStart(8, '0')
+  const url = `https://data.transportation.gov/resource/9mw4-x3tu.json?${new URLSearchParams({
+    '$where': `dot_number='${padded}'`,
+    '$limit': '40'
+  })}`
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+  if (!res.ok) throw new Error(`AuthHist HTTP ${res.status}`)
+  const rows = await res.json()
+  if (!Array.isArray(rows)) return []
+  const events: AuthorityEvent[] = rows.map((row: Record<string, string>) => ({
+    docket: String(row.docket_number || ''),
+    authority: String(row.mod_col_1 || ''),
+    action: String(row.original_action_desc || ''),
+    served: String(row.orig_served_date || ''),
+    disposition: row.disp_action_desc ? String(row.disp_action_desc) : null,
+    dispositionServed: row.disp_served_date ? String(row.disp_served_date) : null
+  }))
+  events.sort((a, b) => b.served.localeCompare(a.served))
+  return events
+}
+
+export interface SharedEquipmentHit {
+  vin: string
+  dot: number
+  name: string | null
+  rows: number
+  firstDate: string
+  lastDate: string
+  /** Other USDOTs on this same VIN string. A wide count is a burned or pooled string. */
+  otherCarriers: number
+}
+
+/** Other USDOTs that recorded the same VIN string. Not a company link and not a risk grade. */
+export async function getSharedEquipment(dot: number, vins: string[]): Promise<SharedEquipmentHit[]> {
+  const cleanDot = Math.floor(dot)
+  const keys = [...new Set(vins.map(v => v.trim().toUpperCase().replace(/\s/g, '')).filter(v => /^[A-HJ-NPR-Z0-9]{17}$/.test(v) && !/^(.)\1{16}$/.test(v)))].slice(0, 40)
+  if (!keys.length || !Number.isSafeInteger(cleanDot) || cleanDot <= 0) return []
+  const { db, conn } = await getDuckDB()
+  const idxUrl = await resolveDataSource(db, 'vin_plate_index.parquet').catch(() => null)
+  if (!idxUrl) return []
+  const list = keys.map(v => `'${v.replace(/'/g, "''")}'`).join(',')
+  const source = idxUrl.replace(/'/g, "''")
+  const res = await conn.query(`
+    WITH hits AS (
+      SELECT vin_norm, dot, count(*)::INTEGER AS n,
+        strftime(min(try_strptime(upper(insp_date), '%d-%b-%y')), '%Y-%m-%d') AS first_date,
+        strftime(max(try_strptime(upper(insp_date), '%d-%b-%y')), '%Y-%m-%d') AS last_date
+      FROM '${source}'
+      WHERE vin_norm IN (${list}) AND dot IS NOT NULL AND dot <> ${cleanDot}
+      GROUP BY vin_norm, dot
+    ), wide AS (
+      SELECT vin_norm, count(*)::INTEGER AS carriers FROM hits GROUP BY vin_norm
+    )
+    SELECT h.vin_norm, h.dot, h.n, h.first_date, h.last_date, w.carriers
+    FROM hits h JOIN wide w USING (vin_norm)
+    WHERE w.carriers <= 30
+    ORDER BY w.carriers DESC, h.n DESC
+    LIMIT 40
+  `)
+  const raw = res.toArray() as Array<Record<string, unknown>>
+  const dots = [...new Set(raw.map(r => Number(r.dot)).filter(n => Number.isSafeInteger(n) && n > 0))]
+  const names = new Map<number, string>()
+  if (dots.length) {
+    const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+    const details = detailsUrl.replace(/'/g, "''")
+    const named = await conn.query(`SELECT dot, name FROM '${details}' WHERE dot IN (${dots.join(',')})`)
+    for (const row of named.toArray() as Array<Record<string, unknown>>) names.set(Number(row.dot), String(row.name || ''))
+  }
+  return raw.map(row => ({
+    vin: String(row.vin_norm || ''),
+    dot: Number(row.dot),
+    name: names.get(Number(row.dot)) || null,
+    rows: Number(row.n || 0),
+    firstDate: String(row.first_date || ''),
+    lastDate: String(row.last_date || ''),
+    otherCarriers: Number(row.carriers || 0)
+  }))
 }
 
 function getCacheKey(query: string, filters: SearchFilters, limit: number, offset: number = 0): string {
-  return `${query.trim().toUpperCase()}|${filters.searchField || 'all'}|${stateList(filters.state).join(',') || 'ALL'}|${filters.city || ''}|${filters.minTrucks || 0}|${filters.maxTrucks || 0}|${filters.authority || ''}|${filters.hazmatOnFile ? 1 : 0}|${filters.oosOnFile ? 1 : 0}|${limit}|${offset}`
+  return `${query.trim().toUpperCase()}|${filters.searchField || 'all'}|${predicateCacheKey(filters.predicates ?? [])}|${limit}|${offset}`
 }
 
 // Cautare avansata cu streaming in timp real (progressive load & pagination)
@@ -1022,10 +2371,12 @@ async function carriersForDots(
   if (!unique.length) return []
   const dcols = await availableColumns(conn, detailsUrl)
   const scols = await availableColumns(conn, safetyUrl)
-  const sc = stateClause(filters.state, 'c.')
-  const extra = [sc, ...filingClauses(filters, 'c.')].filter(Boolean).join(' AND ')
+  const predicates = filters.predicates ?? []
+  assertPredicateColumns(predicates, dcols, scols)
+  const extra = censusClauses(predicates, 'c.').join(' AND ')
+  const safetyWhere = safetyClauses(predicates, '').join(' AND ')
   const where = `WHERE c.dot IN (${unique.join(',')})${extra ? ` AND ${extra}` : ''}`
-  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, where, '', limit, offset, false, sort)
+  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, where, '', limit, offset, false, sort, safetyWhere)
   const rows = (await conn.query(sql)).toArray().map(mapCarrierRow)
   if (rows.length > 0 && totalOut) totalOut.value = unique.length
   return rows
@@ -1244,10 +2595,12 @@ async function searchCarriersInner(
         keyConditions.push(`(c.dot = ${num} OR c.mc = ${num})`)
       }
 
-      keyConditions.push(...scopeClauses(filters, 'c.'))
-
       const dcols = await availableColumns(conn, detailsUrl)
       const scols = await availableColumns(conn, safetyUrl)
+      const predicates = filters.predicates ?? []
+      assertPredicateColumns(predicates, dcols, scols)
+      keyConditions.push(...censusClauses(predicates, 'c.'))
+      const safetyWhere = safetyClauses(predicates, '').join(' AND ')
       const fastKeySql = buildOptimizedProfileQuery(
         detailsUrl,
         safetyUrl,
@@ -1255,7 +2608,11 @@ async function searchCarriersInner(
         scols,
         `WHERE ${keyConditions.join(' AND ')}`,
         '',
-        limit
+        limit,
+        0,
+        false,
+        sort,
+        safetyWhere
       )
 
       try {
@@ -1263,6 +2620,17 @@ async function searchCarriersInner(
         const fastRows = fastResult.toArray().map(mapCarrierRow)
         if (fastRows.length > 0) {
           return fastRows
+        }
+        // An exact DOT or MC that is absent from the active/pending snapshot.
+        // Name search never reaches this branch. Inactive registrations stay out of it.
+        // A predicate stays on the snapshot. The live census row does not carry it.
+        if (!hasBrowseFilters(filters) && (isPureNumber || isMcNumber || searchField === 'dot' || searchField === 'mc')) {
+          try {
+            const live = await lookupMissedRegistration(num, isMcNumber || searchField === 'mc')
+            if (live) return [live]
+          } catch {
+            // The live census is a fallback. A network miss continues the prefix search.
+          }
         }
         // If exact key match not found (e.g. typing prefix like 534...), continue to standard prefix search
       } catch (e) {
@@ -1397,7 +2765,8 @@ async function searchCarriersInner(
     }
   }
 
-  conditions.push(...scopeClauses(filters, 'c.'))
+  const predicates = filters.predicates ?? []
+  conditions.push(...censusClauses(predicates, 'c.'))
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   let orderByClause = ''
@@ -1495,8 +2864,10 @@ async function searchCarriersInner(
 
   const dcols = await availableColumns(conn, detailsUrl)
   const scols = await availableColumns(conn, safetyUrl)
+  assertPredicateColumns(predicates, dcols, scols)
+  const safetyWhere = safetyClauses(predicates, '').join(' AND ')
   const withTotal = !!totalOut
-  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, whereClause, orderByClause, limit, offset, withTotal, sort)
+  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, whereClause, orderByClause, limit, offset, withTotal, sort, safetyWhere)
 
   try {
     const arrowResult = await conn.query(sql)
@@ -1557,7 +2928,7 @@ export async function searchCarriersWithTotal(
 // 143 there vs 435 real matches).
 export async function countMatchingCarriers(query: string, filters: SearchFilters = {}): Promise<number> {
   const q = query.trim()
-  if (!q && !filters.state && !filters.city && !filters.minTrucks && !filters.maxTrucks && !filters.authority && !filters.hazmatOnFile && !filters.oosOnFile) return 0
+  if (!q && !hasBrowseFilters(filters)) return 0
   const { db, conn } = await getDuckDB()
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
   const searchField = filters.searchField || 'all'
@@ -1649,25 +3020,25 @@ export async function countMatchingCarriers(query: string, filters: SearchFilter
     }
   }
 
-  {
-    const sc = stateClause(filters.state)
-    if (sc) conditions.push(sc)
-  }
-  if (filters.city && filters.city.trim()) {
-    conditions.push(`UPPER(city) LIKE '%${filters.city.trim().toUpperCase().replace(/'/g, "''")}%'`)
-  }
-  if (typeof filters.minTrucks === 'number' && Number.isFinite(filters.minTrucks) && filters.minTrucks > 0) {
-    conditions.push(`power_units >= ${Math.floor(filters.minTrucks)}`)
-  }
-  if (typeof filters.maxTrucks === 'number' && Number.isFinite(filters.maxTrucks) && filters.maxTrucks > 0) {
-    conditions.push(`power_units <= ${Math.floor(filters.maxTrucks)}`)
-  }
-  conditions.push(...filingClauses(filters))
+  const predicates = filters.predicates ?? []
+  const dcols = await availableColumns(conn, detailsUrl)
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  const scols = await availableColumns(conn, safetyUrl)
+  assertPredicateColumns(predicates, dcols, scols)
+  conditions.push(...censusClauses(predicates, ''))
+  const safety = safetyClauses(predicates, 's.')
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+  const sql = safety.length
+    ? `WITH census AS (SELECT * FROM '${detailsUrl}' ${where})
+       SELECT count(*)::INTEGER AS n FROM census c
+       LEFT JOIN '${safetyUrl}' s ON c.dot = s.dot_number
+       WHERE ${safety.join(' AND ')}`
+    : `SELECT count(*)::INTEGER AS n FROM '${detailsUrl}' ${where}`
   try {
-    const res = await conn.query(`SELECT count(*)::INTEGER FROM '${detailsUrl}' ${where}`)
-    return Number(res.toArray()[0]?.['count_star()'] || res.toArray()[0]?.[0] || 0)
+    const res = await conn.query(sql)
+    const row = res.toArray()[0] as Record<string, unknown> | undefined
+    return Number(row?.n ?? row?.['count_star()'] ?? 0)
   } catch (err) {
     console.error('DuckDB query error in countMatchingCarriers:', err)
     // Propagate. A failed count is not "zero matches" — returning 0 here would
@@ -1906,6 +3277,61 @@ async function getCarrierChangesInner(options: {
   }
 }
 
+/** Distinct USDOTs with a filing-change row in the ledger window.
+ *  The window matches the change ledger: days before the latest ledger time, not the wall clock.
+ *  `total` is distinct USDOTs. It is not the number of change rows. */
+export async function getFilingChangeCarrierPage(offset = 0, limit = 50, windowDays = 1): Promise<{ total: number; dots: number[] }> {
+  if (!Number.isSafeInteger(windowDays) || windowDays <= 0) throw new Error('Invalid change-feed window')
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid change-feed offset')
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100) throw new Error('Invalid change-feed limit')
+  const { db, conn } = await getDuckDB()
+  const changesUrl = await resolveDataSource(db, 'changes.parquet')
+  const src = `'${changesUrl.replace(/'/g, "''")}'`
+  const where = `category IN (${FILING_CHANGE_SQL}) AND epoch(coalesce(source_updated_at, first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - ${Math.floor(windowDays) * 86400} FROM ${src})`
+  const countRes = await conn.query(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
+  const total = Number(countRes.toArray()[0]?.total ?? 0)
+  const page = await conn.query(`
+    SELECT dot
+    FROM ${src}
+    WHERE ${where}
+    GROUP BY dot
+    ORDER BY max(epoch(coalesce(source_updated_at, first_observed_at))) DESC, dot ASC
+    LIMIT ${limit} OFFSET ${offset}
+  `)
+  return { total, dots: page.toArray().map((row: { dot: unknown }) => Number(row.dot)).filter(dot => Number.isSafeInteger(dot) && dot > 0) }
+}
+
+/** Distinct profile USDOTs whose insight key is one of the published shared values.
+ *  A carrier on two of those values counts once. The total is not the sum of the board counts. */
+export async function getInsightKeyCarrierPage(
+  column: 'insight_phone_key' | 'insight_email_key' | 'insight_address_key',
+  keys: string[],
+  offset = 0,
+  limit = 50
+): Promise<{ total: number; dots: number[] }> {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid list offset')
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100) throw new Error('Invalid list limit')
+  const usable = keys.map(key => key.trim()).filter(Boolean).slice(0, 100)
+  if (!usable.length) return { total: 0, dots: [] }
+  const { db, conn } = await getDuckDB()
+  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+  const cols = await availableColumns(conn, detailsUrl)
+  if (!cols.has(column)) throw new Error(`This snapshot has no ${column}`)
+  const src = `'${detailsUrl.replace(/'/g, "''")}'`
+  const list = usable.map(key => `'${key.replace(/'/g, "''")}'`).join(',')
+  const where = `${column} IN (${list})`
+  const countRes = await conn.query(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
+  const total = Number(countRes.toArray()[0]?.total ?? 0)
+  const page = await conn.query(`
+    SELECT DISTINCT dot
+    FROM ${src}
+    WHERE ${where}
+    ORDER BY dot
+    LIMIT ${limit} OFFSET ${offset}
+  `)
+  return { total, dots: page.toArray().map((row: { dot: unknown }) => Number(row.dot)).filter(dot => Number.isSafeInteger(dot) && dot > 0) }
+}
+
 export async function getCarrierChangeSummary(windowDays: number | null = 1, dot?: number) {
   return withDatasetCacheFallback(() => getCarrierChangeSummaryInner(windowDays, dot))
 }
@@ -1940,6 +3366,11 @@ export async function getChangeFeedMetadata(): Promise<ChangeFeedMetadata> {
 export interface SharedCarrierGroupResult {
   total: number
   carriers: CarrierSearchResult[]
+  /** Null when inactive filings were not requested, or the snapshot has no file. */
+  inactiveTotal: number | null
+  inactiveCarriers: CarrierSearchResult[]
+  /** True when the caller asked for inactive filings and this snapshot has no companion file. */
+  inactiveMissing: boolean
 }
 
 const ALLOWED_INSIGHT_COLUMNS: Record<'phone' | 'email' | 'address', string> = {
@@ -2119,16 +3550,64 @@ export async function getSharedCarrierGroup(
   type: 'phone' | 'email' | 'address',
   key: string,
   offset = 0,
-  limit = 50
+  limit = 50,
+  includeInactive = false
 ): Promise<SharedCarrierGroupResult> {
-  return withDatasetCacheFallback(() => getSharedCarrierGroupInner(type, key, offset, limit))
+  return withDatasetCacheFallback(() => getSharedCarrierGroupInner(type, key, offset, limit, includeInactive))
+}
+
+const emptySharedGroup = (): SharedCarrierGroupResult => ({
+  total: 0,
+  carriers: [],
+  inactiveTotal: null,
+  inactiveCarriers: [],
+  inactiveMissing: false
+})
+
+async function inactiveFilingsOnKey(
+  db: Awaited<ReturnType<typeof getDuckDB>>['db'],
+  conn: Awaited<ReturnType<typeof getDuckDB>>['conn'],
+  colName: string,
+  escapedKey: string
+): Promise<Pick<SharedCarrierGroupResult, 'inactiveTotal' | 'inactiveCarriers' | 'inactiveMissing'>> {
+  try {
+    const url = await resolveDataSource(db, 'inactive_contacts.parquet')
+    const source = `'${url}'`
+    const countRes = await conn.query(`
+      SELECT count(DISTINCT dot)::INTEGER AS total
+      FROM ${source}
+      WHERE ${colName} = '${escapedKey}'
+    `)
+    const inactiveTotal = Number(countRes.toArray()[0]?.total ?? 0)
+    const dataRes = await conn.query(`
+      SELECT dot, name, street, city, st, zip
+      FROM ${source}
+      WHERE ${colName} = '${escapedKey}'
+      ORDER BY name, dot
+      LIMIT 200
+    `)
+    const inactiveCarriers = dataRes.toArray().map((row: any) => mapCarrierRow({
+      dot: row.dot,
+      name: row.name,
+      status: 'I',
+      street: row.street,
+      city: row.city,
+      st: row.st,
+      zip: row.zip,
+      oos_col_present: 'missing'
+    }))
+    return { inactiveTotal, inactiveCarriers, inactiveMissing: false }
+  } catch {
+    return { inactiveTotal: null, inactiveCarriers: [], inactiveMissing: true }
+  }
 }
 
 async function getSharedCarrierGroupInner(
   type: 'phone' | 'email' | 'address',
   key: string,
   offset = 0,
-  limit = 50
+  limit = 50,
+  includeInactive = false
 ): Promise<SharedCarrierGroupResult> {
   const colName = ALLOWED_INSIGHT_COLUMNS[type]
   if (!colName) {
@@ -2136,7 +3615,7 @@ async function getSharedCarrierGroupInner(
   }
   let cleanKey = String(key || '').trim()
   if (!cleanKey) {
-    return { total: 0, carriers: [] }
+    return emptySharedGroup()
   }
   if (type === 'phone') {
     cleanKey = cleanKey.replace(/\D/g, '')
@@ -2167,9 +3646,12 @@ async function getSharedCarrierGroupInner(
   `
   const countRes = await conn.query(countSql)
   const total = Number(countRes.toArray()[0]?.total ?? 0)
+  const inactive = includeInactive && offset === 0
+    ? await inactiveFilingsOnKey(db, conn, colName, escapedKey)
+    : { inactiveTotal: null, inactiveCarriers: [], inactiveMissing: false }
 
   if (total === 0) {
-    return { total: 0, carriers: [] }
+    return { total: 0, carriers: [], ...inactive }
   }
 
   // Deterministic canonical distinct DOT with pagination
@@ -2205,5 +3687,5 @@ async function getSharedCarrierGroupInner(
 
   const dataRes = await conn.query(querySql)
   const carriers = dataRes.toArray().map(mapCarrierRow)
-  return { total, carriers }
+  return { total, carriers, ...inactive }
 }

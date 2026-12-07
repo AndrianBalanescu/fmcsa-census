@@ -34,6 +34,7 @@ import {
   flagLabel
 } from '~/composables/useFieldLabels'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
+import EntityChip from '~/components/EntityChip.vue'
 
 const props = withDefaults(defineProps<{
   change: CarrierChange
@@ -320,20 +321,31 @@ function formatDateOnly(isoStr: string | null): string {
     class="dense-change"
     :title="denseTip"
   >
-    <button type="button" class="dense-who" @click="emit('view-carrier', change.dot)">
-      <strong>{{ change.carrier_name }}</strong>
-      <span>{{ change.dot }}<template v-if="change.st"> · {{ change.st }}</template></span>
-    </button>
-    <span class="dense-cat" :class="categoryMeta.badgeClass">{{ categoryMeta.shortLabel }}</span>
-    <span class="dense-what">{{ change.title.replace(/ changed$/, '') }}</span>
-    <span class="dense-diff">
-      <s>{{ decodedOld.display }}</s>
-      <span>→</span>
-      <b>{{ decodedNew.display }}</b>
-      <em v-if="fleetDelta" :class="{ up: fleetDelta.startsWith('+'), down: fleetDelta.startsWith('-') }">{{ fleetDelta }}</em>
-    </span>
-    <time>{{ (change.first_observed_at || '').slice(0, 10) || '—' }}</time>
-    <button type="button" class="dense-focus" title="Show only this carrier" @click="emit('focus-carrier', { dot: change.dot, name: change.carrier_name })">only</button>
+    <div v-if="showCarrierHeader" class="dense-id">
+      <EntityChip kind="company" compact :value="change.carrier_name || `USDOT ${change.dot}`" :dot="change.dot" />
+      <EntityChip kind="dot" compact :value="change.dot" />
+      <EntityChip v-if="change.st" kind="state" compact :interactive="false" :value="change.st" />
+    </div>
+    <div class="dense-meta">
+      <span class="dense-cat" :class="categoryMeta.badgeClass">{{ categoryMeta.shortLabel }}</span>
+      <span class="dense-what">{{ change.title.replace(/ changed$/, '') }}</span>
+      <time>{{ (change.first_observed_at || '').slice(0, 10) || '—' }}</time>
+    </div>
+    <div class="dense-foot">
+      <span class="dense-diff">
+        <s>{{ decodedOld.display }}</s>
+        <span>→</span>
+        <b>{{ decodedNew.display }}</b>
+        <em v-if="fleetDelta" :class="{ up: fleetDelta.startsWith('+'), down: fleetDelta.startsWith('-') }">{{ fleetDelta }}</em>
+      </span>
+      <button
+        v-if="showCarrierHeader"
+        type="button"
+        class="dense-focus"
+        title="Show only this carrier"
+        @click="emit('focus-carrier', { dot: change.dot, name: change.carrier_name })"
+      >only</button>
+    </div>
   </article>
   <article
     v-else
@@ -599,42 +611,35 @@ function formatDateOnly(isoStr: string | null): string {
   word-break: break-word;
 }
 .dense-change {
-  display: grid;
-  grid-template-columns: minmax(140px, 220px) 72px minmax(90px, 160px) minmax(120px, 1fr) 78px 36px;
-  align-items: center;
-  gap: 8px;
-  height: 44px;
-  max-height: 100px;
-  padding: 0 8px;
-  background: #fff;
-  border-bottom: 1px solid #eef2f6;
-  font-size: 12px;
-  line-height: 1.2;
-  overflow: hidden;
-}
-.dense-who {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  gap: 4px;
   min-width: 0;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  text-align: left;
-}
-.dense-who strong {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding: 8px 10px;
+  background: var(--omc-surface);
+  border: 1px solid var(--omc-line);
+  border-radius: var(--omc-radius);
+  color: var(--omc-ink);
   font-size: 12px;
-  color: #0f172a;
+  line-height: 1.25;
 }
-.dense-who span { font-size: 10px; color: #64748b; font-variant-numeric: tabular-nums; }
-.dense-who:hover strong { color: #087f73; }
+.dense-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.dense-id :deep(.ec-company) { max-width: 100%; min-width: 0; overflow: hidden; }
+.dense-id :deep(.ec-company .ec-val) { min-width: 0; }
+.dense-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--omc-muted);
+}
 .dense-cat {
-  justify-self: start;
   padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid;
@@ -643,36 +648,37 @@ function formatDateOnly(isoStr: string | null): string {
   white-space: nowrap;
 }
 .dense-what {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #334155;
+  color: var(--omc-ink);
 }
+.dense-change time { font-size: 11px; color: var(--omc-muted); font-variant-numeric: tabular-nums; }
+.dense-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .dense-diff {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.dense-diff s { color: #94a3b8; text-decoration-thickness: 1px; }
-.dense-diff b { color: #0f172a; }
+.dense-diff s { color: var(--omc-faint); text-decoration-thickness: 1px; }
+.dense-diff b { color: var(--omc-ink); }
 .dense-diff em { font-style: normal; font-weight: 750; }
-.dense-diff em.up { color: #047857; }
+.dense-diff em.up { color: var(--omc-accent-ink); }
 .dense-diff em.down { color: #be123c; }
-.dense-change time { font-size: 11px; color: #64748b; font-variant-numeric: tabular-nums; }
 .dense-focus {
   border: 0;
   background: none;
-  color: #087f73;
+  color: var(--omc-accent);
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   padding: 0;
-}
-@media (max-width: 800px) {
-  .dense-change { grid-template-columns: minmax(0, 1fr) auto auto; height: auto; max-height: 100px; padding: 4px 8px; }
-  .dense-what, .dense-focus { display: none; }
+  flex: none;
 }
 </style>

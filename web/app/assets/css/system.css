@@ -1,5 +1,11 @@
 /* OhMyCarrier layout tokens.
-   The result list keeps every column. Narrow windows use the card view in the page, not a chopped grid.
+   The result list keeps every field. The list container, not the window, decides the row.
+   Above 1300px: name, USDOT/MC, phone/email, address, counts, pulse.
+   At 1300px the address sits under the officer, and USDOT, MC, phone, and email share the next column.
+   Below 900px the row pulse leaves. The opened record keeps its own.
+   Below 720px USDOT, MC, phone, and email wrap on one flex line across the whole row, including the space under the counts. The counts stay at the top right.
+   Below 480px the row is one column: the name wraps, the counts sit under it, and phone and email wrap inside the row.
+   Fleet counts stack in one column: trucks, drivers, CDL. Vehicle inspections sit on the truck row, driver inspections on the driver row, crashes and violations on the CDL row. Hazmat is the word in the mark color by the name, not a fourth count row. No unit text beside a number.
    The shell sidebar stays at 960px because AppShell's matchMedia uses that. */
 
 :root {
@@ -9,32 +15,432 @@
   --omc-line: #dce5eb;
   --omc-bg: #eef3f6;
   --omc-surface: #ffffff;
-  --omc-accent: #087f73;
-  --omc-accent-ink: #065f56;
+  --omc-accent: #008938;
+  --omc-accent-ink: #007c38;
+  --omc-mark: #f2b701;
   --omc-sidebar: #102c36;
   --omc-warn: #8a5a10;
   --omc-warn-bg: #fff8e8;
   --omc-warn-line: #f0d48a;
-  --omc-radius: 10px;
+  --omc-radius: 0.625rem;
+  --omc-sheet-w: min(100%, 34rem);
+  --omc-side-w: 13.25rem;
+  --omc-side-collapsed: 3.75rem;
   --omc-font: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --omc-list-cols: minmax(160px, 1.4fr) 100px 88px minmax(132px, 1fr) minmax(160px, 1.15fr) minmax(180px, 1.45fr) 52px 52px 48px 56px 52px;
+  --omc-num: #4d6472;
+  --omc-num-drivers: #1a56c4;
+  --omc-num-cdl: var(--omc-num-drivers);
+  --omc-num-crash: #8a5344;
+  --omc-num-haz: #8a5a10;
+  --omc-counts-w: 214px;
+  --omc-list-cols: minmax(200px, 1.35fr) minmax(128px, 0.62fr) minmax(200px, 1fr) minmax(210px, 1.35fr) var(--omc-counts-w) minmax(260px, 1.5fr);
 }
+
+.omc-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 4px;
+  row-gap: 0;
+  align-items: center;
+  justify-content: end;
+  box-sizing: border-box;
+  position: relative;
+  width: var(--omc-counts-w);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  container-type: inline-size;
+}
+.omc-counts::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  left: 0;
+  right: 0;
+  top: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: #e7f0fa;
+  pointer-events: none;
+}
+.omc-counts > * { position: relative; z-index: 1; }
+.omc-counts .omc-n,
+.omc-counts .omc-k,
+.omc-counts .omc-pair {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  white-space: nowrap;
+  text-align: right;
+}
+.omc-counts .omc-n {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+.omc-counts .stat-glyph {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.omc-counts .omc-fig {
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+mark.omc-hit {
+  background-image: linear-gradient(transparent 58%, #d6f08a 58%, #c6e86a 100%);
+  background-repeat: no-repeat;
+  color: inherit;
+  font: inherit;
+  padding: 0 1px;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Every mark sits on the right of its figure, including trucks, drivers, and CDL. */
+.omc-counts .omc-pair,
+.omc-counts .omc-k {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.record-panel .omc-counts::before { display: none; }
+.record-panel .omc-counts .omc-n { display: contents; }
+.record-panel .omc-cap {
+  display: flex;
+  align-items: center;
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+  gap: 3px;
+  width: 100%;
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 12px;
+  text-transform: uppercase;
+}
+.record-panel .omc-n-trucks .omc-cap { grid-area: 1 / 1; }
+.record-panel .omc-n-drivers .omc-cap { grid-area: 2 / 1; }
+.record-panel .omc-n-cdl .omc-cap { grid-area: 3 / 1; }
+.record-panel .omc-n-vinsp .omc-cap { grid-area: 1 / 2; }
+.record-panel .omc-n-dinsp .omc-cap { grid-area: 2 / 2; }
+.record-panel .omc-n-crash .omc-cap { grid-area: 3 / 2; }
+.record-panel .omc-n-vmkt .omc-cap { grid-area: 1 / 3; }
+.record-panel .omc-n-dmkt .omc-cap { grid-area: 2 / 3; }
+.record-panel .omc-n-viol .omc-cap { grid-area: 3 / 3; }
+.record-panel .omc-n-trucks .omc-pair { grid-area: 4 / 1; margin-top: 3px; }
+.record-panel .omc-n-drivers .omc-pair { grid-area: 5 / 1; }
+.record-panel .omc-n-cdl .omc-pair { grid-area: 6 / 1; }
+.record-panel .omc-n-vinsp .omc-pair { grid-area: 4 / 2; margin-top: 3px; }
+.record-panel .omc-n-dinsp .omc-pair { grid-area: 5 / 2; }
+.record-panel .omc-n-crash .omc-pair { grid-area: 6 / 2; }
+.record-panel .omc-n-vmkt .omc-pair { grid-area: 4 / 3; margin-top: 3px; }
+.record-panel .omc-n-dmkt .omc-pair { grid-area: 5 / 3; }
+.record-panel .omc-n-viol .omc-pair { grid-area: 6 / 3; }
+.record-panel .omc-n-vmkt .omc-cap,
+.record-panel .omc-n-vmkt .omc-pair,
+.record-panel .omc-n-dmkt .omc-cap,
+.record-panel .omc-n-dmkt .omc-pair {
+  justify-self: end;
+  width: max-content;
+  margin-left: auto;
+  padding: 0 3px;
+  border-radius: 4px;
+}
+.record-panel .omc-n-vmkt .omc-pair,
+.record-panel .omc-n-dmkt .omc-pair { font-weight: 750; }
+.record-panel .omc-n-vmkt.clean .omc-cap,
+.record-panel .omc-n-vmkt.clean .omc-pair,
+.record-panel .omc-n-dmkt.clean .omc-cap,
+.record-panel .omc-n-dmkt.clean .omc-pair { color: #14532d; background: #cfe6b8; }
+.record-panel .omc-n-vmkt.marked .omc-cap,
+.record-panel .omc-n-vmkt.marked .omc-pair,
+.record-panel .omc-n-dmkt.marked .omc-cap,
+.record-panel .omc-n-dmkt.marked .omc-pair { color: #9f1239; background: #f6e4e6; }
+.record-panel .omc-n-vmkt.same .omc-cap,
+.record-panel .omc-n-vmkt.same .omc-pair,
+.record-panel .omc-n-dmkt.same .omc-cap,
+.record-panel .omc-n-dmkt.same .omc-pair { color: #334155; background: #e2e8f0; }
+.record-panel .row-pulse { min-height: 108px; }
+.omc-counts .omc-n {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 16px;
+  color: var(--omc-num);
+}
+.omc-counts .omc-fig {
+  --ch: 1;
+  font-size: clamp(8px, calc(((100cqi - 8px) / 3 - 14px) / var(--ch) / 0.62), 1em);
+}
+.omc-counts .omc-k {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: inherit;
+  cursor: pointer;
+}
+.omc-counts span.omc-k { cursor: default; }
+.omc-counts .omc-n-trucks { grid-area: 1 / 1; }
+.omc-counts .omc-n-drivers { grid-area: 2 / 1; color: var(--omc-num-drivers); }
+.omc-counts .omc-n-cdl { grid-area: 3 / 1; color: var(--omc-num-cdl); }
+.omc-counts .omc-n-vinsp { grid-area: 1 / 2; }
+.omc-counts .omc-n-dinsp { grid-area: 2 / 2; color: var(--omc-num-drivers); }
+.omc-counts .omc-n-crash { grid-area: 3 / 2; color: var(--omc-num-crash); }
+.omc-counts .omc-n-vmkt { grid-area: 1 / 3; padding: 0 3px; box-sizing: border-box; }
+.omc-counts .omc-n-dmkt { grid-area: 2 / 3; padding: 0 3px; box-sizing: border-box; }
+.omc-counts .omc-n-vmkt.clean,
+.omc-counts .omc-n-vmkt.marked,
+.omc-counts .omc-n-vmkt.same,
+.omc-counts .omc-n-dmkt.clean,
+.omc-counts .omc-n-dmkt.marked,
+.omc-counts .omc-n-dmkt.same {
+  justify-self: end;
+  width: max-content;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  font-weight: 750;
+}
+.omc-counts .omc-n-vmkt.clean,
+.omc-counts .omc-n-dmkt.clean { color: #14532d; background: #cfe6b8; }
+.omc-counts .omc-n-vmkt.marked,
+.omc-counts .omc-n-dmkt.marked { color: #9f1239; background: #f6e4e6; }
+.omc-counts .omc-n-vmkt.same,
+.omc-counts .omc-n-dmkt.same { color: #334155; background: #e2e8f0; }
+.omc-counts .omc-n-viol { grid-area: 3 / 3; color: var(--omc-num); padding: 0 3px; box-sizing: border-box; }
+.carrier-workspace .omc-counts .omc-expand-wrap {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  justify-self: center;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.record-panel .omc-counts .omc-expand-wrap { grid-row: 7; }
+.carrier-workspace .omc-counts .omc-expand {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 4.75rem;
+  min-width: 4.75rem;
+  height: auto;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 2px 6px 1px;
+  border: 0;
+  border-radius: 8px;
+  background: #e7eef2;
+  color: #3d5564;
+  box-shadow: none;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.carrier-workspace .omc-counts .omc-expand svg {
+  width: 12px;
+  height: 12px;
+  transition: transform .15s ease;
+}
+.crow.open .omc-counts .omc-expand { background: #d1fae5; color: #065f46; }
+.crow.open .omc-counts .omc-expand svg { transform: rotate(180deg); }
 
 .omc-list {
   display: grid;
   grid-template-columns: var(--omc-list-cols);
-  column-gap: 6px;
-  align-items: center;
-  min-width: 1180px;
+  column-gap: 10px;
+  row-gap: 4px;
+  align-items: start;
+  min-width: 0;
 }
 
 .omc-list > * {
   min-width: 0;
 }
 
+.omc-list-scroll .crow > .facts { display: contents; }
+
+.omc-list-scroll .crow > .row-tools {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  align-self: center;
+}
+
 .omc-list-scroll {
+  container-type: inline-size;
+  container-name: desk;
   overflow-x: auto;
   max-width: 100%;
   background: var(--omc-surface);
+}
+
+/* Dialogs follow the list density. Width, type, and controls are rem, capped by the viewport. */
+.omc-sheet {
+  width: var(--omc-sheet-w);
+  max-height: min(82vh, 36rem);
+  border-radius: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.carrier-workspace .omc-sheet :where(h2, h3) { font-size: 0.95rem; line-height: 1.25; }
+.carrier-workspace .omc-sheet button {
+  min-height: 0;
+  height: auto;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: none;
+}
+.carrier-workspace .omc-sheet > .p-4,
+.carrier-workspace .omc-sheet > .p-3 { padding: 0.7rem 0.8rem; }
+
+@container desk (max-width: 1300px) {
+  .omc-list {
+    --omc-counts-w: 198px;
+    --omc-desk-cols: minmax(0, 1.35fr) minmax(168px, 1.05fr) var(--omc-counts-w) minmax(150px, 0.95fr);
+    grid-template-columns: var(--omc-desk-cols);
+    row-gap: 4px;
+    column-gap: 8px;
+    align-items: center;
+  }
+  .omc-list-scroll .crow.omc-list > .who-wrap { display: contents; }
+  .omc-list-scroll .crow .who,
+  .omc-list-scroll .crow .row-tools,
+  .omc-list-scroll .crow .cell.addr { min-width: 0; }
+  .omc-list-scroll .crow .who { grid-column: 1; grid-row: 1; align-self: start; }
+  .omc-list-scroll .crow .cell.addr { grid-column: 1; grid-row: 2; align-self: start; }
+  .omc-list-scroll .crow > .row-tools { grid-column: 1 / -1; grid-row: 4; align-self: center; }
+  .omc-list-scroll .crow .stack:not(.contact) { grid-column: 2; grid-row: 1; align-self: end; }
+  .omc-list-scroll .crow .stack.contact { grid-column: 2; grid-row: 2 / span 2; align-self: center; }
+  .omc-list-scroll .crow .omc-counts { grid-column: 3; grid-row: 1 / span 3; align-self: center; }
+  .omc-list-scroll .crow .row-pulse { grid-column: 4; grid-row: 1 / span 3; align-self: center; }
+  .crow-head.omc-list {
+    grid-template-rows: auto auto;
+    row-gap: 0;
+  }
+  .crow-head.omc-list > :nth-child(1) { grid-column: 1; grid-row: 1 / span 2; align-self: end; }
+  .crow-head.omc-list > .head-ids { grid-column: 2; grid-row: 1; align-self: end; }
+  .crow-head.omc-list > .head-contact { grid-column: 2; grid-row: 2; align-self: start; }
+  .crow-head.omc-list > .head-addr { display: none; }
+  .crow-head.omc-list > .omc-counts { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
+  .crow-head.omc-list > .pulse-head { grid-column: 4; grid-row: 1 / span 2; align-self: center; }
+}
+
+@container desk (max-width: 900px) {
+  .omc-list {
+    --omc-counts-w: 176px;
+    --omc-desk-cols: minmax(0, 1.2fr) minmax(0, 1fr) var(--omc-counts-w);
+    grid-template-columns: var(--omc-desk-cols);
+  }
+  .omc-counts .omc-k { font-size: 9px; }
+  .omc-list-scroll .crow .row-pulse,
+  .crow-head.omc-list > .pulse-head { display: none; }
+}
+
+@container desk (max-width: 720px) {
+  .omc-list {
+    --omc-counts-w: 168px;
+    --omc-desk-cols: minmax(0, 1fr) var(--omc-counts-w);
+    grid-template-columns: var(--omc-desk-cols);
+  }
+  .omc-list-scroll .crow > .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    grid-column: 1 / -1;
+    grid-row: 3;
+    min-width: 0;
+  }
+  .omc-list-scroll .crow > .facts > .stack { display: contents; }
+  .omc-list-scroll .crow > .facts .cell.phone,
+  .omc-list-scroll .crow > .facts .cell.email {
+    flex: 0 0 auto;
+    min-width: max-content;
+    max-width: none;
+    overflow: visible;
+  }
+  .omc-list-scroll .crow > .facts .cell.email { margin-left: auto; }
+  .omc-list-scroll .crow > .row-tools { grid-column: 1 / -1; grid-row: 4; }
+  .omc-list-scroll .crow .omc-counts {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: start;
+  }
+  .crow-head.omc-list > .head-ids,
+  .crow-head.omc-list > .head-contact { display: none; }
+  .crow-head.omc-list > :nth-child(1) { grid-column: 1; grid-row: 1; align-self: end; }
+  .crow-head.omc-list > .omc-counts { grid-column: 2; grid-row: 1; align-self: center; }
+}
+
+@container desk (max-width: 480px) {
+  .omc-list {
+    --omc-counts-w: 156px;
+    --omc-desk-cols: minmax(0, 1fr) var(--omc-counts-w);
+    grid-template-columns: var(--omc-desk-cols);
+  }
+  .omc-counts { width: var(--omc-counts-w); }
+  .omc-counts .omc-k { font-size: 9px; }
+  .omc-list-scroll .crow .who,
+  .omc-list-scroll .crow .cell.addr { grid-column: 1; min-width: 0; }
+  .omc-list-scroll .crow .who { grid-row: 1; }
+  .omc-list-scroll .crow .cell.addr { grid-row: 2; }
+  .omc-list-scroll .crow .omc-counts {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: var(--omc-counts-w);
+    align-self: start;
+  }
+  .omc-list-scroll .crow > .facts { grid-column: 1 / -1; grid-row: 3; }
+  .omc-list-scroll .crow > .row-tools { grid-column: 1 / -1; grid-row: 4; }
+  .omc-list-scroll .crow .who strong {
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .omc-list-scroll .crow > .facts .cell.phone,
+  .omc-list-scroll .crow > .facts .cell.email {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .omc-list-scroll .crow .cell.phone .ec-chip,
+  .omc-list-scroll .crow .cell.email .ec-chip,
+  .omc-list-scroll .crow .cell.phone .ec-val,
+  .omc-list-scroll .crow .cell.email .ec-val {
+    flex-shrink: 1 !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: auto !important;
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    text-overflow: clip !important;
+  }
+  .crow-head.omc-list > :nth-child(1) { grid-column: 1; grid-row: 1; }
+  .crow-head.omc-list > .omc-counts { grid-column: 1; grid-row: 2; }
 }
 

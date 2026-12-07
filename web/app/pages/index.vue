@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import {
-  searchCarriers, searchCarriersWithTotal, batchLookupCarriers, type SortSpec,
+  searchCarriers, searchCarriersWithTotal, batchLookupCarriers, getSnapshotOosMarket, getMeanFilePointTop, getHeavyCountGreens, type SortSpec,
+  type MeanFilePointPlace, type SnapshotOosMarket, type HeavyCountGreens,
   getSharedCarrierGroup, getShipperCarrierGroup,
   type CarrierSearchResult, type SearchFilters, type ShipperCarrierItem
 } from '~/composables/useDuckDB'
 import { formatInsurance, highlightMatch as highlightCarrierText } from '~/composables/useCarrierPresentation'
+import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
+import { HISTORY_QUICK_LISTS, publishedList, publishedListFromHash, publishedListPage } from '~/composables/usePublishedLists'
+import { DESK_MIX, DESK_MIX_NOTE, isDeskMix } from '~/data/desk-mix'
 import {
   readCarrierLists, writeCarrierLists, parseCarrierListFile, createCarrierList,
   MAX_CARRIER_LIST_IMPORT_BYTES, MAX_CARRIER_LISTS, MAX_DOTS_PER_LIST, type CarrierListFile
 } from '~/composables/useCarrierLists'
 import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
-import CarrierRecordRow from '~/components/CarrierRecordRow.vue'
+import DeskDex from '~/components/DeskDex.vue'
+import StatColumnKey from '~/components/StatColumnKey.vue'
+import TopFilePoints from '~/components/TopFilePoints.vue'
+import CarrierRecordPanel from '~/components/CarrierRecordPanel.vue'
 import CompactCarrierRow from '~/components/CompactCarrierRow.vue'
+import MapsMark from '~/components/MapsMark.vue'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
 import CarrierOperatingStatus from '~/components/CarrierOperatingStatus.vue'
 import CarrierInsightChips from '~/components/CarrierInsightChips.vue'
@@ -21,18 +29,32 @@ import { useDatasetSync } from '~/composables/useDatasetSync'
 import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult } from '~/composables/useQcMobile'
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import { siteUrl } from '~/composables/useSiteUrl'
+import { useDeskSettings } from '~/composables/useDeskSettings'
+import { downloadDatasetForOffline, formatDatasetBytes, getOfflineDownloadPlan } from '~/composables/useDatasetCache'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
+import CarrierFilterBar from '~/components/CarrierFilterBar.vue'
 import {
-  Search, Truck, ShieldCheck, MapPin, ExternalLink, Zap, Phone, Mail,
+  decodePredicates, decodeSort, defaultPredicates, defaultSortDirection, encodeDeskQuery,
+  isDeskFilterParam, predicateCacheKey, sortLabel,
+  type CarrierPredicate, type DeskSort, type SortKey
+} from '~/composables/useCarrierFilters'
+import {
+  Search, Truck, ShieldCheck, ExternalLink, Zap, Phone, Mail, BookOpen,
   User, AlertCircle, CheckCircle2, XCircle, Star, History, SlidersHorizontal,
-  Copy, Check, Share2, Trash2, X, ClipboardList, Rows3, LayoutGrid,
+  Check, Code2, Share2, Trash2, X, ClipboardList,
   AlertTriangle, ShieldAlert, Award, ChevronDown, ChevronUp, Eye, Building2,
   ChevronRight, RefreshCw, FileText, ArrowUpDown, ArrowUp, ArrowDown,
-  FlaskConical
+  FlaskConical, Shuffle
 } from 'lucide-vue-next'
 
 // Dataset freshness badge (reads the data/meta.json manifest)
 const { meta: datasetMeta, startDatasetWatch } = useDatasetSync()
+const oosMarket = ref<SnapshotOosMarket | null>(null)
+const heavyGreens = ref<HeavyCountGreens | null>(null)
+const filePointTop = ref<Map<number, MeanFilePointPlace> | null>(null)
+function topOf(dot: number): MeanFilePointPlace | null {
+  return filePointTop.value?.get(dot) ?? null
+}
 
 
 // Official QCMobile verification (user-supplied web key, browser-only)
@@ -89,59 +111,48 @@ const hasMoreResults = ref(false)
 const currentOffset = ref(0)
 const PAGE_SIZE = 50
 
-// Interactive Table Column Sorting State
-// Sortable columns are real, comparable federal values only. Operating permission is
-// not sortable: it is unknown for every bulk row, so a sort would be a fake ordering.
-type SortField = 'carrier' | 'dot' | 'mc' | 'fleet' | 'drivers' | 'crash' | 'safety'
-const sortColumn = ref<SortField | null>(null)
+// Sorting runs in SQL over the whole matched set. The watchlist sorts the loaded rows.
+// Operating permission is not a sort: the bulk column is NULL on every row.
+const sortColumn = ref<SortKey | null>(null)
 const sortDirection = ref<'asc' | 'desc'>('desc')
+const bootSort = typeof window !== 'undefined' ? decodeSort(new URLSearchParams(window.location.search)) : null
+if (bootSort && new URLSearchParams(window.location.search).has('sort')) {
+  sortColumn.value = bootSort.key
+  sortDirection.value = bootSort.direction
+}
 
-// Sorting runs in SQL over the WHOLE matched set, not over the 50 rows already
-// loaded. Sorting client-side meant "sort by crashes" ordered only the current
-// page — the top crash carrier overall could be on page 6 and never appear.
 function currentSort(): SortSpec | null {
   return sortColumn.value ? { key: sortColumn.value, direction: sortDirection.value } : null
 }
 
-const SORT_FIELDS: { key: SortField; label: string; hint: string }[] = [
-  { key: 'carrier', label: 'Name', hint: 'Sort by legal name — SQL over the whole match set' },
-  { key: 'dot', label: 'USDOT', hint: 'Sort by USDOT number' },
-  { key: 'mc', label: 'MC', hint: 'Sort by MC docket number' },
-  { key: 'fleet', label: 'Fleet', hint: 'Sort by power units' },
-  { key: 'drivers', label: 'Drivers', hint: 'Sort by reported driver count' },
-  { key: 'crash', label: 'Crashes', hint: 'Sort by crash involvements (24M)' },
-  { key: 'safety', label: 'Inspections', hint: 'Sort by the 24-month inspection count on the safety file' }
-]
+function resortIfSearching() {
+  if (searched.value && activeTab.value !== 'favorites' && (query.value.trim() || predicates.value.length)) {
+    void handleSearch(undefined, true)
+  }
+}
 
-function toggleSort(col: SortField) {
+function applySort(next: DeskSort | null) {
+  sortColumn.value = next?.key ?? null
+  sortDirection.value = next?.direction ?? 'desc'
+  resortIfSearching()
+}
+
+function toggleSort(col: SortKey) {
   if (sortColumn.value === col) {
-    if (sortDirection.value === 'desc') {
-      sortDirection.value = 'asc'
-    } else {
+    if (sortDirection.value === 'desc') sortDirection.value = 'asc'
+    else {
       sortColumn.value = null
       sortDirection.value = 'desc'
     }
   } else {
     sortColumn.value = col
-    sortDirection.value = (col === 'carrier' || col === 'dot' || col === 'mc') ? 'asc' : 'desc'
+    sortDirection.value = defaultSortDirection(col)
   }
-  // Re-run the query so the new ordering applies to every match, then restart paging.
-  // The watchlist is browser-local: it client-sorts via displayedCarriers instead.
-  if (searched.value && query.value.trim() && activeTab.value !== 'favorites') {
-    void handleSearch(undefined, true)
-  }
+  resortIfSearching()
 }
 
-// Advanced Filters
-const showFilters = ref(false)
+const showFilters = ref(true)
 const searchField = ref<'all' | 'name' | 'dot' | 'mc' | 'officer' | 'phone' | 'email' | 'vehicle'>('all')
-const selectedStates = ref<string[]>([])
-const selectedCity = ref('')
-const minTrucks = ref<number | undefined>(undefined)
-const maxTrucks = ref<number | undefined>(undefined)
-const authorityFilter = ref<'' | 'any' | 'common' | 'contract' | 'broker'>('')
-const hazmatOnFile = ref(false)
-const oosOnFile = ref(false)
 const floatSearch = ref(false)
 const floatBox = ref({ left: '16px', width: 'calc(100% - 32px)' })
 const stackHeight = ref(0)
@@ -158,6 +169,26 @@ const fieldOptions = [
   { value: 'email', label: 'Email', short: 'Email', icon: Mail, hint: 'Search the email published on the census filing' },
   { value: 'vehicle', label: 'VIN / Plate', short: 'VIN / plate', icon: FlaskConical, hint: 'Experimental. Exact 17-character VIN, or a plate of 5–9 letters and digits, from the inspection index.' },
 ] as const
+
+/** Clickable values from the Werner filing, USDOT 53467, on the public snapshot. */
+const DESK_EXAMPLES: { kind: string; label: string; query: string }[] = [
+  { kind: 'USDOT', label: '53467', query: '53467' },
+  { kind: 'MC', label: 'MC 138328', query: 'MC 138328' },
+  { kind: 'Name', label: 'Werner', query: 'Werner' },
+  { kind: 'Officer', label: 'Jaime Hamm', query: 'Jaime Hamm' },
+  { kind: 'Phone', label: '402-895-6640', query: '402-895-6640' },
+  { kind: 'Email', label: 'jaime.hamm@werner.com', query: 'jaime.hamm@werner.com' },
+  { kind: 'Address', label: '14507 Frontier Road, Omaha, NE 68138 US', query: '14507 Frontier Road, Omaha, NE 68138 US' },
+  { kind: 'VIN', label: '3AKJHHDR1PSUP9927', query: '3AKJHHDR1PSUP9927' },
+  { kind: 'Plate', label: 'W41190', query: 'W41190' },
+  { kind: 'Report', label: '2516003407', query: '2516003407' },
+  { kind: 'Inspection id', label: '89695554', query: '89695554' }
+]
+
+function runDeskExample(example: string) {
+  searchField.value = 'all'
+  void handleSearch(example)
+}
 
 const currentFieldOption = computed(() => {
   return fieldOptions.find(o => o.value === searchField.value) || fieldOptions[0]
@@ -190,6 +221,28 @@ const sharedGroupLoading = ref(false)
 const sharedGroupLoadingMore = ref(false)
 const sharedGroupError = ref<string | null>(null)
 const sharedGroupOffset = ref(0)
+const sharedGroupInactive = ref<CarrierSearchResult[]>([])
+const sharedGroupInactiveTotal = ref<number | null>(null)
+const sharedGroupInactiveMissing = ref(false)
+const { showInactiveFilings, defaultSearchField, defaultAuthority, defaultHazmatOnFile, defaultOosOnFile } = useDeskSettings()
+searchField.value = defaultSearchField.value
+
+function deskDefaults(): CarrierPredicate[] {
+  return defaultPredicates({
+    authority: defaultAuthority.value,
+    hazmat: defaultHazmatOnFile.value,
+    oos: defaultOosOnFile.value
+  })
+}
+
+const bootFilters = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+const predicates = ref<CarrierPredicate[]>(bootFilters?.has('f') ? decodePredicates(bootFilters) : deskDefaults())
+watch([defaultSearchField, defaultAuthority, defaultHazmatOnFile, defaultOosOnFile], () => {
+  if (query.value.trim() || searched.value) return
+  searchField.value = defaultSearchField.value
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('f')) return
+  predicates.value = deskDefaults()
+})
 const SHARED_PAGE_SIZE = 50
 
 async function openSharedGroup(type: 'phone' | 'email' | 'address', key: string) {
@@ -198,6 +251,9 @@ async function openSharedGroup(type: 'phone' | 'email' | 'address', key: string)
   sharedGroupCarriers.value = []
   sharedGroupTotal.value = 0
   sharedGroupOffset.value = 0
+  sharedGroupInactive.value = []
+  sharedGroupInactiveTotal.value = null
+  sharedGroupInactiveMissing.value = false
   sharedGroupError.value = null
   showSharedGroupModal.value = true
   // Give Vue one paint frame so direct links immediately show a loading modal.
@@ -205,10 +261,13 @@ async function openSharedGroup(type: 'phone' | 'email' | 'address', key: string)
   sharedGroupLoading.value = true
 
   try {
-    const res = await getSharedCarrierGroup(type, key, 0, SHARED_PAGE_SIZE)
+    const res = await getSharedCarrierGroup(type, key, 0, SHARED_PAGE_SIZE, showInactiveFilings.value)
     sharedGroupCarriers.value = res.carriers
     sharedGroupTotal.value = res.total
     sharedGroupOffset.value = res.carriers.length
+    sharedGroupInactive.value = res.inactiveCarriers
+    sharedGroupInactiveTotal.value = res.inactiveTotal
+    sharedGroupInactiveMissing.value = res.inactiveMissing
   } catch (err: any) {
     sharedGroupError.value = err?.message || String(err)
   } finally {
@@ -302,41 +361,73 @@ function searchGroupInMainList() {
   handleSearch(undefined, true)
 }
 
-const US_STATES = [
-  'ALL', 'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
-  'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
-  'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
-  'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
-  'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'
-]
-
-const STATE_CHIPS = US_STATES.filter((s: string) => s !== 'ALL')
-
 // LocalStorage UX Features
+const SEARCH_HISTORY_LIMIT = 100
 const recentSearches = ref<string[]>([])
 const showHistoryModal = ref(false)
-const showRecentPopover = ref(false)
-const recentReady = ref(false)
-const historySearchFilter = ref('')
-const isMobileScreen = ref(typeof window !== 'undefined' && window.innerWidth < 768)
+const showDex = ref(false)
+const showTopBoard = ref(false)
+const topBoardDot = ref<number | null>(null)
 
-const recentSuggestions = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  const rest = recentSearches.value.filter(s => s.toLowerCase() !== q)
-  if (!q) return rest.slice(0, 6)
-  const matched = rest.filter(s => s.toLowerCase().includes(q))
-  return (matched.length ? matched : rest).slice(0, 6)
-})
+function openTopBoard(dot: number) {
+  topBoardDot.value = dot
+  showTopBoard.value = true
+}
+
+const recordJump = ref<{ dot: number; kind: 'inspection' | 'crash'; date: string; token: number } | null>(null)
+let recordJumpSeq = 0
+function openRecordAt(dot: number, event: { kind: 'inspection' | 'crash'; date: string }) {
+  expandedDot.value = dot
+  recordJump.value = { dot, kind: event.kind, date: event.date, token: ++recordJumpSeq }
+}
+const historySearchFilter = ref('')
+const listScroll = ref<HTMLElement | null>(null)
+const listWidth = ref(0)
+const showRowPulse = computed(() => listWidth.value > 900)
+let listObserver: ResizeObserver | undefined
+
+function watchListWidth(el: HTMLElement | null) {
+  listObserver?.disconnect()
+  listObserver = undefined
+  if (!el || typeof ResizeObserver === 'undefined') return
+  listObserver = new ResizeObserver(entries => {
+    const width = entries[0]?.contentRect.width
+    if (width) listWidth.value = width
+    placeStatsKey()
+  })
+  listObserver.observe(el)
+  placeStatsKey()
+}
+
+watch(listScroll, watchListWidth)
+
+const statsKeyInset = ref(0)
+const statsKeyWidth = ref(0)
+const statsKeyRow = ref(false)
+function placeStatsKey() {
+  const bar = document.querySelector('.workspace-viewbar')
+  const counts = [...document.querySelectorAll('.omc-list-scroll .omc-counts')].find(el => !el.closest('.stats-key-host'))
+  if (!(bar instanceof HTMLElement) || !(counts instanceof HTMLElement)) return
+  const countsBox = counts.getBoundingClientRect()
+  const barBox = bar.getBoundingClientRect()
+  const tools = bar.querySelector('.workspace-tools')
+  const toolsRight = tools instanceof HTMLElement ? tools.getBoundingClientRect().right : barBox.left
+  const gap = parseFloat(getComputedStyle(bar).columnGap || getComputedStyle(bar).gap) || 0
+  const dex = bar.querySelector('.desk-dex')
+  const dexWidth = dex instanceof HTMLElement ? dex.offsetWidth : 0
+  const dexGap = dexWidth ? 4 : 0
+  const room = countsBox.left - toolsRight - gap - dexWidth - dexGap
+  statsKeyWidth.value = Math.round(countsBox.width)
+  statsKeyRow.value = room < 8
+  const lead = statsKeyRow.value ? countsBox.left - barBox.left : room
+  statsKeyInset.value = Math.max(0, Math.round(lead))
+}
 const listFile = ref<CarrierListFile>(readCarrierLists())
 const selectedListId = ref(listFile.value.lists[0]?.id || 'watchlist')
 const listCarriers = ref<CarrierSearchResult[]>([])
 const listLoading = ref(false)
 const newListName = ref('')
 const addingList = ref(false)
-const compactRows = ref(false)
-watch(compactRows, (list) => {
-  try { localStorage.setItem('omc_view', list ? 'list' : 'cards') } catch { /* private mode */ }
-})
 const selectedList = computed(() => listFile.value.lists.find(list => list.id === selectedListId.value) || listFile.value.lists[0])
 function persistLists() {
   try {
@@ -362,57 +453,211 @@ async function loadSelectedList() {
     listLoading.value = false
   }
 }
-const copiedJson = ref<number | null>(null)
-const copiedShareUrl = ref(false)
+const copiedEmbed = ref<number | null>(null)
+const copiedShareUrl = ref<number | null>(null)
+const shareMenuDot = ref<number | null>(null)
 
 // Active tab on home view (search results vs favorites vs changes)
-const activeTab = ref<'results' | 'favorites' | 'changes'>('results')
+const activeTab = ref<'results' | 'favorites'>('results')
 const changeCarrier = ref<{ dot: number; name: string } | null>(null)
+const changeClose = ref<HTMLButtonElement | null>(null)
+const searchSlow = ref(false)
+const offlineNote = ref('')
+const offlineBusy = ref(false)
+let searchSlowTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(loading, (busy) => {
+  clearTimeout(searchSlowTimer)
+  if (!busy) {
+    searchSlow.value = false
+    return
+  }
+  searchSlowTimer = setTimeout(() => { searchSlow.value = true }, 9000)
+})
+const changeFrame = ref({ left: 0, width: 0 })
+let changePaneObserver: ResizeObserver | undefined
+function placeChangePane() {
+  const box = document.querySelector('.tdot-main-wrap')?.getBoundingClientRect()
+  changeFrame.value = { left: box?.left ?? 0, width: box?.width ?? 0 }
+}
+watch(changeCarrier, (carrier) => {
+  changePaneObserver?.disconnect()
+  changePaneObserver = undefined
+  if (!carrier) return
+  nextTick(() => {
+    placeChangePane()
+    changeClose.value?.focus()
+    const main = document.querySelector('.tdot-main-wrap')
+    if (main && typeof ResizeObserver !== 'undefined') {
+      changePaneObserver = new ResizeObserver(() => placeChangePane())
+      changePaneObserver.observe(main)
+    }
+  })
+})
 
 const route = useRoute()
 const router = useRouter()
 let lastLookup = ''
-watch(() => route.query, () => {
+watch(() => [route.query, route.hash], () => {
   applyUrlState()
 }, { deep: true })
 
-function lookupKey(parts: { group?: string | null; key?: string | null; dots?: string | null; dot?: string | null; mc?: string | null; q?: string | null }) {
-  return [parts.group || '', parts.key || '', parts.dots || '', parts.dot || '', parts.mc || '', parts.q || ''].join('\n')
+function lookupKey(parts: { group?: string | null; key?: string | null; dots?: string | null; dot?: string | null; mc?: string | null; q?: string | null; view?: string | null }) {
+  const sort = currentSort()
+  return [parts.group || '', parts.key || '', parts.dots || '', parts.dot || '', parts.mc || '', parts.q || '', parts.view || '', predicateCacheKey(predicates.value), sort ? `${sort.key}:${sort.direction}` : ''].join('\n')
+}
+
+function currentViewId(): string | null {
+  const hash = typeof window !== 'undefined' && window.location.hash ? window.location.hash : route.hash
+  return publishedListFromHash(hash || '')?.id || null
+}
+
+function rowsInDotOrder(rows: CarrierSearchResult[], dots: number[]): CarrierSearchResult[] {
+  const byDot = new Map(rows.map(row => [row.dot, row]))
+  return dots.flatMap(dot => {
+    const row = byDot.get(dot)
+    return row ? [row] : []
+  })
 }
 
 function applyTabFromUrl() {
   const tab = queryParam('tab')
+  if (tab === 'changes') {
+    void router.replace({ path: '/stats', query: { tab: 'changes' } })
+    return
+  }
   const list = queryParam('list')
   if (list && listFile.value.lists.some(item => item.id === list)) selectedListId.value = list
   if (tab === 'watchlist') activeTab.value = 'favorites'
-  else if (tab === 'changes') activeTab.value = 'changes'
   else if (tab === 'results' || queryParam('dots') || queryParam('dot') || queryParam('mc') || queryParam('q')) activeTab.value = 'results'
   if (activeTab.value === 'favorites') void loadSelectedList()
 }
 
 function openCarrierChanges(carrier: CarrierSearchResult) {
   changeCarrier.value = { dot: carrier.dot, name: carrier.name }
-  activeTab.value = 'changes'
 }
 
+async function keepDatasetLocal() {
+  if (offlineBusy.value) return
+  offlineBusy.value = true
+  offlineNote.value = 'Checking which files this browser still needs…'
+  try {
+    const plan = await getOfflineDownloadPlan()
+    if (!plan.downloadBytes) {
+      offlineNote.value = 'This browser already has the current dataset. The next search reads it here.'
+      return
+    }
+    offlineNote.value = `Downloading ${formatDatasetBytes(plan.downloadBytes)} so later searches stay on this machine.`
+    await downloadDatasetForOffline((progress) => { offlineNote.value = progress.message })
+  } catch (err) {
+    offlineNote.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    offlineBusy.value = false
+  }
+}
+
+const activeViewId = ref<string | null>(null)
+const pagedDots = ref<number[] | null>(null)
+const mixBanner = ref('')
+const activeView = computed(() => activeViewId.value ? publishedList(activeViewId.value) : null)
+const viewLinkCopied = ref(false)
+const watchlistLinkNote = ref('')
+let viewSeq = 0
+
 async function openDotList(items: string[], showResults = true) {
+  const dots = items.map(item => Number(item)).filter(dot => Number.isSafeInteger(dot) && dot > 0)
+  viewSeq++
+  activeViewId.value = null
+  pagedDots.value = dots
   loading.value = true
   errorMessage.value = null
   searched.value = true
+  currentOffset.value = 0
   if (showResults) activeTab.value = 'results'
+  mixBanner.value = ''
   try {
-    const matches = await batchLookupCarriers(items)
+    const page = dots.slice(0, PAGE_SIZE)
+    const matches = rowsInDotOrder(await batchLookupCarriers(page), page)
     results.value = matches
-    totalMatchCount.value = matches.length
-    hasMoreResults.value = false
+    totalMatchCount.value = dots.length
+    hasMoreResults.value = dots.length > PAGE_SIZE
     if (matches.length === 0) {
-      errorMessage.value = `None of the ${items.length} USDOT numbers were found.`
+      errorMessage.value = `None of the ${dots.length} USDOT numbers were found.`
     }
+    mixBanner.value = isDeskMix(dots) ? DESK_MIX_NOTE : ''
   } catch (err: any) {
     errorMessage.value = err?.message || String(err)
   } finally {
     loading.value = false
   }
+}
+
+async function openDeskMix() {
+  const rows = [...DESK_MIX]
+  for (let i = rows.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const swap = rows[i]!
+    rows[i] = rows[j]!
+    rows[j] = swap
+  }
+  const items = rows.map(row => String(row.dot))
+  query.value = ''
+  lastLookup = lookupKey({ dots: items.join(',') })
+  updateUrlParams({ q: null, dot: null, dots: items.join(','), group: null, key: null, tab: null, list: null, hash: null })
+  await openDotList(items)
+}
+
+async function loadView(id: string, offset = 0) {
+  const list = publishedList(id)
+  if (!list) return
+  mixBanner.value = ''
+  const seq = ++viewSeq
+  currentSearchSeq++
+  activeViewId.value = id
+  pagedDots.value = null
+  if (offset === 0) {
+    loading.value = true
+    searched.value = true
+    activeTab.value = 'results'
+    results.value = []
+    errorMessage.value = null
+    query.value = ''
+    currentOffset.value = 0
+    totalMatchCount.value = null
+    hasMoreResults.value = false
+  } else {
+    loadingMore.value = true
+  }
+  try {
+    const page = await publishedListPage(id, offset, PAGE_SIZE)
+    if (seq !== viewSeq) return
+    const rows = rowsInDotOrder(await batchLookupCarriers(page.dots), page.dots)
+    if (seq !== viewSeq) return
+    results.value = offset === 0 ? rows : [...results.value, ...rows]
+    totalMatchCount.value = page.total
+    currentOffset.value = offset
+    hasMoreResults.value = offset + page.dots.length < page.total
+    if (offset === 0 && rows.length === 0 && page.total === 0) {
+      errorMessage.value = `${list.title} has no carriers in this snapshot.`
+    }
+  } catch (err: any) {
+    if (seq !== viewSeq) return
+    errorMessage.value = err?.message || String(err)
+    hasMoreResults.value = false
+  } finally {
+    if (seq === viewSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
+  }
+}
+
+function openPublishedList(id: string) {
+  if (!publishedList(id)) return
+  showHistoryModal.value = false
+  lastLookup = lookupKey({ view: id })
+  updateUrlParams({ q: null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: id })
+  void loadView(id)
 }
 
 function navigateToCarrier(dot: number) {
@@ -436,6 +681,17 @@ function queryParam(name: string): string | null {
 function applyUrlState() {
   if (typeof window === 'undefined') return
   const params = new URLSearchParams(window.location.search)
+  if (params.has('f') || params.has('sort') || params.has('order')) {
+    if (params.has('f')) predicates.value = decodePredicates(params)
+    if (params.has('sort')) {
+      const next = decodeSort(params)
+      sortColumn.value = next?.key ?? null
+      sortDirection.value = next?.direction ?? 'desc'
+    } else if (params.has('f')) {
+      sortColumn.value = null
+      sortDirection.value = 'desc'
+    }
+  }
   const groupParam = queryParam('group')
   const keyParam = queryParam('key')
   const dotsParam = queryParam('dots')
@@ -444,20 +700,28 @@ function applyUrlState() {
   const qParam = queryParam('q')
   const formatParam = queryParam('format')
   isJsonMode.value = formatParam === 'json' || params.get('json') === 'true' || route.query.json === 'true'
+  const viewParam = currentViewId()
+  const hasSearch = Boolean(qParam || dotsParam || (dotParam && /^\d+$/.test(dotParam)) || (mcParam && /^\d+$/.test(mcParam)))
 
-  const key = lookupKey({ group: groupParam, key: keyParam, dots: dotsParam, dot: dotParam, mc: mcParam, q: qParam })
+  const key = lookupKey({ group: groupParam, key: keyParam, dots: dotsParam, dot: dotParam, mc: mcParam, q: qParam, view: hasSearch ? '' : viewParam })
   if (key === lastLookup) {
     applyTabFromUrl()
     return
   }
   lastLookup = key
-
-  const hasSearch = Boolean(qParam || dotsParam || (dotParam && /^\d+$/.test(dotParam)) || (mcParam && /^\d+$/.test(mcParam)))
   // A search and a shared-group deep link are different screens. group/key left
   // over from the address modal were winning and reopening it on every search.
+  if (hasSearch && viewParam) updateUrlParams({ hash: null })
   if (hasSearch && (groupParam || keyParam)) {
     showSharedGroupModal.value = false
     updateUrlParams({ group: null, key: null })
+    return
+  }
+
+  if (!hasSearch && viewParam) {
+    showSharedGroupModal.value = false
+    void loadView(viewParam)
+    applyTabFromUrl()
     return
   }
 
@@ -490,7 +754,13 @@ function applyUrlState() {
     query.value = qParam
     searchField.value = 'all'
     handleSearch(undefined, true)
-  } else if (queryParam('tab') !== 'watchlist' && queryParam('tab') !== 'changes') {
+  } else if (params.has('f') && predicates.value.length) {
+    query.value = ''
+    handleSearch(undefined, true)
+  } else if (queryParam('tab') === 'changes') {
+    applyTabFromUrl()
+    return
+  } else if (queryParam('tab') !== 'watchlist') {
     clearSearch(true)
   }
   applyTabFromUrl()
@@ -499,8 +769,11 @@ function applyUrlState() {
 let workspaceListeners: AbortController | undefined
 let freshnessTimer: ReturnType<typeof setTimeout> | undefined
 onUnmounted(() => {
+  changePaneObserver?.disconnect()
+  listObserver?.disconnect()
   workspaceListeners?.abort()
   clearTimeout(freshnessTimer)
+  clearTimeout(searchSlowTimer)
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
   currentSearchSeq++
 })
@@ -512,31 +785,37 @@ onMounted(() => {
     const savedHistory = localStorage.getItem('omc_history')
     if (savedHistory) {
       const parsed = JSON.parse(savedHistory)
-      if (Array.isArray(parsed)) recentSearches.value = parsed.filter((term): term is string => typeof term === 'string' && !!term.trim()).slice(0, 100)
+      if (Array.isArray(parsed)) {
+        const terms = parsed.filter((term): term is string => typeof term === 'string' && !!term.trim()).slice(0, SEARCH_HISTORY_LIMIT)
+        recentSearches.value = terms
+        if (terms.length !== parsed.length) localStorage.setItem('omc_history', JSON.stringify(terms))
+      }
     }
   } catch (e) {
     console.error('LocalStorage load error:', e)
   }
 
   if (typeof window !== 'undefined') {
-    isMobileScreen.value = window.innerWidth < 768
     window.addEventListener('resize', () => {
-      isMobileScreen.value = window.innerWidth < 768
       syncFloatSearch()
-    }, { passive: true })
+    }, { passive: true, signal: workspaceListeners.signal })
     applyUrlState()
     nextTick(() => applyUrlState())
-    const savedView = localStorage.getItem('omc_view')
-    if (savedView === 'list') compactRows.value = true
-    else if (savedView === 'cards') compactRows.value = false
     window.addEventListener('popstate', () => applyUrlState(), listenerOptions)
+    window.addEventListener('click', (event: MouseEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.share-menu')) return
+      shareMenuDot.value = null
+    }, { capture: true, signal: workspaceListeners.signal })
     window.addEventListener('scroll', syncFloatSearch, { passive: true, signal: workspaceListeners.signal })
     syncFloatSearch()
   }
 
   // Let deep-link route state mount before the freshness fetch competes for browser resources.
   freshnessTimer = setTimeout(() => startDatasetWatch(), 0)
-  requestAnimationFrame(() => { recentReady.value = true })
+  getSnapshotOosMarket().then(market => { oosMarket.value = market })
+  getHeavyCountGreens().then(heavy => { heavyGreens.value = heavy })
+  getMeanFilePointTop().then(rows => { filePointTop.value = rows })
 
   // Close menus on outside click & escape key
   window.addEventListener('click', (e: MouseEvent) => {
@@ -544,28 +823,30 @@ onMounted(() => {
     if (!target.closest('.field-dropdown-container')) {
       showFieldMenu.value = false
     }
-    if (!target.closest('.search-control')) {
-      showRecentPopover.value = false
-    }
     if (!target.closest('.workspace-tools')) document.querySelector('.workspace-tools')?.removeAttribute('open')
   }, listenerOptions)
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      if (changeCarrier.value) {
+        changeCarrier.value = null
+        return
+      }
       closeSharedGroupModal()
       showBulkModal.value = false
       showHistoryModal.value = false
       showShipperModal.value = false
       cancelAddList()
       showFieldMenu.value = false
-      showRecentPopover.value = false
+      shareMenuDot.value = null
+      expandedDot.value = null
       document.querySelector('.workspace-tools')?.removeAttribute('open')
       return
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target as HTMLElement | null
     if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (showBulkModal.value || showSharedGroupModal.value || showShipperModal.value || showHistoryModal.value || addingList.value || showFieldMenu.value) return
+    if (changeCarrier.value || showBulkModal.value || showSharedGroupModal.value || showShipperModal.value || showHistoryModal.value || addingList.value || showFieldMenu.value) return
     const field = document.querySelector<HTMLInputElement>('input.search-query')
     if (!field) return
     const editing = e.key === 'Backspace' || e.key === 'Delete'
@@ -604,7 +885,8 @@ watch(query, (newVal) => {
     searchField.value = 'all'
   }
   if (clean === '') {
-    clearSearch()
+    if (predicates.value.length) void handleSearch(undefined, true)
+    else clearSearch()
     return
   }
 
@@ -624,21 +906,25 @@ function clearSearch(skipUrl = false) {
     searchDebounceTimer = null
   }
   query.value = ''
-  searchField.value = 'all'
+  searchField.value = defaultSearchField.value
   searchWidenedFrom.value = null
   searched.value = false
   results.value = []
   errorMessage.value = null
+  activeViewId.value = null
+  pagedDots.value = null
+  mixBanner.value = ''
+  viewSeq++
   if (!skipUrl) {
     lastLookup = lookupKey({})
-    updateUrlParams({ q: null, dot: null, dots: null, group: null, key: null, tab: null, list: null })
+    updateUrlParams({ q: null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: null })
   }
 }
 
 function saveHistory(term: string) {
   const clean = term.trim()
   if (!clean) return
-  recentSearches.value = [clean, ...recentSearches.value.filter(s => s.toLowerCase() !== clean.toLowerCase())].slice(0, 100)
+  recentSearches.value = [clean, ...recentSearches.value.filter(s => s.toLowerCase() !== clean.toLowerCase())].slice(0, SEARCH_HISTORY_LIMIT)
   try {
     localStorage.setItem('omc_history', JSON.stringify(recentSearches.value))
   } catch (e) {}
@@ -721,54 +1007,20 @@ function selectList(id: string) {
   void showTab('favorites')
 }
 
-const activeFiltersCount = computed(() => {
-  let count = 0
-  if (searchField.value !== 'all') count++
-  count += selectedStates.value.length
-  if (selectedCity.value.trim()) count++
-  if (minTrucks.value && minTrucks.value > 0) count++
-  if (maxTrucks.value && maxTrucks.value > 0) count++
-  if (authorityFilter.value) count++
-  if (hazmatOnFile.value) count++
-  if (oosOnFile.value) count++
-  return count
-})
+const activeFiltersCount = computed(() => predicates.value.length)
+const narrowFiltersCount = computed(() => predicates.value.length)
 
-/** State, city, fleet, authority, and flags. The field selector has its own label. */
-const narrowFiltersCount = computed(() => {
-  const count = activeFiltersCount.value
-  return searchField.value !== 'all' ? Math.max(0, count - 1) : count
-})
-
-const snapshotDate = computed(() => {
-  const version = datasetMeta.value?.dataset_version
-  if (version && /^\d{4}-\d{2}-\d{2}$/.test(version)) return version
-  const generated = datasetMeta.value?.generated_at
-  if (generated && Number.isFinite(Date.parse(generated))) return generated.slice(0, 10)
-  return null
-})
-
-const searchStatus = computed(() => {
-  const parts: string[] = []
-  if (activeTab.value === 'favorites') {
-    if (listLoading.value && listCarriers.value.length === 0) parts.push('Loading this list')
-    else {
-      const n = selectedList.value?.dots.length || 0
-      parts.push(n === 1 ? '1 USDOT on this list' : `${n.toLocaleString()} USDOTs on this list`)
-    }
-  } else if (activeTab.value === 'results') {
-    if (loading.value) parts.push('Searching')
-    else if (searched.value && searchTimeMs.value !== null) {
-      const shown = results.value.length
-      const total = totalMatchCount.value
-      if (total !== null && total > shown) parts.push(`${shown.toLocaleString()} shown of ${total.toLocaleString()}`)
-      else if (shown === 1) parts.push('1 carrier')
-      else parts.push(`${shown.toLocaleString()} carriers`)
-      parts.push(searchTimeMs.value < 1000 ? `${searchTimeMs.value}ms` : `${(searchTimeMs.value / 1000).toFixed(2)}s`)
-    }
-  }
-  if (snapshotDate.value) parts.push(`snapshot ${snapshotDate.value}`)
-  return parts.join(' · ')
+const searchMeter = computed(() => {
+  if (activeTab.value !== 'results') return ''
+  if (loading.value) return 'Searching'
+  if (!searched.value || searchTimeMs.value === null) return ''
+  const shown = results.value.length
+  const total = totalMatchCount.value
+  const count = total !== null && total > shown
+    ? `${shown.toLocaleString()} shown of ${total.toLocaleString()}`
+    : shown === 1 ? '1 carrier' : `${shown.toLocaleString()} carriers`
+  const time = searchTimeMs.value < 1000 ? `${searchTimeMs.value}ms` : `${(searchTimeMs.value / 1000).toFixed(2)}s`
+  return `${count} · ${time}`
 })
 
 const searchStatusTitle = computed(() => {
@@ -785,75 +1037,70 @@ const resultsTabCount = computed(() => {
   return totalMatchCount.value ?? results.value.length
 })
 
-function onSearchFocusIn() {
-  if (!recentReady.value) return
-  showRecentPopover.value = true
-}
-
-function onSearchFocusOut(event: FocusEvent) {
-  const next = event.relatedTarget
-  const host = event.currentTarget
-  if (next instanceof Node && host instanceof HTMLElement && host.contains(next)) return
-  showRecentPopover.value = false
-}
-
 function closeWorkspaceTools() {
   if (typeof document === 'undefined') return
   document.querySelector('.workspace-tools')?.removeAttribute('open')
 }
 
-function pickRecentSearch(term: string) {
-  showRecentPopover.value = false
-  handleSearch(term)
-}
-
 function currentFilters(): SearchFilters {
   return {
     searchField: searchField.value,
-    state: selectedStates.value,
-    city: selectedCity.value,
-    minTrucks: minTrucks.value,
-    maxTrucks: maxTrucks.value,
-    authority: authorityFilter.value || undefined,
-    hazmatOnFile: hazmatOnFile.value || undefined,
-    oosOnFile: oosOnFile.value || undefined
+    predicates: predicates.value
   }
 }
 
 function syncFloatSearch() {
   const stack = document.querySelector('.search-stack')
+  const road = document.querySelector('.tdot-road--top')
   const workspace = document.querySelector('.carrier-workspace')
-  if (stack instanceof HTMLElement && workspace instanceof HTMLElement) {
-    workspace.style.setProperty('--search-stack-h', `${Math.ceil(stack.getBoundingClientRect().height)}px`)
+  if (workspace instanceof HTMLElement) {
+    if (stack instanceof HTMLElement) {
+      workspace.style.setProperty('--search-stack-h', `${Math.ceil(stack.getBoundingClientRect().height)}px`)
+    }
+    if (road instanceof HTMLElement) {
+      workspace.style.setProperty('--omc-road-h', `${Math.ceil(road.getBoundingClientRect().height)}px`)
+    }
   }
   floatSearch.value = false
 }
 
 watch(showFilters, () => nextTick(() => syncFloatSearch()))
 
-function toggleState(st: string) {
-  const i = selectedStates.value.indexOf(st)
-  if (i === -1) selectedStates.value = [...selectedStates.value, st]
-  else selectedStates.value = selectedStates.value.filter(s => s !== st)
-}
-function clearStateSelection() {
-  selectedStates.value = []
+function onPredicates(next: CarrierPredicate[]) {
+  predicates.value = next
+  if (!query.value.trim() && next.length === 0) {
+    results.value = []
+    searched.value = false
+    totalMatchCount.value = null
+    hasMoreResults.value = false
+    errorMessage.value = null
+    lastLookup = lookupKey({ q: null })
+    updateUrlParams({ q: null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: null })
+    return
+  }
+  void handleSearch(undefined, true)
 }
 
-function clearFilters() {
-  searchField.value = 'all'
-  selectedStates.value = []
-  selectedCity.value = ''
-  minTrucks.value = undefined
-  maxTrucks.value = undefined
-  authorityFilter.value = ''
-  hazmatOnFile.value = false
-  oosOnFile.value = false
-  if (searched.value) handleSearch()
+function onResetFilters() {
+  predicates.value = deskDefaults()
+  if (!query.value.trim() && predicates.value.length === 0) {
+    results.value = []
+    searched.value = false
+    totalMatchCount.value = null
+    hasMoreResults.value = false
+    lastLookup = lookupKey({ q: null })
+    updateUrlParams({ q: null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: null })
+    return
+  }
+  void handleSearch(undefined, true)
 }
 
 // Search handler with real-time progressive streaming and stale response prevention
 async function handleSearch(overrideQuery?: string, isAuto = false) {
+  activeViewId.value = null
+  pagedDots.value = null
+  mixBanner.value = ''
+  viewSeq++
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
     searchDebounceTimer = null
@@ -869,14 +1116,14 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
     const dots = listedDots.slice(0, 100).join(',')
     lastLookup = lookupKey({ dots })
     showSharedGroupModal.value = false
-    updateUrlParams({ q: null, dot: null, dots, group: null, key: null, tab: null, list: null })
+    updateUrlParams({ q: null, dot: null, dots, group: null, key: null, tab: null, list: null, hash: null })
     void openDotList(listedDots.slice(0, 100))
     return
   }
 
   if (!query.value.trim() && activeFiltersCount.value === 0) {
     clearSearch()
-    errorMessage.value = 'Type an email, company name, USDOT or MC number to search — or use Bulk Paste for lists.'
+    errorMessage.value = 'Type an email, company name, USDOT or MC number, or add a filter.'
     return
   }
 
@@ -893,13 +1140,18 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   results.value = []
 
   showSharedGroupModal.value = false
-  if (query.value.trim()) {
-    if (!isAuto) saveHistory(query.value)
-    lastLookup = lookupKey({ q: query.value })
-    const live = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
-    const urlAlready = live?.get('q') === query.value && !live.get('group') && !live.get('key') && !live.get('dot') && !live.get('dots')
-    if (!urlAlready) updateUrlParams({ q: query.value, dot: null, dots: null, group: null, key: null, tab: null, list: null })
-  }
+  if (query.value.trim() && !isAuto) saveHistory(query.value)
+  lastLookup = lookupKey({ q: query.value.trim() || null })
+  const live = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+  const deskSort = currentSort()
+  const urlAlready = !!live
+    && live.has('f')
+    && (live.get('q') || '') === query.value.trim()
+    && !live.get('group') && !live.get('key') && !live.get('dot') && !live.get('dots')
+    && predicateCacheKey(predicates.value) === predicateCacheKey(decodePredicates(live))
+    && (live.get('sort') || '') === (deskSort?.key || '')
+    && ((live.get('order') || '') === (deskSort?.direction || '') || (!deskSort && !live.get('order')))
+  if (!urlAlready) updateUrlParams({ q: query.value.trim() || null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: null })
 
   const filters = currentFilters()
 
@@ -1013,6 +1265,26 @@ async function exportAllMatchesToCsv() {
     }
 
     const all: CarrierSearchResult[] = []
+    if (activeViewId.value) {
+      const id = activeViewId.value
+      for (let off = 0; off < Math.min(wanted || EXPORT_MAX_ROWS, EXPORT_MAX_ROWS); off += 100) {
+        const page = await publishedListPage(id, off, 100)
+        all.push(...rowsInDotOrder(await batchLookupCarriers(page.dots), page.dots))
+        exportAllProgress.value = all.length
+        if (!page.dots.length || off + page.dots.length >= page.total) break
+      }
+      if (all.length) exportTableToCsv(all, id)
+      return
+    }
+    if (pagedDots.value) {
+      for (let off = 0; off < pagedDots.value.length && all.length < EXPORT_MAX_ROWS; off += 100) {
+        const slice = pagedDots.value.slice(off, off + 100)
+        all.push(...rowsInDotOrder(await batchLookupCarriers(slice), slice))
+        exportAllProgress.value = all.length
+      }
+      if (all.length) exportTableToCsv(all, 'dot-list')
+      return
+    }
     const chunk = 1000
     for (let off = 0; off < EXPORT_MAX_ROWS; off += chunk) {
       const take = Math.min(chunk, EXPORT_MAX_ROWS - all.length)
@@ -1043,10 +1315,13 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     'Physical Street', 'City', 'State', 'ZIP', 'Country',
     // Contact
     'Phone', 'Email',
+    'Phone Active Matches', 'Phone Inactive Filings',
+    'Email Active Matches', 'Email Inactive Filings',
+    'Address Active Matches', 'Address Inactive Filings',
     // Officers
     'Officer 1', 'Officer 2',
     // Fleet
-    'Power Units (Tractors)', 'Straight Trucks', 'Buses', 'Total Drivers', 'CDL Drivers', 'Intrastate Drivers',
+    'Power Units (Tractors)', 'Straight Trucks', 'Buses', 'Reported Miles', 'Mileage Year', 'Total Drivers', 'CDL Drivers', 'Intrastate Drivers',
     'Carrier/Shipper Flags', 'Business Org Type',
     // Registration Dates
     'Last MCS150 Date', 'Added Date',
@@ -1056,18 +1331,19 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     'Hazmat Indicator', 'General Freight',
     // Authority
     'Common Authority', 'Contract Authority', 'Broker Authority',
+    'Property', 'Passenger', 'Household Goods', 'Private Authority', 'Enterprise',
     // Insurance
-    'BIPD On File', 'BIPD Min Amount',
+    'BIPD On File', 'BIPD Min Amount', 'Insurance Filings',
     'Bond On File', 'Bond Required',
     'Cargo On File', 'Cargo Required',
     // 24-Month Safety Activity
-    'Inspections (24M)', 'Violations (24M)', 'Driver Inspections', 'Vehicle Inspections', 'Hazmat Inspections',
+    'Inspections (24M)', 'Violations (24M)', 'Driver Violations (24M)', 'Vehicle Violations (24M)', 'Hazmat Violations (24M)', 'Driver Inspections', 'Vehicle Inspections', 'Hazmat Inspections',
     'Driver OOS Count', 'Vehicle OOS Count', 'Hazmat OOS Count',
     // Rates are our arithmetic on federal counts; the national-average columns were
     // removed because those figures are a hard-coded 2009-2010 constant, not a
     // federal value in the published dataset.
     'Driver OOS %', 'Vehicle OOS %', 'Hazmat OOS %',
-    'Crashes (24M)', 'Fatal Crashes', 'Injury Crashes', 'Towaway Crashes',
+    'Crashes (24M)', 'Fatal Crashes', 'Injury Crashes', 'Towaway Crashes', 'Crashes Older Than 24M',
     'Last Inspection Date', 'Last Crash Date'
   ]
 
@@ -1096,11 +1372,19 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     `"${(c.country || '').replace(/"/g, '""')}"`,
     c.phone || '',
     `"${(c.email || '').replace(/"/g, '""')}"`,
+    c.phone_carrier_count ?? '',
+    c.phone_inactive_count ?? '',
+    c.email_carrier_count ?? '',
+    c.email_inactive_count ?? '',
+    c.address_carrier_count ?? '',
+    c.address_inactive_count ?? '',
     `"${(c.officer_1 || '').replace(/"/g, '""')}"`,
     `"${(c.officer_2 || '').replace(/"/g, '""')}"`,
     c.power_units || 0,
     c.truck_units || 0,
     c.bus_units ?? '',
+    c.mcs150_mileage ?? '',
+    c.mcs150_mileage_year || '',
     c.drivers || 0,
     c.total_cdl || 0,
     c.intrastate_drivers ?? '',
@@ -1121,14 +1405,23 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     c.common_auth || '',
     c.contract_auth || '',
     c.broker_auth || '',
+    flagRaw(c.property_chk),
+    flagRaw(c.passenger_chk),
+    flagRaw(c.hhg_chk),
+    flagRaw(c.private_auth_chk),
+    flagRaw(c.enterprise_chk),
     flagRaw(c.bipd_on_file),
     c.bipd_required_amount ? `$${c.bipd_required_amount}k` : 'None',
+    c.insurance_filings ?? '',
     flagRaw(c.bond_on_file),
     c.bond_required || '',
     flagRaw(c.cargo_on_file),
     c.cargo_required || '',
     c.insp_total || 0,
     c.viol_total || 0,
+    c.driver_viol_total == null ? '' : c.driver_viol_total,
+    c.vehicle_viol_total == null ? '' : c.vehicle_viol_total,
+    c.hazmat_viol_total == null ? '' : c.hazmat_viol_total,
     c.driver_insp || 0,
     c.vehicle_insp || 0,
     c.hazmat_insp || 0,
@@ -1147,6 +1440,7 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     c.crash_fatal || 0,
     c.crash_injury || 0,
     c.crash_tow || 0,
+    c.crash_older ?? '',
     c.last_insp_date || '',
     c.last_crash_date || ''
   ])
@@ -1209,38 +1503,80 @@ function importWatchlistJson(event: Event) {
   reader.readAsText(file)
 }
 
-async function copyCarrierJson(c: CarrierSearchResult) {
-  copiedJson.value = null
+async function copyEmbedSnippet(dot: number) {
+  copiedEmbed.value = null
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard access requires a secure browser context.')
-    await navigator.clipboard.writeText(JSON.stringify(c, null, 2))
-    copiedJson.value = c.dot
-    setTimeout(() => copiedJson.value = null, 2000)
+    const src = siteUrl(`embed/${dot}`)
+    const html = `<iframe src="${src}" title="USDOT ${dot} public filing" width="720" height="480" style="border:0;max-width:100%" loading="lazy"></iframe>`
+    await navigator.clipboard.writeText(html)
+    copiedEmbed.value = dot
+    setTimeout(() => { if (copiedEmbed.value === dot) copiedEmbed.value = null }, 2000)
   } catch (error) {
-    errorMessage.value = `Could not copy carrier JSON: ${error instanceof Error ? error.message : String(error)}`
+    errorMessage.value = `Could not copy the embed: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+function toggleShareMenu(dot: number) {
+  shareMenuDot.value = shareMenuDot.value === dot ? null : dot
+}
+
+async function copyWatchlistLink() {
+  const dots = selectedList.value?.dots || []
+  if (!dots.length || typeof window === 'undefined') return
+  const cap = 100
+  watchlistLinkNote.value = ''
+  try {
+    const url = new URL(siteUrl(''))
+    url.search = ''
+    url.hash = ''
+    url.searchParams.set('dots', dots.slice(0, cap).join(','))
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard access requires a secure browser context.')
+    await navigator.clipboard.writeText(url.toString())
+    watchlistLinkNote.value = dots.length > cap
+      ? `Link has the first ${cap} of ${dots.length} USDOTs. The rest stay in this browser.`
+      : `Link has all ${dots.length} USDOTs on ${selectedList.value?.name || 'this list'}.`
+  } catch (error) {
+    errorMessage.value = `Could not copy the list link: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+async function copyViewLink() {
+  if (!activeViewId.value || typeof window === 'undefined') return
+  viewLinkCopied.value = false
+  try {
+    const url = new URL(siteUrl(''))
+    url.search = ''
+    url.hash = activeViewId.value
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard access requires a secure browser context.')
+    await navigator.clipboard.writeText(url.toString())
+    viewLinkCopied.value = true
+    setTimeout(() => { viewLinkCopied.value = false }, 2000)
+  } catch (error) {
+    errorMessage.value = `Could not copy the list link: ${error instanceof Error ? error.message : String(error)}`
   }
 }
 
 async function copyShareLink(dot?: number) {
   if (typeof window === 'undefined') return
-  copiedShareUrl.value = false
+  copiedShareUrl.value = null
   try {
     const url = new URL(siteUrl(''))
     if (dot) url.searchParams.set('dot', String(dot))
     else if (query.value) url.searchParams.set('q', query.value)
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard access requires a secure browser context.')
     await navigator.clipboard.writeText(url.toString())
-    copiedShareUrl.value = true
-    setTimeout(() => copiedShareUrl.value = false, 2000)
+    copiedShareUrl.value = dot ?? 0
+    setTimeout(() => { if (copiedShareUrl.value === (dot ?? 0)) copiedShareUrl.value = null }, 2000)
   } catch (error) {
     errorMessage.value = `Could not copy share link: ${error instanceof Error ? error.message : String(error)}`
   }
 }
 
-function updateUrlParams(params: { dot?: string | null; q?: string | null; dots?: string | null; group?: string | null; key?: string | null; tab?: string | null; list?: string | null }) {
+function updateUrlParams(params: { dot?: string | null; q?: string | null; dots?: string | null; group?: string | null; key?: string | null; tab?: string | null; list?: string | null; hash?: string | null }) {
   const query: Record<string, string> = {}
   for (const [name, value] of Object.entries(route.query)) {
-    if (typeof value === 'string') query[name] = value
+    if (typeof value === 'string' && !isDeskFilterParam(name)) query[name] = value
   }
   const apply = (name: string, value: string | null | undefined) => {
     if (value === undefined) return
@@ -1254,14 +1590,16 @@ function updateUrlParams(params: { dot?: string | null; q?: string | null; dots?
   apply('key', params.key)
   apply('tab', params.tab)
   apply('list', params.list)
-  void router.replace({ query })
+  Object.assign(query, encodeDeskQuery(predicates.value, currentSort()))
+  const hash = params.hash === undefined ? undefined : (params.hash ? `#${params.hash.replace(/^#/, '')}` : '')
+  void router.replace(hash === undefined ? { query } : { query, hash })
 }
 
-function showTab(tab: 'results' | 'favorites' | 'changes') {
+function showTab(tab: 'results' | 'favorites') {
   activeTab.value = tab
   if (tab === 'favorites') void loadSelectedList()
   updateUrlParams({
-    tab: tab === 'results' ? null : (tab === 'favorites' ? 'watchlist' : 'changes'),
+    tab: tab === 'results' ? null : 'watchlist',
     list: tab === 'favorites' ? selectedList.value?.id || null : null
   })
 }
@@ -1314,22 +1652,58 @@ const displayedCarriers = computed(() => {
       return ((a.power_units || 0) - (b.power_units || 0)) * dir
     } else if (col === 'drivers') {
       return ((a.drivers || 0) - (b.drivers || 0)) * dir
+    } else if (col === 'cdl') {
+      return ((a.total_cdl || 0) - (b.total_cdl || 0)) * dir
+    } else if (col === 'safety') {
+      return ((a.insp_total || 0) - (b.insp_total || 0)) * dir
+    } else if (col === 'add_date' || col === 'mcs150' || col === 'last_insp') {
+      const raw = (row: CarrierSearchResult) => col === 'add_date' ? row.add_date : col === 'mcs150' ? row.mcs150_date : row.last_insp_date
+      const ymd = (value: string | null) => {
+        if (!value) return null
+        const digits = value.replace(/\D/g, '')
+        if (digits.length < 8) return null
+        const n = Number(digits.slice(0, 8))
+        return Number.isFinite(n) ? n : null
+      }
+      const av = ymd(raw(a))
+      const bv = ymd(raw(b))
+      if (av == null && bv == null) return 0
+      if (av == null) return 1
+      if (bv == null) return -1
+      return (av - bv) * dir
     } else if (col === 'crash') {
       return ((a.crash_total || 0) - (b.crash_total || 0)) * dir
+    } else if (col === 'filepoints') {
+      const points = (row: CarrierSearchResult) => meanFilePoints(
+        filePoints(row.vehicle_insp, row.vehicle_oos, row.vehicle_oos_rate, oosMarket.value?.vehicleRate),
+        filePoints(row.driver_insp, row.driver_oos, row.driver_oos_rate, oosMarket.value?.driverRate),
+      )
+      const av = points(a)
+      const bv = points(b)
+      if (av == null && bv == null) return 0
+      if (av == null) return 1
+      if (bv == null) return -1
+      return (av - bv) * dir
     }
     return 0
   })
 })
 
+const panelCarrier = computed(() => displayedCarriers.value.find(row => row.dot === expandedDot.value) ?? null)
+
 const singleMatch = computed(() => {
-  if (activeTab.value === 'changes') return false
   if (displayedCarriers.value.length !== 1) return false
   if (activeTab.value === 'favorites') return !listLoading.value
   if (loading.value) return false
   const total = totalMatchCount.value
   return total == null || total <= 1
 })
-const showList = computed(() => compactRows.value && !isMobileScreen.value && !singleMatch.value)
+watch(
+  () => (singleMatch.value ? displayedCarriers.value[0]?.dot ?? null : null),
+  (dot, prev) => {
+    if (dot != null && dot !== prev) expandedDot.value = dot
+  }
+)
 
 const deskPhase = computed<'idle' | 'busy' | 'results'>(() => {
   if (loading.value || (listLoading.value && displayedCarriers.value.length === 0)) return 'busy'
@@ -1344,6 +1718,27 @@ onUnmounted(() => { nationalDesk.shown.value = false })
 
 async function loadMoreCarriers() {
   if (loadingMore.value || !hasMoreResults.value) return
+  if (activeViewId.value) {
+    await loadView(activeViewId.value, currentOffset.value + PAGE_SIZE)
+    return
+  }
+  if (pagedDots.value) {
+    loadingMore.value = true
+    const nextOffset = currentOffset.value + PAGE_SIZE
+    try {
+      const page = pagedDots.value.slice(nextOffset, nextOffset + PAGE_SIZE)
+      const moreRows = rowsInDotOrder(await batchLookupCarriers(page), page)
+      if (moreRows.length) results.value = [...results.value, ...moreRows]
+      currentOffset.value = nextOffset
+      hasMoreResults.value = nextOffset + page.length < pagedDots.value.length
+    } catch (err: any) {
+      errorMessage.value = err?.message || String(err)
+      hasMoreResults.value = false
+    } finally {
+      loadingMore.value = false
+    }
+    return
+  }
   loadingMore.value = true
   const nextOffset = currentOffset.value + PAGE_SIZE
 
@@ -1410,7 +1805,7 @@ async function loadMoreCarriers() {
       </div>
 
       <div v-if="showBulkModal" @click.self="showBulkModal = false" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full p-5 space-y-4 animate-in fade-in zoom-in-95 duration-100">
+        <div class="omc-sheet bg-white border border-slate-200 shadow-xl p-3 space-y-3 animate-in fade-in zoom-in-95 duration-100">
           <div class="flex items-center justify-between border-b border-slate-100 pb-3">
             <div class="flex items-center gap-2">
               <ClipboardList class="w-5 h-5 text-emerald-600" />
@@ -1448,25 +1843,41 @@ async function loadMoreCarriers() {
         </div>
       </div>
 
+      <DeskDex
+        v-if="showDex"
+        :generated-at="datasetMeta?.generated_at || null"
+        :market="oosMarket"
+        :heavy="heavyGreens"
+        :sort-column="sortColumn"
+        :sort-direction="sortDirection"
+        @close="showDex = false"
+      />
+      <TopFilePoints
+        v-if="showTopBoard"
+        :from-place="topBoardDot == null ? null : topOf(topBoardDot)?.place"
+        :highlight-dot="topBoardDot"
+        @close="showTopBoard = false"
+      />
+
       <!-- RECENT SEARCHES HISTORY MODAL (LAST 100 SEARCHES) -->
       <div
         v-if="showHistoryModal"
         @click.self="showHistoryModal = false"
-        class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4"
+        class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 p-2 sm:p-6"
         role="dialog"
         aria-modal="true"
         aria-labelledby="history-modal-title"
       >
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full max-h-[85vh] flex flex-col animate-in fade-in zoom-in-95 duration-100 overflow-hidden">
+        <div class="history-sheet omc-sheet bg-white border border-slate-200 shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-100 overflow-hidden">
           <!-- Modal Header -->
-          <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/50">
+          <div class="shrink-0 p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/50">
             <div class="flex items-center gap-2.5">
               <div class="w-8 h-8 rounded-lg bg-emerald-100/80 text-emerald-800 flex items-center justify-center shrink-0">
                 <History class="w-4 h-4" />
               </div>
               <div>
                 <h3 id="history-modal-title" class="font-bold text-slate-900 text-sm sm:text-base leading-tight">Search History</h3>
-                <p class="text-[11px] text-slate-500">Stored privately in your browser (last {{ recentSearches.length }} queries)</p>
+                <p class="text-[11px] text-slate-500">Stored privately in your browser ({{ recentSearches.length }} of {{ SEARCH_HISTORY_LIMIT }})</p>
               </div>
             </div>
             <button
@@ -1478,8 +1889,22 @@ async function loadMoreCarriers() {
             </button>
           </div>
 
+          <section class="shrink-0 px-4 sm:px-6 py-3 border-b border-slate-100" aria-label="Published lists">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1.5">Open a list</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-0.5">
+              <button
+                v-for="list in HISTORY_QUICK_LISTS"
+                :key="list.id"
+                type="button"
+                class="history-pick block w-full text-left text-slate-800 cursor-pointer hover:text-emerald-700"
+                :title="list.detail"
+                @click="openPublishedList(list.id)"
+              >{{ list.title }}</button>
+            </div>
+          </section>
+
           <!-- Filter Search in History -->
-          <div class="p-3 sm:px-5 border-b border-slate-100 flex items-center gap-2 bg-white">
+          <div class="shrink-0 p-3 sm:px-5 border-b border-slate-100 flex items-center gap-2 bg-white">
             <Search class="w-4 h-4 text-slate-400 shrink-0" />
             <input
               v-model="historySearchFilter"
@@ -1501,7 +1926,7 @@ async function loadMoreCarriers() {
           </div>
 
           <!-- History Queries List -->
-          <div class="flex-1 overflow-y-auto p-3 sm:p-5 space-y-1 divide-y divide-slate-100">
+          <div class="history-scroll flex-1 p-3 sm:p-5 space-y-1 divide-y divide-slate-100">
             <div v-if="filteredHistorySearches.length === 0" class="py-8 text-center text-xs text-slate-400">
               No matching search terms found.
             </div>
@@ -1516,7 +1941,7 @@ async function loadMoreCarriers() {
                 class="flex-1 text-left text-xs font-medium text-slate-800 hover:text-emerald-700 flex items-center gap-2 truncate cursor-pointer"
                 :title="`Search again: ${term}`"
               >
-                <span class="text-[10px] font-mono text-slate-400 w-5 shrink-0 text-right">{{ idx + 1 }}.</span>
+                <span class="text-[10px] font-mono text-slate-400 w-8 shrink-0 text-right">{{ idx + 1 }}.</span>
                 <span class="truncate">{{ term }}</span>
               </button>
               <button
@@ -1532,7 +1957,7 @@ async function loadMoreCarriers() {
           </div>
 
           <!-- Modal Footer with Clear All -->
-          <div class="p-3 sm:px-5 border-t border-slate-100 flex items-center justify-between text-xs bg-slate-50/50">
+          <div class="shrink-0 p-3 sm:px-5 border-t border-slate-100 flex items-center justify-between text-xs bg-slate-50/50">
             <button
               v-if="recentSearches.length > 0"
               type="button"
@@ -1565,13 +1990,13 @@ async function loadMoreCarriers() {
         aria-labelledby="shared-insight-title"
         @keydown.esc.stop="closeSharedGroupModal"
       >
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col animate-in fade-in zoom-in-95 duration-100">
+        <div class="omc-sheet bg-white border border-slate-200 shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-100">
           <!-- Modal Header -->
-          <div class="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
+          <div class="p-4 border-b border-slate-100 flex flex-wrap items-start justify-between gap-2">
             <div>
               <div class="flex items-center gap-2">
                 <component
-                  :is="sharedGroupType === 'phone' ? Phone : (sharedGroupType === 'email' ? Mail : MapPin)"
+                  :is="sharedGroupType === 'phone' ? Phone : (sharedGroupType === 'email' ? Mail : MapsMark)"
                   class="w-5 h-5 text-emerald-600"
                 />
                 <h2 id="shared-insight-title" class="font-bold text-slate-900 text-base">
@@ -1672,6 +2097,38 @@ async function loadMoreCarriers() {
                 </tbody>
               </table>
             </div>
+
+            <div v-if="sharedGroupInactiveMissing" class="mt-4 text-xs text-slate-600">
+              This snapshot has no inactive contact file. The active list above is the published status A set.
+            </div>
+            <div v-else-if="sharedGroupInactiveTotal != null" class="mt-4 space-y-2">
+              <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Inactive filings on this key
+                <span class="font-mono text-slate-700">{{ sharedGroupInactiveTotal }}</span>
+              </p>
+              <p class="text-[11px] text-slate-500 leading-relaxed">
+                Census status I. A missed MCS-150 update or a carrier that told FMCSA it stopped. This is not an out-of-service order and not a revoked authority. The census row does not print the reason.
+              </p>
+              <div v-if="sharedGroupInactive.length" class="border border-slate-200 rounded-xl overflow-hidden">
+                <table class="w-full text-left text-xs border-collapse">
+                  <tbody class="divide-y divide-slate-100">
+                    <tr v-for="car in sharedGroupInactive" :key="`inactive-${car.dot}`">
+                      <td class="py-2 px-3 max-w-[220px]">
+                        <div class="font-bold text-slate-900 truncate">{{ car.name }} <span class="ml-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Inactive</span></div>
+                      </td>
+                      <td class="py-2 px-3 font-mono font-bold text-slate-800">{{ car.dot }}</td>
+                      <td class="py-2 px-2.5">{{ car.st || 'US' }}</td>
+                      <td class="py-2 px-3 text-right">
+                        <button type="button" class="text-[11px] font-semibold text-blue-700" @click="inspectCarrierFromModal(car)">Detail</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-if="sharedGroupInactiveTotal > sharedGroupInactive.length" class="text-[11px] text-slate-500">
+                Showing {{ sharedGroupInactive.length }} of {{ sharedGroupInactiveTotal }} inactive filings on this key.
+              </p>
+            </div>
           </div>
 
           <!-- Modal Footer: Total count and Load next 50 -->
@@ -1710,7 +2167,7 @@ async function loadMoreCarriers() {
         aria-labelledby="shipper-modal-title"
         @keydown.esc.stop="showShipperModal = false"
       >
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col animate-in fade-in zoom-in-95 duration-100">
+        <div class="omc-sheet bg-white border border-slate-200 shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-100" style="--omc-sheet-w: min(100%, 40rem)">
           <!-- Modal Header -->
           <div class="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3 bg-slate-50/50">
             <div>
@@ -1829,7 +2286,7 @@ async function loadMoreCarriers() {
       >
       <div class="search-dock">
         <form @submit.prevent="handleSearch()" class="search-toolbar">
-          <div class="search-control" @focusin="onSearchFocusIn" @focusout="onSearchFocusOut">
+          <div class="search-control">
             <div class="relative field-dropdown-container shrink-0">
               <button
                 type="button"
@@ -1884,6 +2341,7 @@ async function loadMoreCarriers() {
                 autofocus
                 @keydown.enter.prevent="handleSearch()"
               />
+              <span v-if="searchMeter" class="search-meter" role="status" :title="searchStatusTitle">{{ searchMeter }}</span>
               <button
                 v-if="query"
                 type="button"
@@ -1894,20 +2352,6 @@ async function loadMoreCarriers() {
               >
                 <X class="w-3.5 h-3.5" />
               </button>
-              <div
-                v-if="showRecentPopover && recentSuggestions.length && !showFieldMenu"
-                class="search-recent"
-                @mousedown.prevent
-              >
-                <button
-                  v-for="term in recentSuggestions"
-                  :key="term"
-                  type="button"
-                  class="search-recent-item"
-                  @click="pickRecentSearch(term)"
-                >{{ term }}</button>
-                <button type="button" class="search-recent-history" @click="showRecentPopover = false; showHistoryModal = true">History</button>
-              </div>
             </div>
           </div>
 
@@ -1916,16 +2360,35 @@ async function loadMoreCarriers() {
             <!-- Filter Toggle Button -->
             <button
               type="button"
+              class="search-filter"
+              title="Search history stored in this browser"
+              aria-label="Search history"
+              @click="showHistoryModal = true"
+            >
+              <History class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="search-filter"
+              :class="{ on: !!mixBanner }"
+              title="Shuffle 22 filings, each a different shape on this snapshot"
+              aria-label="Filing mix"
+              @click="openDeskMix"
+            >
+              <Shuffle class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               @click="showFilters = !showFilters"
               class="search-filter"
               :class="{ on: narrowFiltersCount > 0 }"
               :aria-label="narrowFiltersCount > 0 ? `Filters, ${narrowFiltersCount} on` : 'Filters'"
+              data-filter-toggle
               :aria-expanded="showFilters"
               aria-controls="carrier-filters"
-              title="Narrow results by state, city, fleet, authority, hazmat, or an OOS date"
+              title="Filter by place, fleet, authority, insurance, filing, or the 24-month file"
             >
-              <SlidersHorizontal class="w-3.5 h-3.5" />
-              <span>Filters</span>
+              <SlidersHorizontal class="w-4 h-4" />
               <span v-if="narrowFiltersCount > 0" class="search-filter-count">{{ narrowFiltersCount }}</span>
             </button>
 
@@ -1936,43 +2399,23 @@ async function loadMoreCarriers() {
               title="Search"
               aria-label="Search"
             >
-              <span v-if="loading" class="animate-spin inline-block w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full"></span>
-              <Search v-else class="w-3.5 h-3.5" />
-              <span>Search</span>
+              <span v-if="loading" class="animate-spin inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span>
+              <Search v-else class="w-4 h-4" />
             </button>
           </div>
         </form>
 
-        <p v-if="searchStatus" class="search-status" role="status" :title="searchStatusTitle">{{ searchStatus }}</p>
+        <p v-if="offlineNote" class="search-offline" role="status">{{ offlineNote }}</p>
 
-        <!-- Drawer Filters with Modern Select & Inputs -->
-        <div v-if="showFilters" id="carrier-filters" class="filter-bar">
-          <div class="state-picks" role="group" aria-label="State or region filter">
-            <button type="button" :aria-pressed="selectedStates.length === 0" :class="{ on: selectedStates.length === 0 }" @click="clearStateSelection()">All</button>
-            <button v-for="st in STATE_CHIPS" :key="st" type="button" :aria-pressed="selectedStates.includes(st)" :class="{ on: selectedStates.includes(st) }" @click="toggleState(st)">{{ st }}</button>
-          </div>
-          <label>City
-            <input aria-label="City name" v-model="selectedCity" type="text" name="city-filter" autocomplete="off" placeholder="Chicago" />
-          </label>
-          <label>Min trucks
-            <input aria-label="Minimum power units" v-model.number="minTrucks" type="number" min="0" placeholder="5" />
-          </label>
-          <label>Max trucks
-            <input aria-label="Maximum power units" v-model.number="maxTrucks" type="number" min="0" placeholder="100" />
-          </label>
-          <label>Authority
-            <select aria-label="Authority on the census filing" v-model="authorityFilter">
-              <option value="">Any</option>
-              <option value="any">Any active</option>
-              <option value="common">Common</option>
-              <option value="contract">Contract</option>
-              <option value="broker">Broker</option>
-            </select>
-          </label>
-          <button type="button" class="filter-flag" :class="{ on: hazmatOnFile }" :aria-pressed="hazmatOnFile" @click="hazmatOnFile = !hazmatOnFile">Hazmat</button>
-          <button type="button" class="filter-flag" :class="{ on: oosOnFile }" :aria-pressed="oosOnFile" @click="oosOnFile = !oosOnFile">OOS date</button>
-          <button type="button" class="filter-reset" @click="clearFilters">Reset</button>
-        </div>
+        <CarrierFilterBar
+          :predicates="predicates"
+          :sort="currentSort()"
+          :menu-open="showFilters"
+          @update:predicates="onPredicates"
+          @update:sort="applySort"
+          @open-menu="showFilters = true"
+          @reset="onResetFilters"
+        />
       </div>
 
       <div class="workspace-viewbar">
@@ -1983,80 +2426,42 @@ async function loadMoreCarriers() {
             @click="showTab('results')"
             :aria-selected="activeTab === 'results'"
             :title="resultsTabCount !== null && totalMatchCount !== null && totalMatchCount > results.length ? `${results.length.toLocaleString()} loaded of ${totalMatchCount.toLocaleString()} matching carriers` : 'Results'"
+            aria-label="Results"
             class="desk-tab"
             :class="{ on: activeTab === 'results' }"
           >
             <Search class="w-3.5 h-3.5" aria-hidden="true" />
-            Results
             <span v-if="resultsTabCount !== null && !loading" class="desk-tab-count">{{ resultsTabCount.toLocaleString() }}</span>
           </button>
+        </div>
+        <div class="desk-tabs">
           <button
             type="button"
             role="tab"
             @click="showTab('favorites')"
             :aria-selected="activeTab === 'favorites'"
-            :title="`${selectedList?.dots.length || 0} USDOTs on ${selectedList?.name || 'this list'}`"
+            :title="`Watchlist, ${selectedList?.dots.length || 0} USDOTs on ${selectedList?.name || 'this list'}`"
+            aria-label="Watchlist"
             class="desk-tab"
             :class="{ on: activeTab === 'favorites' }"
           >
             <Star class="w-3.5 h-3.5" aria-hidden="true" />
-            Watchlist
             <span v-if="selectedList?.dots.length" class="desk-tab-count">{{ selectedList.dots.length.toLocaleString() }}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            @click="showTab('changes')"
-            :aria-selected="activeTab === 'changes'"
-            class="desk-tab"
-            :class="{ on: activeTab === 'changes' }"
-            title="Filing diffs in the retained window"
-          >
-            <History class="w-3.5 h-3.5" aria-hidden="true" />
-            Changes
-          </button>
-        </div>
-
-        <div
-          v-if="activeTab !== 'changes' && !isMobileScreen && displayedCarriers.length > 1"
-          class="view-switch"
-          role="group"
-          aria-label="Views"
-        >
-          <button
-            type="button"
-            :aria-pressed="showList"
-            :class="{ on: showList }"
-            title="List"
-            @click="compactRows = true"
-          >
-            <Rows3 class="w-3.5 h-3.5" aria-hidden="true" />
-            List
-          </button>
-          <button
-            type="button"
-            :aria-pressed="!showList"
-            :class="{ on: !showList }"
-            title="Cards"
-            @click="compactRows = false"
-          >
-            <LayoutGrid class="w-3.5 h-3.5" aria-hidden="true" />
-            Cards
           </button>
         </div>
 
         <details class="workspace-tools">
-          <summary>More</summary>
+          <summary aria-label="More" title="More">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M15.5 6.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0Zm6.5 11a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0Zm-13 0a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0Z" /></svg>
+          </summary>
           <div class="workspace-tools-panel">
-            <button type="button" @click="closeWorkspaceTools(); showHistoryModal = true">History</button>
             <button type="button" @click="closeWorkspaceTools(); showBulkModal = true">Bulk lookup</button>
-            <template v-if="activeTab !== 'changes'">
               <p v-if="!displayedCarriers.length" class="tool-note">Search for carriers to export rows.</p>
               <button
                 v-if="displayedCarriers.length > 0"
                 type="button"
                 @click="exportTableToCsv(displayedCarriers, activeTab === 'favorites' ? 'watchlist' : 'search-results')"
-                title="Export displayed rows as CSV — 67 columns. Operating permission is included and reads Unverified unless you have run a live QCMobile check."
+                title="Export displayed rows as CSV — 81 columns. Operating permission is included and reads Unverified unless you have run a live QCMobile check. Blank match counts mean this snapshot did not publish them."
               >
                 Export CSV ({{ displayedCarriers.length }})
               </button>
@@ -2072,16 +2477,49 @@ async function loadMoreCarriers() {
               <p v-if="activeTab === 'results' && totalMatchCount !== null && totalMatchCount > displayedCarriers.length" class="tool-note">
                 The table shows {{ displayedCarriers.length }} of {{ totalMatchCount.toLocaleString() }}. Export CSV exports only the loaded rows.
               </p>
-              <template v-if="activeTab === 'favorites'">
+                <button type="button" :disabled="!selectedList?.dots.length" @click="copyWatchlistLink">Copy list link</button>
+                <p v-if="watchlistLinkNote" class="tool-note">{{ watchlistLinkNote }}</p>
+                <template v-if="activeTab === 'favorites'">
                 <button type="button" :disabled="!selectedList?.dots.length" @click="exportWatchlistJson">Backup JSON</button>
                 <label class="tool-import">
                   Import JSON
                   <input type="file" accept=".json" @change="importWatchlistJson" aria-label="Import watchlist JSON file" />
                 </label>
               </template>
-            </template>
           </div>
         </details>
+        <button
+          v-if="!displayedCarriers.length"
+          type="button"
+          class="desk-dex"
+          title="The marks"
+          aria-label="Open the marks"
+          @click="showDex = true"
+        >
+          <BookOpen class="w-4 h-4" />
+        </button>
+        <div
+          v-if="displayedCarriers.length"
+          class="stats-key-host stats-key"
+          :class="{ 'is-row': statsKeyRow }"
+          :style="{ marginLeft: `${statsKeyInset}px` }"
+        >
+          <button
+            type="button"
+            class="desk-dex"
+            title="The marks"
+            aria-label="Open the marks"
+            @click="showDex = true"
+          >
+            <BookOpen class="w-4 h-4" />
+          </button>
+          <StatColumnKey
+            :sort-column="sortColumn"
+            :sort-direction="sortDirection"
+            :width="statsKeyWidth || null"
+            @sort="toggleSort"
+          />
+        </div>
       </div>
       </div>
       <div v-show="floatSearch" class="search-stack-spacer" :style="{ height: `${stackHeight}px` }" aria-hidden="true"></div>
@@ -2092,17 +2530,29 @@ async function loadMoreCarriers() {
         <template v-else>All fields was checked too. Nothing matched.</template>
       </p>
 
-      <!-- Rich Date-Grouped Timeline Carrier Changes Ledger -->
-      <CarrierChangesTimeline
-        v-if="activeTab === 'changes'"
-        :initial-carrier="changeCarrier"
-        @select-carrier="(c) => { changeCarrier = c }"
-        @clear-carrier="changeCarrier = null"
-        @navigate-carrier="navigateToCarrier"
-      />
+      <div
+        v-if="changeCarrier"
+        class="change-modal"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="carrier-change-title"
+        :style="{ left: `${changeFrame.left}px`, width: changeFrame.width ? `${changeFrame.width}px` : '100%' }"
+      >
+        <div class="change-sheet">
+          <div class="change-sheet-bar">
+            <h2 id="carrier-change-title">Filing changes for USDOT {{ changeCarrier.dot }}</h2>
+            <button ref="changeClose" type="button" @click="changeCarrier = null">Close</button>
+          </div>
+          <CarrierChangesTimeline
+            locked
+            :initial-carrier="changeCarrier"
+            @navigate-carrier="(dot) => { changeCarrier = null; navigateToCarrier(dot) }"
+          />
+        </div>
+      </div>
 
       <!-- DENSE LOGISTICS TABLE WITH ALL FIELDS & TOOLTIPS -->
-      <div v-else class="bg-white rounded-xl border border-slate-200 shadow-xs">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-xs">
         <div v-if="activeTab === 'favorites'" class="list-chips" role="tablist" aria-label="Your lists">
           <button
             v-for="list in listFile.lists"
@@ -2125,6 +2575,13 @@ async function loadMoreCarriers() {
           </form>
           <button v-else type="button" class="list-add-open" @click="startAddList">Add list</button>
         </div>
+        <div v-if="activeTab === 'results' && (activeView || mixBanner)" class="list-banner">
+          <div class="min-w-0">
+            <strong>{{ activeView?.title || 'Filing mix' }}</strong>
+            <p>{{ activeView?.detail || mixBanner }}</p>
+          </div>
+          <button type="button" @click="copyViewLink">{{ viewLinkCopied ? 'Copied' : 'Copy link' }}</button>
+        </div>
         <!-- Empty / Loading States -->
         <div v-if="loading || (listLoading && displayedCarriers.length === 0)" class="desk-wait">
           <CensusWindshield
@@ -2132,9 +2589,13 @@ async function loadMoreCarriers() {
             :census-rows="datasetMeta?.row_counts?.carriers_details"
             :inspection-rows="datasetMeta?.row_counts?.inspections_history"
           />
+          <div v-if="searchSlow && activeTab === 'results'" class="search-slow">
+            <p>Still reading the census in this tab. Download it once if you expect more searches — the next lookups stay on this machine and skip this wait.</p>
+            <button type="button" :disabled="offlineBusy" @click="keepDatasetLocal">{{ offlineBusy ? 'Downloading…' : 'Download for faster searches' }}</button>
+          </div>
         </div>
 
-        <div v-else-if="displayedCarriers.length === 0" class="p-12 text-center text-slate-500">
+        <div v-else-if="displayedCarriers.length === 0" :class="activeTab === 'favorites' || searched ? 'p-12 text-center text-slate-500' : 'empty-desk-wrap'">
           <div v-if="activeTab === 'favorites'">
             <Star class="w-8 h-8 text-slate-400 mx-auto mb-2" />
             <p class="font-bold text-slate-700 text-sm">{{ selectedList?.name || 'This list' }} is empty</p>
@@ -2147,53 +2608,95 @@ async function loadMoreCarriers() {
           </div>
           <div v-else class="empty-desk">
             <p class="empty-desk-title">Work records all day.</p>
-            <p class="empty-desk-fields"><span>DOT</span><span>Name</span><span>Email</span><span>VIN</span><span>Plate</span></p>
-            <div class="empty-desk-tries">
-              <button type="button" @click="handleSearch('Werner')">Werner</button>
-              <button type="button" @click="handleSearch('53467')">53467</button>
-              <button type="button" @click="handleSearch('MC138328')">MC 138328</button>
+            <p class="empty-desk-lead">Each example is a value on the Werner filing, USDOT 53467.</p>
+            <button type="button" class="empty-desk-mix" @click="openDeskMix">Open the filing mix</button>
+            <div class="empty-desk-grid">
+              <button
+                v-for="example in DESK_EXAMPLES"
+                :key="example.kind"
+                type="button"
+                class="empty-desk-card"
+                @click="runDeskExample(example.query)"
+              >
+                <span class="empty-desk-kind">{{ example.kind }}</span>
+                <span class="empty-desk-sample">{{ example.label }}</span>
+              </button>
+            </div>
+            <p class="empty-desk-section">Lists on this snapshot</p>
+            <div class="empty-desk-grid">
+              <button
+                v-for="list in HISTORY_QUICK_LISTS"
+                :key="list.id"
+                type="button"
+                class="empty-desk-card"
+                :title="list.detail"
+                @click="openPublishedList(list.id)"
+              >
+                <span class="empty-desk-kind plain">{{ list.title }}</span>
+                <span class="empty-desk-sample">#{{ list.id.replaceAll('_', '_\u200b') }}</span>
+              </button>
             </div>
           </div>
         </div>
 
         <!-- The Dense Complete Table -->
         <div v-else>
-          <div :class="showList ? 'omc-list-scroll' : 'space-y-3 p-2 sm:p-3 bg-slate-50'">
-            <div v-if="showList" class="crow-head omc-list">
-              <button type="button" @click="toggleSort('carrier')">Name<span v-if="sortColumn === 'carrier'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-              <button type="button" @click="toggleSort('dot')">USDOT<span v-if="sortColumn === 'dot'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-              <button type="button" @click="toggleSort('mc')">MC<span v-if="sortColumn === 'mc'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-              <span>Phone</span>
-              <span>Email</span>
-              <span>Address</span>
-              <button type="button" @click="toggleSort('fleet')">Trucks<span v-if="sortColumn === 'fleet'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-              <button type="button" @click="toggleSort('drivers')">Drivers<span v-if="sortColumn === 'drivers'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-              <span>CDL</span>
-              <button type="button" @click="toggleSort('crash')">Crashes<span v-if="sortColumn === 'crash'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-              <button type="button" @click="toggleSort('safety')">Insp<span v-if="sortColumn === 'safety'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
-            </div>
+          <div ref="listScroll" class="omc-list-scroll">
             <div v-for="c in displayedCarriers" :key="c.dot">
-              <CompactCarrierRow v-if="showList" :carrier="c" :vintage="datasetMeta?.generated_at || null" :open="expandedDot === c.dot" @toggle="toggleExpand(c.dot)" @open-group="openSharedGroup($event.type, $event.key)" />
-              <CarrierRecordRow v-if="!showList || expandedDot === c.dot" :carrier="c" :vintage="datasetMeta?.generated_at || null" :focus-query="query" @open-group="openSharedGroup($event.type, $event.key)" @open-shipper="openShipperGroup($event)">
+              <CompactCarrierRow :carrier="c" :vintage="datasetMeta?.generated_at || null" :market="oosMarket" :top="topOf(c.dot)" :query="query" :open="expandedDot === c.dot" :wide="showRowPulse" @toggle="toggleExpand(c.dot)" @open-group="openSharedGroup($event.type, $event.key)" @open-top="openTopBoard(c.dot)" @open-event="openRecordAt(c.dot, $event)">
                 <template #watch>
-                  <button type="button" class="scr-watch" :aria-pressed="listHas(c.dot)" :title="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" @click="toggleFavorite(c)"><Star class="w-4 h-4" :class="listHas(c.dot) ? 'fill-amber-400 text-amber-500' : 'text-slate-400'" /></button>
+                  <button type="button" :aria-pressed="listHas(c.dot)" :aria-label="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" :title="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" @click="toggleFavorite(c)"><Star class="w-4 h-4" :class="listHas(c.dot) ? 'fill-amber-400 text-amber-500' : 'text-slate-400'" /></button>
                 </template>
                 <template #tools>
-                  <button type="button" title="Changes" @click="openCarrierChanges(c)"><History class="w-3.5 h-3.5" /></button>
-                  <button type="button" :title="copiedJson === c.dot ? 'Copied' : 'Copy JSON'" @click="copyCarrierJson(c)"><Check v-if="copiedJson === c.dot" class="w-3.5 h-3.5" /><Copy v-else class="w-3.5 h-3.5" /></button>
-                  <button type="button" :title="copiedShareUrl ? 'Link copied' : 'Copy link to this USDOT'" @click="copyShareLink(c.dot)"><Check v-if="copiedShareUrl" class="w-3.5 h-3.5" /><Share2 v-else class="w-3.5 h-3.5" /></button>
+                  <button type="button" title="Changes" aria-label="Filing changes" @click="openCarrierChanges(c)"><History class="w-3.5 h-3.5" /></button>
+                  <div class="share-menu">
+                    <button type="button" title="Share this USDOT" aria-label="Share this USDOT" aria-haspopup="menu" :aria-expanded="shareMenuDot === c.dot" @click="toggleShareMenu(c.dot)"><Check v-if="copiedEmbed === c.dot || copiedShareUrl === c.dot" class="w-3.5 h-3.5" /><Share2 v-else class="w-3.5 h-3.5" /></button>
+                    <div v-if="shareMenuDot === c.dot" class="share-pop" role="menu">
+                      <button type="button" class="share-item" role="menuitem" @click="shareMenuDot = null; copyShareLink(c.dot)">Copy link</button>
+                      <button type="button" class="share-item" role="menuitem" @click="shareMenuDot = null; copyEmbedSnippet(c.dot)">Copy as HTML</button>
+                    </div>
+                  </div>
                 </template>
-              </CarrierRecordRow>
+              </CompactCarrierRow>
             </div>
+            <CarrierRecordPanel
+              v-if="panelCarrier"
+              :carrier="panelCarrier"
+              :vintage="datasetMeta?.generated_at || null"
+              :market="oosMarket"
+              :top="topOf(panelCarrier.dot)"
+              :focus-query="query"
+              :split="!!changeCarrier"
+              @close="expandedDot = null"
+              @open-group="openSharedGroup($event.type, $event.key)"
+              @open-shipper="openShipperGroup($event)"
+              :jump="recordJump && recordJump.dot === panelCarrier.dot ? recordJump : null"
+              @open-top="openTopBoard(panelCarrier.dot)"
+              @open-event="openRecordAt(panelCarrier.dot, $event)"
+            >
+              <template #watch>
+                <button type="button" :aria-pressed="listHas(panelCarrier.dot)" :aria-label="listHas(panelCarrier.dot) ? `USDOT ${panelCarrier.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${panelCarrier.dot} to ${selectedList?.name || 'the list'}`" :title="listHas(panelCarrier.dot) ? `USDOT ${panelCarrier.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${panelCarrier.dot} to ${selectedList?.name || 'the list'}`" @click="toggleFavorite(panelCarrier)"><Star class="w-4 h-4" :class="listHas(panelCarrier.dot) ? 'fill-amber-400 text-amber-500' : 'text-slate-400'" /></button>
+              </template>
+              <template #tools>
+                <button type="button" title="Changes" aria-label="Filing changes" @click="openCarrierChanges(panelCarrier)"><History class="w-3.5 h-3.5" /></button>
+                <div class="share-menu">
+                  <button type="button" title="Share this USDOT" aria-label="Share this USDOT" aria-haspopup="menu" :aria-expanded="shareMenuDot === panelCarrier.dot" @click="toggleShareMenu(panelCarrier.dot)"><Check v-if="copiedEmbed === panelCarrier.dot || copiedShareUrl === panelCarrier.dot" class="w-3.5 h-3.5" /><Share2 v-else class="w-3.5 h-3.5" /></button>
+                  <div v-if="shareMenuDot === panelCarrier.dot" class="share-pop" role="menu">
+                    <button type="button" class="share-item" role="menuitem" @click="shareMenuDot = null; copyShareLink(panelCarrier.dot)">Copy link</button>
+                    <button type="button" class="share-item" role="menuitem" @click="shareMenuDot = null; copyEmbedSnippet(panelCarrier.dot)">Copy as HTML</button>
+                  </div>
+                </div>
+              </template>
+            </CarrierRecordPanel>
           </div>
 
           <!-- MODERN PAGINATION & VOLUME FOOTER -->
           <div v-if="results.length > 0 && activeTab === 'results'" class="p-3 bg-slate-50/80 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div class="text-slate-600 font-medium">
               Showing <strong class="text-slate-900 font-mono">{{ results.length }}</strong>
-              <span v-if="totalMatchCount !== null && totalMatchCount > results.length"> of <strong class="text-slate-900 font-mono">{{ totalMatchCount.toLocaleString() }}</strong> matching carriers</span>
+              <span v-if="totalMatchCount !== null && totalMatchCount > results.length"> of <strong class="text-slate-900 font-mono">{{ totalMatchCount.toLocaleString() }}</strong> {{ activeView || pagedDots ? 'on this list' : 'matching carriers' }}</span>
               <span v-if="sortColumn" class="ml-2 px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 text-[11px]">
-                Sorted by {{ sortColumn }} ({{ sortDirection === 'asc' ? 'Ascending ↑' : 'Descending ↓' }})
+                {{ sortLabel(currentSort()) }}
               </span>
             </div>
 
@@ -2227,28 +2730,120 @@ async function loadMoreCarriers() {
 </template>
 
 <style scoped>
-.crow-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 4px 8px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  box-shadow: 0 1px 0 #e2e8f0;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: .03em;
-  text-transform: uppercase;
-  color: #64748b;
+.history-sheet {
+  width: 100%;
+  height: calc(100dvh - 1rem);
+  max-height: calc(100dvh - 1rem);
+  min-height: 0;
+  overflow: hidden;
 }
-.crow-head button {
-  background: none;
+.history-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (min-width: 640px) {
+  .history-sheet {
+    width: 72vw;
+    height: 70vh;
+    max-height: 84vh;
+  }
+}
+.history-sheet .history-pick {
+  min-height: 0;
+  min-width: 0;
+  height: auto;
+  padding: 0.28rem 0;
   border: 0;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-align: left;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+}
+.list-banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+.list-banner strong { display: block; font-size: 12px; color: #0f172a; }
+.list-banner p { margin: 2px 0 0; font-size: 11px; line-height: 1.35; color: #64748b; }
+.list-banner button { flex: none; min-height: 0; height: auto; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; font-size: 11px; font-weight: 700; color: #334155; }
+.stats-key :deep(.omc-counts .omc-n-trucks),
+.stats-key :deep(.omc-counts .omc-n-vinsp),
+.stats-key :deep(.omc-counts .omc-n-viol) { color: var(--omc-num); }
+.stats-key :deep(.mkt-key) {
+  justify-self: end;
+  width: max-content;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+.stats-key :deep(.mkt-key.clean) { color: #14532d; background: #cfe6b8; }
+.stats-key :deep(.mkt-key.marked) { color: #9f1239; background: #f6e4e6; }
+.stats-key :deep(.omc-counts .omc-n-drivers),
+.stats-key :deep(.omc-counts .omc-n-dinsp) { color: var(--omc-num-drivers); }
+.stats-key :deep(.omc-counts .omc-n-cdl) { color: var(--omc-num-cdl); }
+.stats-key :deep(.omc-counts .omc-n-crash) { color: var(--omc-num-crash); }
+.search-offline, .search-slow {
+  margin: 8px auto 0;
+  max-width: 460px;
+  text-align: center;
+  color: var(--omc-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.search-slow p { margin: 0; }
+.search-slow button, .change-sheet-bar button {
+  margin-top: 8px;
+  border: 1px solid var(--omc-accent);
+  background: var(--omc-accent);
+  color: #fff;
+  border-radius: var(--omc-radius);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
   cursor: pointer;
 }
-.crow-head button:nth-child(n + 7), .crow-head span:nth-child(n + 7) { text-align: right; }
+.search-slow button:disabled { opacity: 0.6; cursor: wait; }
+.change-modal {
+  position: fixed;
+  z-index: 55;
+  top: 50vh;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f4f7f8;
+  border-top: 1px solid var(--omc-line);
+  box-shadow: 0 -10px 28px rgba(16, 44, 54, 0.14);
+  overflow: hidden;
+}
+.change-sheet {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 8px 12px 12px;
+  overflow: auto;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: 0.75rem;
+}
+.change-sheet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.change-sheet-bar h2 {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--omc-ink);
+}
+.change-sheet-bar button { margin-top: 0; background: var(--omc-surface); color: var(--omc-ink); border-color: var(--omc-line); }
 </style>

@@ -24,8 +24,11 @@ import CarrierIdentity from '~/components/CarrierIdentity.vue'
 
 const props = withDefaults(defineProps<{
   initialCarrier?: { dot: number; name: string } | null
+  /** One USDOT, already chosen. Hides the control that widens the feed to every carrier. */
+  locked?: boolean
 }>(), {
-  initialCarrier: null
+  initialCarrier: null,
+  locked: false
 })
 
 const emit = defineEmits<{
@@ -103,12 +106,12 @@ function getCategoryCount(catValue: string): number {
 </script>
 
 <template>
-  <section class="carrier-changes-timeline space-y-4">
+  <section class="carrier-changes-timeline space-y-4" :class="{ 'is-locked': locked }">
     <!-- 1. Top Scope & Header Banner -->
     <div class="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <!-- Scope Title -->
-        <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+        <div v-if="!locked" class="flex items-start sm:items-center gap-2.5 min-w-0">
           <div class="p-2 rounded-lg bg-emerald-50 text-emerald-700 shrink-0 border border-emerald-200/80">
             <History class="w-5 h-5" />
           </div>
@@ -133,7 +136,7 @@ function getCategoryCount(catValue: string): number {
         <!-- Scope Controls (Show all carriers back button & Refresh) -->
         <div class="flex items-center gap-2 shrink-0">
           <button
-            v-if="carrier"
+            v-if="carrier && !locked"
             type="button"
             @click="handleClearCarrier"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition cursor-pointer"
@@ -360,7 +363,8 @@ function getCategoryCount(catValue: string): number {
     <!-- 5. Empty State -->
     <div
       v-else-if="changes.length === 0"
-      class="p-8 sm:p-12 text-center bg-white rounded-xl border border-slate-200 shadow-2xs space-y-3"
+      class="text-center bg-white rounded-xl border border-slate-200 shadow-2xs space-y-3"
+      :class="locked ? 'p-4' : 'p-8 sm:p-12'"
     >
       <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
         <History class="w-6 h-6" />
@@ -422,26 +426,24 @@ function getCategoryCount(catValue: string): number {
       <div
         v-for="group in groupedByDate"
         :key="group.dateKey"
-        class="date-timeline-group"
+        class="change-board"
       >
-        <div class="sticky top-0 z-10 flex items-center justify-between gap-2 h-7 px-2 bg-slate-100 border-y border-slate-200">
-          <h3 class="font-bold text-slate-800 text-[11px] tracking-tight truncate">
+        <div class="change-day">
+          <h3>
             {{ group.dateLabel }}
-            <span v-if="group.relativeLabel" class="ml-1 font-semibold text-emerald-800">{{ group.relativeLabel }}</span>
+            <span v-if="group.relativeLabel">{{ group.relativeLabel }}</span>
           </h3>
-          <span class="text-[11px] font-bold text-slate-500">{{ group.count }}</span>
+          <span>{{ group.count }}</span>
         </div>
-        <div class="bg-white border-x border-slate-200">
-          <CarrierChangeCard
-            v-for="change in group.items"
-            :key="change.change_id"
-            dense
-            :change="change"
-            :highlight-query="filterQuery"
-            @focus-carrier="handleFocusCarrier"
-            @view-carrier="handleViewCarrier"
-          />
-        </div>
+        <CarrierChangeCard
+          v-for="change in group.items"
+          :key="change.change_id"
+          dense
+          :change="change"
+          :highlight-query="filterQuery"
+          @focus-carrier="handleFocusCarrier"
+          @view-carrier="handleViewCarrier"
+        />
       </div>
 
       <!-- Pagination Error (Keep existing rows visible) -->
@@ -506,8 +508,7 @@ function getCategoryCount(catValue: string): number {
           </div>
         </div>
 
-        <!-- Carrier's changes -->
-        <div>
+        <div class="change-board">
           <CarrierChangeCard
             v-for="item in cGroup.items"
             :key="item.change_id"
@@ -561,5 +562,41 @@ function getCategoryCount(catValue: string): number {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+.carrier-changes-timeline { container-type: inline-size; }
+.change-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.change-day {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  background: var(--omc-bg);
+  border: 1px solid var(--omc-line);
+  border-radius: var(--omc-radius);
+}
+.change-day h3 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--omc-ink);
+}
+.change-day h3 span { margin-left: 6px; color: var(--omc-accent-ink); }
+.change-day > span { font-size: 11px; font-weight: 750; color: var(--omc-muted); font-variant-numeric: tabular-nums; }
+@container (min-width: 720px) {
+  .change-board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 </style>

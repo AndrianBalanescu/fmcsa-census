@@ -70,7 +70,7 @@ const placeSlices = computed(() => {
   const row = inspections.value
   if (!row) return []
   return donut([
-    { value: row.fixed_scale_count, color: '#087f73' },
+    { value: row.fixed_scale_count, color: '#008938' },
     { value: row.roadside_count, color: '#c4843a' },
     { value: Math.max(0, row.total - row.fixed_scale_count - row.roadside_count), color: '#8aa0ab' }
   ])
@@ -82,7 +82,7 @@ const triggers = computed(() => {
   const items = [
     { label: 'Post-crash', value: row.post_accident_count, oos: row.post_accident_oos, color: '#be5061' },
     { label: 'Traffic stop', value: row.traffic_enf_count, oos: row.traffic_enf_oos, color: '#3d6f8a' },
-    { label: 'Size & weight', value: row.size_weight_count, oos: row.size_weight_oos, color: '#087f73' }
+    { label: 'Size & weight', value: row.size_weight_count, oos: row.size_weight_oos, color: '#008938' }
   ]
   const max = Math.max(1, ...items.map(item => item.value))
   return items.map(item => ({ ...item, width: `${(item.value / max) * 100}%` }))
@@ -231,7 +231,7 @@ function minutes(n: number): string {
 .obs-desk-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
 .obs-desk-pair > div > span, .obs-desk-card > span { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #526b7a; }
 .obs-desk strong { display: block; font-size: 16px; font-weight: 750; letter-spacing: -0.03em; color: #122936; font-variant-numeric: tabular-nums; }
-.obs-desk strong em { margin-left: 6px; font-style: normal; font-size: 12px; font-weight: 650; color: #087568; }
+.obs-desk strong em { margin-left: 6px; font-style: normal; font-size: 12px; font-weight: 650; color: #008938; }
 .obs-desk small { display: block; font-size: 11px; line-height: 1.35; color: #58707e; }
 .obs-desk-split { display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px; text-align: left; }
 .obs-desk-oos { align-items: flex-start; }
@@ -248,7 +248,7 @@ function minutes(n: number): string {
 .obs-desk li.note { display: block; margin-top: 4px; color: #627b8a; font-size: 10.5px; white-space: normal; }
 .obs-desk .oos { background: #be5061; }
 .obs-desk .rest { background: #d5e4ea; }
-.obs-desk .scale { background: #087f73; }
+.obs-desk .scale { background: #008938; }
 .obs-desk .road { background: #c4843a; }
 .obs-desk-bars li { display: grid; grid-template-columns: 86px 1fr auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; }
 .obs-desk-bars li > span { grid-row: 1 / span 2; text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 600; color: #24434d; }
@@ -257,7 +257,7 @@ function minutes(n: number): string {
 .obs-desk-lines li { justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #e7eef2; }
 .obs-desk-lines li:last-child { border-bottom: 0; }
 .obs-desk-lines b { margin-left: auto; }
-.obs-desk-lines small { color: #087568; font-weight: 650; }
+.obs-desk-lines small { color: #008938; font-weight: 650; }
 .obs-desk-src { align-self: flex-end; font-size: 10px; color: #7b909b; text-decoration: none; font-variant-numeric: tabular-nums; }
 @container (max-width: 720px) {
   .obs-desk-grid, .obs-desk-pair { grid-template-columns: 1fr; }

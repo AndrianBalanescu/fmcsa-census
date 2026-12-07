@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { siteUrl } from '~/composables/useSiteUrl'
+import { useDeskSettings } from '~/composables/useDeskSettings'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
+import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
 import TruckAnalytics from '~/components/TruckAnalytics.vue'
+import SnapshotBaseline from '~/components/SnapshotBaseline.vue'
+import MarketWeeks from '~/components/MarketWeeks.vue'
 import {
   getTopShippersLeaderboard,
+  getStreakBoards,
+  getMeanFilePointsBoard,
+  type StreakBoardRow,
   type TopShipperLeaderboardItem
 } from '~/composables/useDuckDB'
 import {
@@ -36,6 +43,7 @@ import {
   ClipboardCheck,
   Clock,
   Download,
+  History,
   RefreshCw,
   Scale,
   Search,
@@ -57,7 +65,9 @@ const showStateMenu = ref(false)
 const stateQuery = ref('')
 const timeWindow = ref<6 | 12 | 24>(12)
 const activeCategory = ref('')
-const primaryTab = ref<'observatory' | 'tractors' | 'leaderboards'>('observatory')
+const primaryTab = ref<'observatory' | 'tractors' | 'leaderboards' | 'changes'>('observatory')
+const route = useRoute()
+const router = useRouter()
 const modal = ref<HTMLDialogElement | null>(null)
 let previousFocus: HTMLElement | null = null
 
@@ -124,9 +134,64 @@ const scopes = computed(() => Object.keys(report.value?.scopes || {}).filter(s =
 const filteredScopes = computed(() => ['ALL', ...scopes.value].filter(s => s.includes(stateQuery.value.toUpperCase())))
 const scoped = computed(() => selectedEntries.value)
 const categoryGroup = ref('all')
-const categories = computed(() => INSIGHT_CATEGORIES.filter(c => categoryGroup.value === 'all' || c.group === categoryGroup.value))
-const active = computed(() => INSIGHT_CATEGORIES.find(c => c.id === activeCategory.value))
-const entries = (id: string) => scoped.value[id] || []
+const STREAK_CATEGORIES = [
+  { id: 'file_points', title: 'Highest mean file points', label: 'mean file points', group: 'safety' },
+  { id: 'clean_run', title: 'Longest clean inspection run', label: 'clean inspections in a row', group: 'safety' },
+  { id: 'vclear_run', title: 'Longest run without vehicle OOS', label: 'history rows without vehicle OOS', group: 'safety' },
+  { id: 'dclear_run', title: 'Longest run without driver OOS', label: 'history rows without driver OOS', group: 'safety' },
+  { id: 'viol_run', title: 'Longest violation run', label: 'inspections with a violation in a row', group: 'safety' },
+] as const
+const streakBoards = ref<{ clean: StreakBoardRow[]; violation: StreakBoardRow[]; vehicleClear: StreakBoardRow[]; driverClear: StreakBoardRow[] } | null>(null)
+const filePointsBoard = ref<StreakBoardRow[] | null>(null)
+const filePointsLoading = ref(false)
+const filePointsError = ref('')
+let filePointsRequest: Promise<void> | null = null
+function loadFilePointsBoard() {
+  if (filePointsBoard.value || filePointsRequest) return filePointsRequest
+  filePointsLoading.value = true
+  filePointsError.value = ''
+  filePointsRequest = getMeanFilePointsBoard().then(rows => {
+    if (!rows) filePointsError.value = 'The mean file points count failed.'
+    else filePointsBoard.value = rows
+  }).catch((err: unknown) => {
+    filePointsError.value = err instanceof Error ? err.message : String(err)
+    filePointsRequest = null
+  }).finally(() => { filePointsLoading.value = false })
+  return filePointsRequest
+}
+const streakLoading = ref(false)
+const streakError = ref('')
+let streakRequest: Promise<void> | null = null
+function loadStreakBoards() {
+  if (streakBoards.value || streakRequest) return streakRequest
+  streakLoading.value = true
+  streakError.value = ''
+  streakRequest = getStreakBoards().then(boards => {
+    if (!boards) streakError.value = 'The inspection-history run count failed.'
+    else streakBoards.value = boards
+  }).catch((err: unknown) => {
+    streakError.value = err instanceof Error ? err.message : String(err)
+    streakRequest = null
+  }).finally(() => { streakLoading.value = false })
+  return streakRequest
+}
+const categories = computed(() => {
+  const base = INSIGHT_CATEGORIES.filter(c => categoryGroup.value === 'all' || c.group === categoryGroup.value)
+  if (selectedState.value !== 'ALL' || (categoryGroup.value !== 'all' && categoryGroup.value !== 'safety')) return base
+  const next = [...base]
+  const at = next.findIndex(c => c.id === 'hazmat')
+  next.splice(at >= 0 ? at + 1 : next.length, 0, ...STREAK_CATEGORIES)
+  return next
+})
+const active = computed(() => [...INSIGHT_CATEGORIES, ...STREAK_CATEGORIES].find(c => c.id === activeCategory.value))
+const entries = (id: string) => {
+  if (id === 'file_points') return filePointsBoard.value || []
+  if (id === 'clean_run') return streakBoards.value?.clean || []
+  if (id === 'viol_run') return streakBoards.value?.violation || []
+  if (id === 'vclear_run') return streakBoards.value?.vehicleClear || []
+  if (id === 'dclear_run') return streakBoards.value?.driverClear || []
+  return scoped.value[id] || []
+}
 const METER_CATS = new Set(['phones', 'emails', 'cities', 'states'])
 const meterCategory = (id: string) => METER_CATS.has(id)
 function meterWidth(id: string, value: number | string) {
@@ -134,7 +199,7 @@ function meterWidth(id: string, value: number | string) {
   const n = Number(value) || 0
   return Math.max(3, Math.min(100, (n / top) * 100))
 }
-const STATE_COLORS = ['#087f73', '#0e6e8a', '#c4843a', '#be5061', '#3d6f8a', '#6a8f4e', '#8aa0ab']
+const STATE_COLORS = ['#008938', '#0e6e8a', '#c4843a', '#be5061', '#3d6f8a', '#6a8f4e', '#8aa0ab']
 const stateRing = computed(() => {
   const rows = entries('states')
   const top = rows.slice(0, 6)
@@ -153,6 +218,11 @@ const LEVEL_NOTES: Record<string, string> = {
   '6': 'Enhanced inspection for radioactive hazardous materials. Small count, longer time on the scale.'
 }
 const number = (value: number | string | undefined | null) => typeof value === 'number' ? value.toLocaleString() : (value ?? '0')
+const { showInactiveFilings } = useDeskSettings()
+function inactiveNote(item: { inactiveCount?: number }) {
+  if (!showInactiveFilings.value || item.inactiveCount == null) return ''
+  return `${number(item.inactiveCount)} inactive`
+}
 const pct = (num: number, den: number) => den > 0 ? ((num / den) * 100).toFixed(1) : '0.0'
 
 interface Slice { label: string; value: number; color: string; dash: string; offset: number }
@@ -181,7 +251,7 @@ const facilitySlices = computed(() => {
   if (!s) return []
   const other = Math.max(0, s.total - s.fixed_scale_count - s.roadside_count)
   return donutSlices([
-    { label: 'Fixed scale', value: s.fixed_scale_count, color: '#087f73' },
+    { label: 'Fixed scale', value: s.fixed_scale_count, color: '#008938' },
     { label: 'Roadside', value: s.roadside_count, color: '#c4843a' },
     { label: 'Other site', value: other, color: '#8aa0ab' }
   ])
@@ -192,7 +262,7 @@ const triggerBars = computed(() => {
   const rows = [
     { label: 'Post-crash', value: s.post_accident_count, oos: s.post_accident_oos, color: '#be5061' },
     { label: 'Traffic stop', value: s.traffic_enf_count, oos: s.traffic_enf_oos, color: '#3d6f8a' },
-    { label: 'Size & weight', value: s.size_weight_count, oos: s.size_weight_oos, color: '#087f73' }
+    { label: 'Size & weight', value: s.size_weight_count, oos: s.size_weight_oos, color: '#008938' }
   ]
   const max = Math.max(1, ...rows.map(r => r.value))
   return rows.map(r => ({ ...r, width: (r.value / max) * 100 }))
@@ -213,6 +283,22 @@ function monthlyTotals<T extends { month: string; state: string; total: number }
 }
 const inspectionRows = computed(() => monthlyTotals<MonthlyInspectionPoint>(report.value?.time_series?.inspections || []))
 const crashRows = computed(() => monthlyTotals<MonthlyCrashPoint>(report.value?.time_series?.crashes || []))
+const nationalCrashMonths = computed(() => {
+  const grouped = new Map<string, MonthlyCrashPoint>()
+  for (const row of report.value?.time_series?.crashes || []) {
+    const previous = grouped.get(row.month)
+    if (!previous) grouped.set(row.month, { ...row, state: 'ALL' })
+    else {
+      previous.total += row.total
+      previous.fatal_crashes += row.fatal_crashes
+      previous.injury_crashes += row.injury_crashes
+      previous.tow_away += row.tow_away
+      previous.fatalities += row.fatalities
+      previous.injuries += row.injuries
+    }
+  }
+  return [...grouped.values()].sort((a, b) => a.month.localeCompare(b.month))
+})
 const inspectionTotal = computed(() => inspectionRows.value.reduce((sum, row) => sum + row.total, 0))
 const inspectionWithViolations = computed(() => inspectionRows.value.reduce((sum, row) => sum + row.with_violations, 0))
 const inspectionWithOos = computed(() => inspectionRows.value.reduce((sum, row) => sum + row.with_oos, 0))
@@ -454,6 +540,23 @@ function itemKind(item: StatLeaderItem, category: string): 'company' | 'phone' |
   if (category === 'states') return 'state'
   return 'company'
 }
+function selectPerspective(tab: 'observatory' | 'tractors' | 'leaderboards' | 'changes') {
+  primaryTab.value = tab
+  if (tab === 'leaderboards') {
+    void loadStreakBoards()
+    void loadFilePointsBoard()
+  }
+  const query: Record<string, string | string[]> = {}
+  for (const [name, value] of Object.entries(route.query)) {
+    if (typeof value === 'string' || Array.isArray(value)) query[name] = value
+  }
+  if (tab === 'changes') query.tab = 'changes'
+  else if (query.tab === 'changes') delete query.tab
+  void router.replace({ query })
+}
+function openChangedCarrier(dot: number) {
+  void navigateTo({ path: '/', query: { dot: String(dot) } })
+}
 function downloadTable(category: string) {
   const payload = { category, jurisdiction: selectedState.value, generated_at: report.value?.generated_at, methodology: report.value?.methodology, records: entries(category) }
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }))
@@ -465,9 +568,31 @@ function jumpToCategory() {
   if (params.get('state') && report.value?.scopes[params.get('state')!]) selectedState.value = params.get('state')!
   if (category && INSIGHT_CATEGORIES.some(c => c.id === category)) void open(category)
 }
+const workspaceEl = ref<HTMLElement | null>(null)
+const masterNavEl = ref<HTMLElement | null>(null)
+let stickyRo: ResizeObserver | null = null
+
+function measureStickyOffsets() {
+  const root = workspaceEl.value
+  if (!root || typeof document === 'undefined') return
+  const road = document.querySelector('.tdot-road--top') as HTMLElement | null
+  const roadH = road ? Math.ceil(road.getBoundingClientRect().height) : 52
+  root.style.setProperty('--stats-nav-top', `${roadH}px`)
+  const navH = masterNavEl.value ? Math.ceil(masterNavEl.value.getBoundingClientRect().height) : 56
+  root.style.setProperty('--stats-nav-stack', `${roadH + navH + 8}px`)
+}
+
 watch(activeCategory, value => { document.body.style.overflow = value ? 'hidden' : '' })
 onMounted(async () => {
   const params = new URLSearchParams(window.location.search)
+  if (params.get('tab') === 'changes') primaryTab.value = 'changes'
+  await nextTick()
+  measureStickyOffsets()
+  stickyRo = new ResizeObserver(() => measureStickyOffsets())
+  const road = document.querySelector('.tdot-road--top')
+  if (road) stickyRo.observe(road)
+  if (masterNavEl.value) stickyRo.observe(masterNavEl.value)
+  window.addEventListener('resize', measureStickyOffsets)
   await refresh()
   try {
     const res = await fetch(siteUrl('data/processed/truck_analytics.json'))
@@ -492,13 +617,20 @@ onMounted(async () => {
   }
   jumpToCategory()
   void loadTopShippers()
+  await nextTick()
+  measureStickyOffsets()
 })
-onUnmounted(() => { document.body.style.overflow = '' })
+onUnmounted(() => {
+  document.body.style.overflow = ''
+  stickyRo?.disconnect()
+  stickyRo = null
+  window.removeEventListener('resize', measureStickyOffsets)
+})
 useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'description', content: 'Snapshot-based carrier rankings and shared-value counts, compiled with the FMCSA dataset. Explore Top 100 tables by jurisdiction.' }] })
 </script>
 
 <template>
-  <div class="insights-workspace">
+  <div ref="workspaceEl" class="insights-workspace">
     <header class="insights-topbar">
       <div class="insights-brand"><BarChart3 :size="17" /> Carrier insights</div>
       <a :href="siteUrl('sources/')" class="insights-subtle-link">Sources &amp; methodology <ArrowUpRight :size="14" /></a>
@@ -518,6 +650,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             />
           </div>
           <h1>Carrier &amp; Inspection Intelligence</h1>
+          <p class="insights-lab-link"><NuxtLink to="/teststats">Chart lab →</NuxtLink> creative Chart.js candidates from these same artifacts</p>
         </div>
         <div class="insights-controls">
           <div class="insights-picker" @keydown.esc="showStateMenu = false">
@@ -533,16 +666,17 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           <button class="insights-control insights-refresh" aria-label="Reload compiled insights" :disabled="loading" @click="refresh"><RefreshCw :size="15" :class="{ spinning: loading }" /></button>
         </div>
       </section>
+      <SnapshotBaseline />
       <FleetStepBoard />
       <div v-if="error" class="insights-notice" role="alert">{{ error }} <button @click="refresh">Try again</button></div>
       <div v-else-if="loading && !report" class="insights-notice" role="status">Loading compiled insights…</div>
       <!-- UNIFIED PERSPECTIVE SELECTOR -->
-      <nav class="stats-master-nav" role="tablist" aria-label="Dataset perspectives">
+      <nav ref="masterNavEl" class="stats-master-nav" role="tablist" aria-label="Dataset perspectives">
         <button
           role="tab"
           :aria-selected="primaryTab === 'observatory'"
           :class="{ selected: primaryTab === 'observatory' }"
-          @click="primaryTab = 'observatory'"
+          @click="selectPerspective('observatory')"
         >
           <Scale :size="15" />
           Highway Enforcement &amp; Weigh Stations
@@ -552,7 +686,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           role="tab"
           :aria-selected="primaryTab === 'tractors'"
           :class="{ selected: primaryTab === 'tractors' }"
-          @click="primaryTab = 'tractors'"
+          @click="selectPerspective('tractors')"
         >
           <Truck :size="15" />
           Class-8 Tractors &amp; VIN Decoder
@@ -562,16 +696,27 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           role="tab"
           :aria-selected="primaryTab === 'leaderboards'"
           :class="{ selected: primaryTab === 'leaderboards' }"
-          @click="primaryTab = 'leaderboards'"
+          @click="selectPerspective('leaderboards')"
         >
           <Trophy :size="15" />
           Fleet &amp; Carrier Leaderboards
           <span class="tab-badge">Top 100</span>
         </button>
+        <button
+          role="tab"
+          :aria-selected="primaryTab === 'changes'"
+          :class="{ selected: primaryTab === 'changes' }"
+          @click="selectPerspective('changes')"
+        >
+          <History :size="15" />
+          Filing changes
+          <span class="tab-badge">30 days</span>
+        </button>
       </nav>
 
       <!-- PERSPECTIVE 1: HIGHWAY ENFORCEMENT & WEIGH STATIONS -->
       <div v-show="primaryTab === 'observatory'">
+        <MarketWeeks :crashes="nationalCrashMonths" />
         <!-- Compact Monthly Trend Activity Strip -->
         <div v-if="report?.time_series" class="insights-trends">
           <div class="insights-section-head">
@@ -684,7 +829,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
                     <strong>{{ pct(obsSummary.fixed_scale_count, obsSummary.total) }}%</strong>
                   </div>
                   <ul class="obs-slice-legend">
-                    <li><i style="background:#087f73" /> Scale <b>{{ pct(obsSummary.fixed_scale_count, obsSummary.total) }}%</b> <small>{{ pct(obsSummary.fixed_scale_oos, obsSummary.fixed_scale_count) }}% OOS</small></li>
+                    <li><i style="background:#008938" /> Scale <b>{{ pct(obsSummary.fixed_scale_count, obsSummary.total) }}%</b> <small>{{ pct(obsSummary.fixed_scale_oos, obsSummary.fixed_scale_count) }}% OOS</small></li>
                     <li><i style="background:#c4843a" /> Road <b>{{ pct(obsSummary.roadside_count, obsSummary.total) }}%</b> <small>{{ pct(obsSummary.roadside_oos, obsSummary.roadside_count) }}% OOS</small></li>
                     <li v-if="obsSummary.total - obsSummary.fixed_scale_count - obsSummary.roadside_count > 0"><i style="background:#8aa0ab" /> Other <b>{{ number(obsSummary.total - obsSummary.fixed_scale_count - obsSummary.roadside_count) }}</b></li>
                   </ul>
@@ -1234,7 +1379,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
               <div class="insights-meter" :title="`${number(item.value)} ${category.label}. Bar length is this row against #1 in the published list.`">
                 <i :style="{ width: meterWidth(category.id, item.value) + '%' }" />
               </div>
-              <strong class="insights-value">{{ number(item.value) }}</strong>
+              <strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
             </li>
           </ol>
           <ol v-else-if="entries(category.id).length" class="insights-list">
@@ -1264,14 +1409,23 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
                   <small v-if="itemLocationText(item)" class="insights-subtext-line">{{ itemLocationText(item) }}</small>
                 </div>
               </div>
-              <strong class="insights-value">{{ number(item.value) }}</strong>
+              <strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
             </li>
           </ol>
+          <p v-else-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging file points on the safety file…</p>
+          <p v-else-if="category.id === 'file_points' && filePointsError" class="insights-empty" role="alert">{{ filePointsError }}</p>
+          <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakLoading" class="insights-empty">Counting runs in the inspection history…</p>
+          <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakError" class="insights-empty" role="alert">{{ streakError }}</p>
           <p v-else class="insights-empty">No eligible records in this snapshot / jurisdiction.</p>
           <footer>Top {{ Math.min(meterCategory(category.id) ? 12 : 10, entries(category.id).length) }} of {{ entries(category.id).length }} published <span>{{ selectedState === 'ALL' ? 'All jurisdictions' : selectedState }}</span></footer>
         </article>
       </section>
       </div>
+
+      <div v-if="primaryTab === 'changes'">
+        <CarrierChangesTimeline @navigate-carrier="openChangedCarrier" />
+      </div>
+
       <aside class="insights-notice"><strong>Context matters.</strong> Shared phone, email or address values do not establish common ownership or wrongdoing. Crash and violation counts reflect exposure and reporting, not fault, and they are not a safety rating. Fleet and driver values are as reported to FMCSA, not independently verified; source outliers are retained.</aside>
     </main>
     <dialog ref="modal" class="insights-dialog" @close="onClose" @click="($event.target === modal) && close()">
@@ -1320,7 +1474,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
                 </div>
                 <span v-else class="obs-inline-muted">—</span>
               </td>
-              <td class="num"><strong class="insights-value">{{ number(item.value) }}</strong></td>
+              <td class="num"><strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong></td>
             </tr>
           </tbody>
         </table>
@@ -1332,15 +1486,20 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 </template>
 
 <style scoped>
-.insights-workspace{background:#eef3f6;color:#172b3a;font:14px/1.45 Inter,ui-sans-serif,system-ui,sans-serif}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:#087f73}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid #168c7f;outline-offset:3px}.insights-topbar{background:#fff;color:#172b3a;border-bottom:1px solid #dce5eb;display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:#087568;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:#526777}.insights-hero p{max-width:650px;margin:0;color:#526777;font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid #dce5eb;border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid #dce5eb;border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:#087f73;color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526777;font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:#168c7f}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:#526777;margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid #dce5eb;border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:#526777;background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:#087f73;color:white}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid #dce5eb;border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid #dce5eb;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:#526777;margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:#087568;font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:#526777}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:#087f73;border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid #dce5eb;border-radius:999px;background:white;padding:7px 11px;color:#526777;font-size:11px;font-weight:650}.insights-category-tabs .selected{background:#102c36;border-color:#102c36;color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:#526777;font-size:12px}.insights-dialog{padding:0;border:1px solid #dce5eb;border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:#172b3a;box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid #dce5eb}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#526777;text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:#526777;background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
+.insights-workspace{background:#eef3f6;color:#172b3a;font:14px/1.45 Inter,ui-sans-serif,system-ui,sans-serif}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:#008938}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid #008938;outline-offset:3px}.insights-topbar{background:#fff;color:#172b3a;border-bottom:1px solid #dce5eb;display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:#008938;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:#526777}.insights-hero p{max-width:650px;margin:0;color:#526777;font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid #dce5eb;border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid #dce5eb;border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:#008938;color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526777;font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:#008938}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:#526777;margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid #dce5eb;border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:#526777;background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:#008938;color:white}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid #dce5eb;border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid #dce5eb;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:#526777;margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:#008938;font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:#526777}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:#008938;border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid #dce5eb;border-radius:999px;background:white;padding:7px 11px;color:#526777;font-size:11px;font-weight:650}.insights-category-tabs .selected{background:#102c36;border-color:#102c36;color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:#526777;font-size:12px}.insights-dialog{padding:0;border:1px solid #dce5eb;border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:#172b3a;box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid #dce5eb}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#526777;text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:#526777;background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
 /* High-Density Entity Clusters & Micro Tooltips */
 .insights-hero-copy h1 { font-size: 22px; margin: 0; letter-spacing: -0.5px; }
+.insights-lab-link { margin: 6px 0 0; font-size: 12px; color: #526777; }
+.insights-lab-link a { color: #008938; font-weight: 700; }
 .insights-head-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .insights-head-inline h2 { margin: 0; font-size: 18px; letter-spacing: -0.4px; }
 .insights-eyebrow-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.05em; background: #e6f3f0; color: #086b5f; padding: 2px 7px; border-radius: 999px; }
 
-/* Master Perspective Tabs Navigator */
+/* Master Perspective Tabs Navigator — sticks under RoadBar */
 .stats-master-nav {
+  position: sticky;
+  top: var(--stats-nav-top, 52px);
+  z-index: 45;
   display: flex;
   gap: 8px;
   margin: 18px 0 22px;
@@ -1348,13 +1507,16 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
   padding: 6px;
   border-radius: 14px;
   border: 1px solid #dce5eb;
-  box-shadow: 0 3px 10px rgba(15, 38, 52, 0.03);
-  flex-wrap: wrap;
+  box-shadow: 0 6px 18px rgba(15, 38, 52, 0.08);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
 }
 
 .stats-master-nav button {
   flex: 1;
-  min-width: 220px;
+  min-width: 180px;
   border: 0;
   background: transparent;
   padding: 10px 16px;
@@ -1372,11 +1534,11 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 
 .stats-master-nav button:hover {
   background: #f4f8fa;
-  color: #087568;
+  color: #008938;
 }
 
 .stats-master-nav button.selected {
-  background: #087568;
+  background: #008938;
   color: #ffffff;
   box-shadow: 0 3px 12px rgba(8, 117, 104, 0.28);
 }
@@ -1432,13 +1594,13 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-mini-stats li { display: flex; align-items: baseline; gap: 6px; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #e7eef2; font-size: 11.5px; color: #3d5562; }
 .obs-mini-stats li:last-child { border-bottom: 0; }
 .obs-mini-stats b { margin-left: auto; font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #122936; }
-.obs-mini-stats small { color: #087568; font-size: 10.5px; font-weight: 650; }
+.obs-mini-stats small { color: #008938; font-size: 10.5px; font-weight: 650; }
 .insights-meters { list-style: none; margin: 0; padding: 6px 0; }
 .insights-meters li { display: grid; grid-template-columns: 22px minmax(0, 1.1fr) minmax(48px, 0.9fr) auto; gap: 8px; align-items: center; padding: 5px 14px; }
 .insights-meters li:hover { background: #f5faf8; }
 .insights-meter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; color: #142d3b; }
 .insights-meter { height: 7px; background: #e6eef2; border-radius: 99px; overflow: hidden; }
-.insights-meter i { display: block; height: 100%; background: #087f73; border-radius: inherit; }
+.insights-meter i { display: block; height: 100%; background: #008938; border-radius: inherit; }
 .insights-state-ring { display: flex; gap: 12px; align-items: center; padding: 10px 14px 4px; }
 .insights-state-ring ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; min-width: 0; flex: 1; }
 .insights-state-ring li { display: flex; align-items: baseline; gap: 5px; font-size: 11px; color: #24434d; min-width: 0; }
@@ -1448,7 +1610,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .obs-kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #526b7a; white-space: nowrap; }
 .obs-kpi-val { display: block; font-size: 16px; font-weight: 850; letter-spacing: -0.4px; color: #122936; font-variant-numeric: tabular-nums; margin: 0; }
-.obs-kpi-subval { margin-left: 6px; font-size: 11.5px; font-weight: 650; color: #087568; }
+.obs-kpi-subval { margin-left: 6px; font-size: 11.5px; font-weight: 650; color: #008938; }
 .obs-kpi-foot { display: block; margin: 0; font-size: 11px; color: #58707e; line-height: 1.35; }
 
 /* Table Column Widths - Tight & Zero Wasted Space */
@@ -1481,13 +1643,13 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-head { margin-top: 0 !important; padding-bottom: 16px; border-bottom: 1px solid #e5eef2; align-items: flex-start !important; flex-wrap: wrap; }
 .obs-tab-bar { display: flex; flex-wrap: wrap; gap: 6px; background: #eef4f7; padding: 5px; border-radius: 12px; border: 1px solid #dce7ec; }
 .obs-tab-bar button { border: 0; background: transparent; color: #365261; font-weight: 650; font-size: 12.5px; padding: 8px 12px; border-radius: 9px; display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease; }
-.obs-tab-bar button:hover { color: #087568; background: rgba(255, 255, 255, 0.55); }
+.obs-tab-bar button:hover { color: #008938; background: rgba(255, 255, 255, 0.55); }
 .obs-tab-bar button.selected { background: #0c5d56; color: #ffffff; box-shadow: 0 2px 8px rgba(12, 93, 86, 0.22); }
 
 .obs-kpi-card { background: #f8fbfc; border: 1px solid #dfeaeef0; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }
 .obs-kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #526b7a; }
 .obs-kpi-card strong { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; color: #122936; }
-.obs-kpi-subval { font-size: 12px; font-weight: 600; color: #087568; }
+.obs-kpi-subval { font-size: 12px; font-weight: 600; color: #008938; }
 .obs-kpi-card small { font-size: 11.5px; color: #58707e; line-height: 1.35; }
 
 .obs-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 12px; }
@@ -1553,10 +1715,10 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .obs-table thead th { position: sticky; top: 0; z-index: 2; background: #f3f7f9; color: #3c5665; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 10px 12px; text-align: left; border-bottom: 1px solid #dce6ec; white-space: nowrap; user-select: none; }
 .obs-table thead th.obs-th-sortable { cursor: pointer; transition: background 0.12s ease; }
-.obs-table thead th.obs-th-sortable:hover { background: #e6eff3; color: #087568; }
+.obs-table thead th.obs-th-sortable:hover { background: #e6eff3; color: #008938; }
 .obs-th-content { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .obs-th-content.num { justify-content: flex-end; width: 100%; }
-.obs-sort-arrow { font-size: 10px; color: #087568; opacity: 0.85; margin-left: 2px; }
+.obs-sort-arrow { font-size: 10px; color: #008938; opacity: 0.85; margin-left: 2px; }
 .obs-table thead th.num, .obs-table tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .obs-table tbody tr { border-bottom: 1px solid #edf3f6; transition: background 0.12s ease; }
 .obs-table tbody tr:hover { background: #f6fbfa; }

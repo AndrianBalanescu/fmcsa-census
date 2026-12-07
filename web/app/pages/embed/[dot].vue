@@ -27,7 +27,8 @@ import { siteUrl } from '~/composables/useSiteUrl'
 import StatCell from '~/components/dash/StatCell.vue'
 import MeterBar from '~/components/dash/MeterBar.vue'
 import MakeIcon from '~/components/dash/MakeIcon.vue'
-import { ShieldCheck, MapPin, Phone, Mail, ExternalLink } from 'lucide-vue-next'
+import { ShieldCheck, Phone, Mail, ExternalLink } from 'lucide-vue-next'
+import MapsMark from '~/components/MapsMark.vue'
 
 definePageMeta({ layout: false })
 
@@ -100,7 +101,7 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
               </span>
             </div>
             <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap mt-0.5 text-[10px]" :class="subTone">
-              <span class="inline-flex items-center gap-1"><MapPin class="w-3 h-3" />{{ formatCityState(carrier.city, carrier.st, carrier.zip, carrier.country) }}</span>
+              <span class="inline-flex items-center gap-1"><MapsMark class="w-3 h-3" />{{ formatCityState(carrier.city, carrier.st, carrier.zip, carrier.country) }}</span>
               <span class="font-mono">USDOT {{ carrier.dot }}</span>
               <span v-if="carrier.mc" class="font-mono">MC {{ carrier.mc }}</span>
               <span v-if="carrier.phone" class="inline-flex items-center gap-1"><Phone class="w-3 h-3" />{{ carrier.phone }}</span>

@@ -1,10 +1,55 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useFuelPrice } from '~/composables/useFuelPrice'
+import { getSnapshotOosMarket, type SnapshotOosMarket } from '~/composables/useDuckDB'
+import { useDatasetSync } from '~/composables/useDatasetSync'
 
 // EIA weekly diesel on a price/time grid. Inspection cards live on the empty desk.
 
 const { nationalAverage, monthlyAverages, recentWeeks, regions, releaseDate } = useFuelPrice()
+
+/** Same producer literals as the safety file. Not a current national benchmark. */
+const OOS_THEN = [
+  { key: 'driver' as const, label: 'Driver', then: 5.51 },
+  { key: 'vehicle' as const, label: 'Vehicle', then: 20.72 },
+  { key: 'hazmat' as const, label: 'Hazmat', then: 4.5 },
+]
+
+const oosMarket = ref<SnapshotOosMarket | null>(null)
+const { meta, checkDataset } = useDatasetSync()
+
+onMounted(() => {
+  void checkDataset()
+  void getSnapshotOosMarket().then(market => { oosMarket.value = market })
+})
+
+const snapshotYear = computed(() => {
+  const version = meta.value?.dataset_version
+  const year = version ? Number(version.slice(0, 4)) : NaN
+  return Number.isFinite(year) ? String(year) : null
+})
+
+const oosRows = computed(() => OOS_THEN.map(item => {
+  const now = item.key === 'driver' ? oosMarket.value?.driverRate
+    : item.key === 'vehicle' ? oosMarket.value?.vehicleRate
+      : oosMarket.value?.hazmatRate
+  const delta = now == null || Number.isNaN(now) ? null : Math.round((now - item.then) * 10) / 10
+  return { ...item, now: now ?? null, delta }
+}))
+
+const oosReady = computed(() => oosRows.value.some(row => row.now != null))
+
+const oosTitle = '2009–2010 file literals versus this snapshot’s pooled out-of-service rates. A plus is a higher share put out of service. Hazmat is its own inspection kind, not the driver rate. Crash counts have no 2009 counterpart in this strip.'
+
+function oosNow(value: number | null): string {
+  return value == null || Number.isNaN(value) ? '—' : `${value.toFixed(1)}%`
+}
+
+function oosDelta(delta: number | null): string {
+  if (delta == null) return '—'
+  if (delta === 0) return '0.0'
+  return `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`
+}
 
 interface Candle {
   key: string
@@ -90,6 +135,10 @@ const xTicks = computed(() => {
   }))
 })
 
+function regionLabel(name: string): string {
+  return name.replace(/\s*\(PADD[^)]*\)/gi, '').trim()
+}
+
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000
 }
@@ -159,8 +208,18 @@ function clearTip() {
 
 <template>
   <div v-if="price != null" class="fuel-strip" @mouseleave="clearTip">
+    <aside v-if="oosReady" class="oos-then" :title="oosTitle">
+      <span class="oos-title">2009 vs {{ snapshotYear ?? 'snapshot' }}</span>
+      <ul>
+        <li v-for="row in oosRows" :key="row.key">
+          <em>{{ row.label }}</em>
+          <b>{{ row.then }}% → {{ oosNow(row.now) }}</b>
+          <small :class="{ up: row.delta != null && row.delta > 0, down: row.delta != null && row.delta < 0 }">{{ oosDelta(row.delta) }}</small>
+        </li>
+      </ul>
+    </aside>
     <NuxtLink v-if="price != null" to="/status" class="fuel-now">
-      <span>Diesel</span>
+      <span class="fuel-name"><FuelGlyph /> Diesel</span>
       <b>{{ money(price) }}</b>
       <small>/gal</small>
       <em v-if="shown">{{ shown.label }}</em>
@@ -170,7 +229,7 @@ function clearTip() {
       <span>EIA diesel regions</span>
       <ul>
         <li v-for="row in regionRows" :key="row.name">
-          <em>{{ row.name }}</em>
+          <em>{{ regionLabel(row.name) }}</em>
           <b>{{ money(row.price) }}</b>
         </li>
       </ul>
@@ -223,22 +282,39 @@ function clearTip() {
 <style scoped>
 .fuel-strip {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(0, 1fr);
   grid-template-rows: auto auto;
-  column-gap: 16px;
+  column-gap: 14px;
   row-gap: 8px;
   align-items: end;
   padding: 12px 0 2px;
 }
-.fuel-now { grid-row: 1 / span 2; align-self: end; }
-.fuel-regions { grid-column: 2; grid-row: 1; min-width: 0; }
+.oos-then { grid-column: 1; grid-row: 1 / span 2; align-self: end; min-width: 0; }
+.oos-title {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--omc-faint, #7b909b);
+}
+.oos-then ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.oos-then li { display: grid; grid-template-columns: 52px auto auto; gap: 6px; align-items: baseline; }
+.oos-then em { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-muted, #526777); }
+.oos-then b { font-size: 12px; font-weight: 720; font-variant-numeric: tabular-nums; color: var(--omc-ink, #172b3a); }
+.oos-then small { font-size: 11px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--omc-muted, #526777); }
+.oos-then small.up { color: #8a5344; }
+.oos-then small.down { color: #008938; }
+.fuel-now { grid-column: 2; grid-row: 1 / span 2; align-self: end; }
+.fuel-regions { grid-column: 3; grid-row: 1; min-width: 0; }
 .fuel-regions > span { display: block; margin-bottom: 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--omc-faint, #7b909b); }
 .fuel-regions ul { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
 .fuel-regions li { display: flex; flex-direction: column; min-width: 0; }
 .fuel-regions em { font-style: normal; font-size: 10px; color: var(--omc-muted, #526777); }
 .fuel-regions b { font-size: 12px; font-weight: 720; font-variant-numeric: tabular-nums; color: var(--omc-ink, #172b3a); }
 .fuel-regions small { display: block; margin-top: 2px; font-size: 10px; color: var(--omc-faint, #7b909b); }
-.fuel-field { grid-column: 2; grid-row: 2; }
+.fuel-field { grid-column: 3; grid-row: 2; }
 .fuel-now {
   display: flex;
   flex-direction: column;
@@ -248,13 +324,14 @@ function clearTip() {
   text-decoration: none;
   white-space: nowrap;
 }
-.fuel-now span { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--omc-accent, #087f73); }
+.fuel-now span { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--omc-accent, #008938); }
+.fuel-now span :deep(.fuel-glyph) { width: 22px; height: 22px; }
 .fuel-now b { font-size: 22px; font-weight: 720; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .fuel-now small, .fuel-now em { font-style: normal; font-size: 11px; color: var(--omc-muted, #526777); font-variant-numeric: tabular-nums; }
 .fuel-field {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
-  grid-template-rows: 92px 16px;
+  grid-template-rows: 74px 16px;
   min-width: 0;
 }
 .fuel-y { position: relative; grid-column: 1; grid-row: 1; }
@@ -303,7 +380,7 @@ function clearTip() {
   background: #9eb0b8;
 }
 .fuel-candle.up i { background: #c47b32; }
-.fuel-candle.down i { background: #087f73; }
+.fuel-candle.down i { background: #008938; }
 .fuel-candle.on i,
 .fuel-candle:hover i,
 .fuel-candle:focus-visible i { background: #102c36; }
@@ -343,7 +420,7 @@ function clearTip() {
 .fuel-tip small { margin-left: 2px; font-size: 10px; font-weight: 600; color: var(--omc-muted, #526777); }
 @media (max-width: 720px) {
   .fuel-strip { grid-template-columns: 1fr; }
-  .fuel-now, .fuel-regions, .fuel-field { grid-column: 1; grid-row: auto; }
+  .oos-then, .fuel-now, .fuel-regions, .fuel-field { grid-column: 1; grid-row: auto; }
   .fuel-x span.mid, .fuel-grid .v.mid { display: none; }
 }
 </style>

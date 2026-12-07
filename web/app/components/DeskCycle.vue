@@ -179,7 +179,7 @@ function swatch(make: string) {
     <header class="desk-aside">
       <strong>National file</strong>
       <span>{{ label }}</span>
-      <p>Counts from the published snapshot. They describe the file, not the carriers in this search.</p>
+      <p>National counts from the published snapshot {{ census?.dataset_version }}.</p>
     </header>
     <InspectionClocks v-if="face === 'clocks'" />
     <InspectionDesk v-else-if="face === 'inspections'" />

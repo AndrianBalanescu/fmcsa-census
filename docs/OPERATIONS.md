@@ -53,6 +53,7 @@ The seven required browser Parquets are:
 
 `meta.json` must give matching `sha256` and `bytes` entries for all seven.
 Companions are `change-feed-meta.json`, `inspection_analytics.json`,
+`market_weeks.json`, `market_snapshots.json` (written when the history and safety files are present; an older release may omit them),
 `fuel_latest.json`, `fuel_history.json`, `footer_stats.json`, `stats/index.json`,
 and all scope files referenced by that index. `publication-manifest.json`
 records required file hashes and sizes; `generation.json` identifies the

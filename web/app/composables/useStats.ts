@@ -9,6 +9,8 @@ export interface StatLeaderItem {
   metricLabel: string
   st?: string
   key?: string
+  /** Census status I filings on this key. Present on shared phone, email, and address boards. */
+  inactiveCount?: number
 }
 export interface MonthlyInspectionPoint {
   month: string
