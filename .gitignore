@@ -1,5 +1,5 @@
-# data & artifacts
-data/
+# Root harvest artifacts. A bare `data/` also hid web/app/data, which is source.
+/data/
 # Local symlink used to run the app against the archive parquet. Not a commit.
 web/public/data
 *.sqlite3
