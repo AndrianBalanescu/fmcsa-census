@@ -20,6 +20,9 @@ PAGES = [
     ("/stats/", "daily"),
 ]
 
+# Prerendered HTML that the page itself marks noindex. Keep it off the sitemap.
+SITEMAP_SKIP = {"/teststats/"}
+
 NUXT_CONFIG = Path(__file__).resolve().parent.parent / "web" / "nuxt.config.ts"
 
 
@@ -51,7 +54,7 @@ def main():
     expected = prerendered_top_level_routes()
     if expected is not None:
         ours = {path for path, _ in PAGES}
-        missing = sorted(expected - ours)
+        missing = sorted(expected - ours - SITEMAP_SKIP)
         if missing:
             print(
                 "error: nuxt.config.ts prerenders these routes but the sitemap does not list them: "
@@ -80,7 +83,8 @@ def main():
     with open(os.path.join(out_dir, "sitemap.xml"), "w", encoding="utf-8") as f:
         f.write(sitemap)
     with open(os.path.join(out_dir, "robots.txt"), "w", encoding="utf-8") as f:
-        f.write(f"User-agent: *\nAllow: /\n\nSitemap: {base}/sitemap.xml\n")
+        skip = "".join(f"Disallow: {path}\n" for path in sorted(SITEMAP_SKIP))
+        f.write(f"User-agent: *\nAllow: /\n{skip}\nSitemap: {base}/sitemap.xml\n")
     print(f"SEO files written to {out_dir}: {len(PAGES)} URLs under {base}")
 
 
