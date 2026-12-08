@@ -19,8 +19,9 @@ The links below identify Socrata datasets, not fixed daily snapshots. Rows and m
 | `oos_orders` | [data.transportation.gov/d/p2mt-9ige](https://data.transportation.gov/d/p2mt-9ige) | OOS orders and rescind history |
 | `revocations` | [data.transportation.gov/d/wb4f-neki](https://data.transportation.gov/d/wb4f-neki) | Motus suspension-history row counts |
 | `roadside_units` | [data.transportation.gov/d/rbkj-cgst](https://data.transportation.gov/d/rbkj-cgst) | Recorded VIN/plate observations |
-| `insurance` | [data.transportation.gov/d/c5y8-a4uz](https://data.transportation.gov/d/c5y8-a4uz) | Motus insurance form rows. The profile counts every form. `broker_bonds.parquet` keeps BMC-84/85. |
-| `authority_history` | [data.transportation.gov/d/9mw4-x3tu](https://data.transportation.gov/d/9mw4-x3tu) | Live AuthHist read when a record opens. Not one of the seven browser files. |
+| `insurance` | [data.transportation.gov/d/c5y8-a4uz](https://data.transportation.gov/d/c5y8-a4uz) | Motus insurance form rows. The profile counts every form. `broker_bonds.parquet` keeps BMC-84/85. `insurance_filings.parquet` keeps every form. |
+| `violations` | [data.transportation.gov/d/8mt8-2mdr](https://data.transportation.gov/d/8mt8-2mdr) | Citation text. `violations.parquet` is one row per citation, sorted by USDOT. `violation_codes.json` is the code census for that file. |
+| `authority_history` | [data.transportation.gov/d/9mw4-x3tu](https://data.transportation.gov/d/9mw4-x3tu) | AuthHist. `authority_history.parquet` is sorted by USDOT. The opened record reads the newest 40 served dates. |
 
 ## Seven Parquet outputs
 
@@ -35,6 +36,18 @@ The links below identify Socrata datasets, not fixed daily snapshots. Rows and m
 | `vin_plate_index.parquet` | `build_vin_plate_index` | Normalized VIN/plate, DOT and inspection references |
 
 `inactive_contacts.parquet` is written beside those seven when `census_raw.csv` is present. It keeps status I identity rows whose phone, email, or address key also appears on an active registration. The Hostinger harvest copies it when the file is there. It is not one of the seven required downloads. A browser asks for it only after the local setting for inactive filings is on and a shared key is opened.
+
+Companion Parquets are written in the same harvest and copied to R2 when the file is there. A browser range-reads one USDOT. They are not part of the seven-file offline download.
+
+| File | Source CSV already on the VM, or a new download | What a card reads |
+|---|---|---|
+| `violations.parquet` | New download, `8mt8-2mdr` | Citation rows for one USDOT, newest 5,000 |
+| `violation_codes.json` | Built with that file | Code, citation count, and carrier count for this generation |
+| `authority_history.parquet` | New download, `9mw4-x3tu` | Newest 40 served dates for one USDOT |
+| `roadside_units.parquet` | The roadside CSV already downloaded for the VIN index | Make, VIN, plate, trailer, and stop counts, newest 5,000 in the last three calendar years |
+| `insurance_filings.parquet` | The insurance CSV already downloaded | Every form row for one USDOT, newest 200 |
+| `inactive_census.parquet` | The census CSV already downloaded | One status I row when an exact DOT or MC is absent from the active and pending file |
+| `trailer_seen.parquet` | The roadside CSV already downloaded for the VIN index | One row per USDOT: distinct 17-character trailer VINs, and how many of those VINs also appear on another USDOT |
 
 `meta.json` supplies version, generation time, file hashes, byte sizes and row counts. Read a release's actual schema for its columns/types; the manifest's `derived_fields` is only a subset. Other outputs include change-feed metadata, scoped stats, inspection analytics, the weekly outcome file `market_weeks.json` (history weeks plus optional `crash_weeks` and `tractor_weeks` when raw crash / roadside unit CSVs are present), the snapshot ledger `market_snapshots.json`, truck analytics and fuel/footer JSONs; see the publication inventory in OPERATIONS.
 

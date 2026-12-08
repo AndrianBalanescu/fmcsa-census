@@ -154,6 +154,10 @@ command -v flock >/dev/null || { log 'flock is required'; exit 1; }
 exec 9>"$STATE_DIR/portable-harvest.lock"
 if ! flock -n 9; then log 'Another harvest owns the lock'; exit 75; fi
 log "Starting mode=$MODE"
+if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/trailer_seen.parquet" || "$STATE_DIR/raw/roadside_units.csv" -nt "$STATE_DIR/export/trailer_seen.parquet" ) ]]; then
+    log "Building trailer_seen from the roadside CSV already on disk"
+    "$PYTHON" "$PROJECT_DIR/ingest/build_trailer_seen.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/trailer_seen.parquet"
+fi
 FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
 trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
 GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness
@@ -168,7 +172,7 @@ for name in carriers_details safety changes inspections_history carrier_shippers
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
-for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet; do
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet authority_history.parquet roadside_units.parquet insurance_filings.parquet inactive_census.parquet violation_codes.json trailer_seen.parquet; do
     if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"
