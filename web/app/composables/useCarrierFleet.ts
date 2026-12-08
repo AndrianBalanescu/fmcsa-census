@@ -1,7 +1,9 @@
 /**
- * TransparentDOT — Carrier Fleet DNA & Tractor VIN Intelligence (rbkj-cgst)
- * Fetches and decodes real roadside equipment records by DOT number or 17-character VIN.
+ * Roadside unit rows from roadside_units.parquet. The harvest writes that file
+ * from rbkj-cgst. A card reads one USDOT from it.
  */
+import { getDuckDB } from './useDuckDB'
+import { resolveDataSource } from './useDatasetCache'
 
 export interface FleetMakeBreakdown {
   make: string
@@ -166,9 +168,7 @@ const VIOLATION_CATEGORY_FIELDS: { key: string; field: string; label: string }[]
   { key: 'hazmat', field: 'hm_viol', label: 'Hazmat' }
 ]
 
-const FLEET_PAGE_SIZE = 200
-// Hard ceiling so a runaway carrier cannot loop forever. A carrier with more than
-// this many roadside unit records is truncated, and the caller is told so.
+// Newest rows in the three-year window. Older rows of a carrier past this count stay in the file.
 const FLEET_MAX_ROWS = 5000
 
 const RBKJ_MONTHS: Record<string, string> = {
@@ -193,28 +193,28 @@ function parseInspDateKey(raw: string | undefined): string {
 // the card's "24-month window" claim and the docket's newest rows fall inside
 // the fetched join window; sort newest-first so FLEET_MAX_ROWS truncation drops
 // the oldest rows, not arbitrary ones.
+function fleetYearCutoff(): number {
+  return (new Date().getFullYear() - 2) * 10000 + 101
+}
+
+async function unitSource(): Promise<{ conn: any; source: string }> {
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'roadside_units.parquet')
+  return { conn, source: url.replace(/'/g, "''") }
+}
+
+const UNIT_COLUMNS = `unit_make, vin, unit_license, unit_license_state, report_state, report_number, insp_date, unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol, unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol, vh_maint_viol, hm_viol`
+
 async function fetchAllFleetRows(dot: number): Promise<any[]> {
-  const yy = new Date().getFullYear() % 100
-  const suffixes = [yy, (yy + 99) % 100, (yy + 98) % 100].map(n => String(n).padStart(2, '0'))
-  const where = encodeURIComponent(`dot_number = '${dot}' AND (${suffixes.map(s => `insp_date like '%-${s}'`).join(' or ')})`)
-  const rows: any[] = []
-  for (let offset = 0; offset < FLEET_MAX_ROWS; offset += FLEET_PAGE_SIZE) {
-    // :id DESC = newest rows first; offset paging without an order walks an
-    // arbitrary server-side slice (observed: a 5,000-row fetch missed the
-    // docket's newest dates entirely). :id must be URL-encoded (%3Aid).
-    const url = `https://data.transportation.gov/resource/rbkj-cgst.json?$limit=${FLEET_PAGE_SIZE}&$offset=${offset}&$where=${where}&$order=%3Aid%20DESC`
-    const res = await fetch(url, { headers: { Accept: 'application/json' } })
-    if (!res.ok) throw new Error(`rbkj-cgst HTTP ${res.status}`)
-    const page = await res.json()
-    if (!Array.isArray(page)) throw new Error('rbkj-cgst returned a non-array payload')
-    if (page.some(row => Number(row.dot_number) !== dot)) {
-      throw new Error(`rbkj-cgst returned records outside USDOT ${dot}`)
-    }
-    rows.push(...page)
-    if (page.length < FLEET_PAGE_SIZE) break
-  }
-  rows.sort((a, b) => parseInspDateKey(b.insp_date).localeCompare(parseInspDateKey(a.insp_date)))
-  return rows
+  const { conn, source } = await unitSource()
+  const res = await conn.query(`
+    SELECT ${UNIT_COLUMNS}
+    FROM '${source}'
+    WHERE dot = ${dot} AND ymd >= ${fleetYearCutoff()}
+    ORDER BY ymd DESC
+    LIMIT ${FLEET_MAX_ROWS}
+  `)
+  return res.toArray()
 }
 
 // One rbkj-cgst row → RoadsideTractorRecord (shared by the fleet-DNA builder
@@ -306,49 +306,17 @@ export function ymdToFederal(ymd: string): string {
   return mon ? `${s.slice(6, 8)}-${mon}-${s.slice(2, 4)}` : ''
 }
 
-const SOCRATA = 'https://data.transportation.gov/resource'
-const DOCKET_PAGE = 200
-const DOCKET_MAX = 2000
-
-async function socrataPages(resource: string, where: string, select: string, dot: number): Promise<any[]> {
-  const rows: any[] = []
-  for (let offset = 0; offset < DOCKET_MAX; offset += DOCKET_PAGE) {
-    const params = new URLSearchParams({
-      '$where': where,
-      '$select': select,
-      '$limit': String(DOCKET_PAGE),
-      '$offset': String(offset),
-      '$order': ':id DESC'
-    })
-    const res = await fetch(`${SOCRATA}/${resource}.json?${params}`, { headers: { Accept: 'application/json' } })
-    if (!res.ok) throw new Error(`${resource} HTTP ${res.status}`)
-    const page = await res.json()
-    if (!Array.isArray(page)) throw new Error(`${resource} returned a non-array payload`)
-    if (page.some(row => Number(row.dot_number) !== dot)) {
-      throw new Error(`${resource} returned records outside USDOT ${dot}`)
-    }
-    rows.push(...page)
-    if (page.length < DOCKET_PAGE) break
-  }
-  return rows
-}
-
-// The docket joins tractors to specific inspection dates. No row sampling can
-// guarantee coverage (observed 2026-11-25: a newest-5,000 slice of ~11k
-// in-window rows missed the docket's top dates entirely), so fetch exactly the
-// dates the docket holds and page until the date set is exhausted.
 export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[]): Promise<RoadsideTractorRecord[]> {
   const cleanDot = Math.floor(Number(dotNumber))
-  const dates = [...new Set(ymdDates.map(d => String(d)))].map(ymdToFederal).filter(Boolean)
+  const dates = [...new Set(ymdDates.map(d => String(d)))].filter(d => /^\d{8}$/.test(d))
   if (!cleanDot || !dates.length) return []
-  const where = `dot_number = '${cleanDot}' AND insp_date in(${dates.map(d => `'${d}'`).join(',')})`
-  try {
-    const rows = await socrataPages('rbkj-cgst', where, 'dot_number,unit_make,vin,unit_license,unit_license_state,report_state,report_number,insp_date,unit_make2,vin2,vehicle_oos_total,driver_oos_total,basic_viol,unsafe_viol,fatigued_viol,dr_fitness_viol,subt_alcohol_viol,vh_maint_viol,hm_viol', cleanDot)
-    return rows.map(mapFleetRow)
-  } catch (err) {
-    console.warn(`Could not fetch docket tractors for DOT ${cleanDot}:`, err)
-    return []
-  }
+  const { conn, source } = await unitSource()
+  const res = await conn.query(`
+    SELECT ${UNIT_COLUMNS}
+    FROM '${source}'
+    WHERE dot = ${cleanDot} AND ymd IN (${dates.join(',')})
+  `)
+  return res.toArray().map(mapFleetRow)
 }
 
 export interface DocketInspectionReport {
@@ -362,30 +330,28 @@ export interface DocketInspectionReport {
   shipper: string | null
 }
 
-// Live fx4q-ay7w rows for the docket dates. The history artifact currently has
-// no report number, so two stops that share a date, state, place, level, and
-// weight cannot be told apart from the Parquet alone.
 export async function fetchInspectionReports(dotNumber: number, ymdDates: string[]): Promise<DocketInspectionReport[]> {
   const cleanDot = Math.floor(Number(dotNumber))
   const dates = [...new Set(ymdDates.map(d => String(d)))].filter(d => /^\d{8}$/.test(d))
   if (!cleanDot || !dates.length) return []
-  const where = `dot_number = '${cleanDot}' AND insp_date in(${dates.map(d => `'${d}'`).join(',')})`
-  try {
-    const rows = await socrataPages('fx4q-ay7w', where, 'dot_number,report_number,report_state,insp_date,location_desc,insp_level_id,gross_comb_veh_wt,viol_total,shipper_name', cleanDot)
-    return rows.map(r => ({
-      report: String(r.report_number || '').trim(),
-      st: String(r.report_state || '').trim().toUpperCase(),
-      date: Number(r.insp_date),
-      loc: String(r.location_desc || '').trim(),
-      lvl: r.insp_level_id == null || r.insp_level_id === '' ? null : Number(r.insp_level_id),
-      gcvw: r.gross_comb_veh_wt == null || r.gross_comb_veh_wt === '' ? null : Number(r.gross_comb_veh_wt),
-      viol: r.viol_total == null || r.viol_total === '' ? null : Number(r.viol_total),
-      shipper: r.shipper_name ? String(r.shipper_name).trim().toUpperCase() : null
-    })).filter(r => r.report && r.st && Number.isInteger(r.date))
-  } catch (err) {
-    console.warn(`Could not fetch inspection reports for DOT ${cleanDot}:`, err)
-    return []
-  }
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'inspections_history.parquet')
+  const source = url.replace(/'/g, "''")
+  const res = await conn.query(`
+    SELECT report_no, st, date, loc, lvl, gcvw, viol, shipper
+    FROM '${source}'
+    WHERE dot = ${cleanDot} AND date IN (${dates.join(',')})
+  `)
+  return res.toArray().map((r: Record<string, unknown>) => ({
+    report: String(r.report_no || '').trim(),
+    st: String(r.st || '').trim().toUpperCase(),
+    date: Number(r.date),
+    loc: String(r.loc || '').trim(),
+    lvl: r.lvl == null || r.lvl === '' ? null : Number(r.lvl),
+    gcvw: r.gcvw == null || r.gcvw === '' ? null : Number(r.gcvw),
+    viol: r.viol == null || r.viol === '' ? null : Number(r.viol),
+    shipper: r.shipper ? String(r.shipper).trim().toUpperCase() : null
+  })).filter((r: DocketInspectionReport) => r.report && r.st && Number.isInteger(r.date))
 }
 
 export interface InspectionUnitMatch {
@@ -457,12 +423,16 @@ export function matchInspectionUnits(
 export async function fetchTopTractorModels(dotNumber: number, limit = 3): Promise<FleetModelBreakdown[]> {
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return []
-  const url = `https://data.transportation.gov/resource/rbkj-cgst.json?dot_number=${cleanDot}&$limit=150&$select=unit_make,vin&$order=%3Aid%20DESC`
   try {
-    const res = await fetch(url, { headers: { Accept: 'application/json' } })
-    if (!res.ok) throw new Error(`rbkj-cgst HTTP ${res.status}`)
-    const rows = await res.json()
-    if (!Array.isArray(rows) || !rows.length) return []
+    const { conn, source } = await unitSource()
+    const res = await conn.query(`
+      SELECT unit_make, vin FROM '${source}'
+      WHERE dot = ${cleanDot}
+      ORDER BY ymd DESC
+      LIMIT 150
+    `)
+    const rows = res.toArray()
+    if (!rows.length) return []
     const counts = new Map<string, { make: string; model: string; count: number }>()
     for (const r of rows) {
       const rec = mapFleetRow(r)
@@ -486,25 +456,25 @@ export interface SeriesCarrierHit {
   sightings: number
 }
 
-/** Roadside rows in rbkj-cgst whose VIN positions 4–7 match. A repeated stop on one VIN counts again. Not a count of trucks held. */
+/** VIN positions 4–7 on vin_plate_index. A repeated stop on one VIN counts again. */
 export async function carriersForVinSeries(series: string): Promise<SeriesCarrierHit[]> {
   const code = series.trim().toUpperCase()
   if (!/^[A-Z0-9]{4}$/.test(code)) return []
-  const params = new URLSearchParams({
-    '$select': 'dot_number,count(*) as n',
-    '$where': `upper(vin) like '___${code}%'`,
-    '$group': 'dot_number',
-    '$order': 'n DESC',
-    '$limit': '100'
-  })
-  const res = await fetch(`${SOCRATA}/rbkj-cgst.json?${params}`, { headers: { Accept: 'application/json' } })
-  if (!res.ok) throw new Error(`rbkj-cgst HTTP ${res.status}`)
-  const rows = await res.json()
-  if (!Array.isArray(rows)) throw new Error('rbkj-cgst returned a non-array payload')
-  return rows.map((row: { dot_number?: string; n?: string }) => ({
-    dot: Number(row.dot_number),
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'vin_plate_index.parquet')
+  const source = url.replace(/'/g, "''")
+  const res = await conn.query(`
+    SELECT dot, count(*)::INTEGER AS n
+    FROM '${source}'
+    WHERE vin_norm LIKE '___${code}%'
+    GROUP BY dot
+    ORDER BY n DESC
+    LIMIT 100
+  `)
+  return res.toArray().map((row: { dot?: number; n?: number }) => ({
+    dot: Number(row.dot),
     sightings: Number(row.n)
-  })).filter(row => Number.isSafeInteger(row.dot) && row.dot > 0 && Number.isFinite(row.sightings))
+  })).filter((row: SeriesCarrierHit) => Number.isSafeInteger(row.dot) && row.dot > 0 && Number.isFinite(row.sightings))
 }
 
 export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
@@ -574,7 +544,6 @@ export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFl
       seconds: groupFleetUnits(records, 'second')
     }
   } catch (err) {
-    console.warn(`Could not fetch fleet DNA for DOT ${dot}:`, err)
-    return null
+    throw err instanceof Error ? err : new Error(String(err))
   }
 }

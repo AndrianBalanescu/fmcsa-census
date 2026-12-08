@@ -31,6 +31,7 @@ import {
 } from 'lucide-vue-next'
 import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuckDB'
 import { carriersForVinSeries, type CarrierFleetDNA, type FleetModelBreakdown } from '~/composables/useCarrierFleet'
+import { requestVinSeen, trailerSeenMark, vinSeenMark } from '~/composables/useVinSeen'
 import {
   carrierHeadline, truncateTradeName, formatInsurance, formatDate, formatRate, formatCount,
   formatPhoneDisplay, formatCityState
@@ -427,6 +428,9 @@ const driverOosPct = computed(() => barPct(driverOosF.value.oos, driverOosF.valu
  * is null, truck/bus are shown flat without implying they sum to anything.
  */
 const puOnFile = computed(() => props.carrier.power_units !== null && props.carrier.power_units !== undefined)
+watch(() => props.carrier.dot, dot => { if (dot) requestVinSeen(dot) }, { immediate: true })
+const vinMark = computed(() => vinSeenMark(props.carrier.dot, props.carrier.power_units))
+const trailerMark = computed(() => trailerSeenMark(props.carrier.dot))
 
 function censusAgeMonths(raw: string | null | undefined): number | undefined {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -717,7 +721,7 @@ const CENSUS_JSON_URL = computed(() =>
           <Building2 class="w-3.5 h-3.5" />
           <span>Filing & authority</span>
         </div>
-        <p v-if="carrier.live_census" class="scr-fleet-note">{{ status.text }} registration, read from the live census because this USDOT is not in the published active and pending snapshot. Inspection, crash, and insurance counts were not loaded with this row.</p>
+        <p v-if="carrier.live_census" class="scr-fleet-note">{{ status.text }} registration from the inactive census file. This USDOT is not in the active and pending snapshot. Inspection, crash, and insurance counts were not loaded with this row.</p>
 
         <dl class="scr-summary-grid">
           <template v-for="cell in filingGlance.shown" :key="cell.key">
@@ -798,6 +802,12 @@ const CENSUS_JSON_URL = computed(() =>
             <span class="scr-big-label">filed units</span>
           </div>
           <div class="scr-subcounts">
+            <span v-if="vinMark" class="scr-subcount" :title="vinMark.title">
+              Seen on inspections <b class="scr-mono">{{ vinMark.vinsLabel }}</b> VINs<template v-if="vinMark.pct"> · {{ vinMark.pct }} of filed</template>
+            </span>
+            <span v-if="trailerMark" class="scr-subcount" :title="trailerMark.title">
+              <b class="scr-mono">{{ trailerMark.text }}</b> trailer VINs
+            </span>
             <span class="scr-subcount" :title="`${PROVENANCE.census} — truck_units on filing`">
               Truck units <b class="scr-mono">{{ carrier.truck_units ?? 'NOT ON FILE' }}</b>
               <span v-if="diffRow('truck_units_changed')" class="scr-git" :class="gitClass(diffRow('truck_units_changed'))" :title="gitTip(diffRow('truck_units_changed'))">{{ gitText(diffRow('truck_units_changed')) }}</span>
@@ -1161,7 +1171,7 @@ const CENSUS_JSON_URL = computed(() =>
       <SideListDrawer
         :open="listDrawer === 'insurance'"
         title="Insurance filings"
-        note="Live rows from Motus c5y8-a4uz. The snapshot count is every form row for this USDOT. This file has no cancellation date, so a revoked or cancelled policy is not a row here."
+        note="Form rows from insurance_filings.parquet for this USDOT. The snapshot count is every form row. This file has no cancellation date, so a revoked or cancelled policy is not a row here."
         @close="listDrawer = null"
       >
         <p v-if="insuranceLoading">Reading the insurance file…</p>

@@ -41,9 +41,8 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:preset': [id: string] }>()
 
 const FOCUS = [
-  { id: 'timeline', label: 'Timeline' },
+  { id: 'timeline', label: 'History' },
   { id: 'oos', label: 'OOS' },
-  { id: 'levels', label: 'Levels' },
   { id: 'clean', label: 'Clean' },
   { id: 'years', label: 'Years' },
   { id: 'weight', label: 'Weight' },
@@ -67,34 +66,34 @@ const span = ref<26 | 52 | 0>(52)
 const series = ref({
   driver: true,
   vehicle: true,
-  driverLow: false,
-  driverHigh: false,
-  vehicleLow: false,
-  vehicleHigh: false,
-  viol: false,
-  violZero: false,
-  violBlank: false,
-  clean: false,
-  level1: false,
-  level2: false,
-  level3: false,
-  level5: false,
-  levelOther: false,
+  driverLow: true,
+  driverHigh: true,
+  vehicleLow: true,
+  vehicleHigh: true,
+  viol: true,
+  violZero: true,
+  violBlank: true,
+  clean: true,
+  level1: true,
+  level2: true,
+  level3: true,
+  level5: true,
+  levelOther: true,
   volume: true,
-  rowsPerDay: false,
-  driverInspShare: false,
-  vehicleInspShare: false,
+  rowsPerDay: true,
+  driverInspShare: true,
+  vehicleInspShare: true,
   constDriver: true,
-  constVehicle: false,
-  constHazmat: false,
-  tractorDriver: false,
-  tractorVehicle: false,
-  tractorUnits: false,
-  tractorShare: false,
+  constVehicle: true,
+  constHazmat: true,
+  tractorDriver: true,
+  tractorVehicle: true,
+  tractorUnits: true,
+  tractorShare: true,
   crashTotal: true,
-  crashFatal: false,
-  crashInjury: false,
-  crashTow: false,
+  crashFatal: true,
+  crashInjury: true,
+  crashTow: true,
 })
 
 type SeriesKey = keyof typeof series.value
@@ -582,7 +581,7 @@ const toggleGroups = computed(() => {
   const c = props.constants
   const groups: ToggleGroup[] = [
     {
-      title: 'All inspections',
+      title: 'Inspections',
       hint: 'History rows',
       items: [
         { key: 'driver', label: 'Driver OOS', color: CHART_COLORS.blue },
@@ -679,18 +678,18 @@ watch(timelineOn, async (on) => {
     <header class="cockpit-bar">
       <div class="cockpit-title">
         <span class="kicker">Weekly cockpit</span>
-        <strong>{{ timelineOn ? 'History timeline' : FOCUS.find(item => item.id === focusId)?.label }}</strong>
+        <strong>{{ timelineOn ? 'History' : FOCUS.find(item => item.id === focusId)?.label }}</strong>
       </div>
-      <div v-show="timelineOn" class="cockpit-span" role="group" aria-label="Week window and presets">
+      <div v-show="timelineOn" class="cockpit-span" role="group" aria-label="Week window and series presets">
         <button type="button" :class="{ on: span === 26 }" @click="span = 26">26w</button>
         <button type="button" :class="{ on: span === 52 }" @click="span = 52">52w</button>
-        <button type="button" :class="{ on: span === 0 }" @click="span = 0">All</button>
-        <button type="button" class="ghost" @click="presetAllOnly">All only</button>
+        <button type="button" :class="{ on: span === 0 }" title="Every week in the file" @click="span = 0">Full</button>
+        <button type="button" class="ghost" title="Driver, vehicle, row counts, and the driver constant" @click="presetAllOnly">Inspections</button>
         <button type="button" class="ghost" :disabled="!hasTractor" @click="presetTractorOnly">Tractor</button>
         <button type="button" class="ghost" :disabled="!hasCrashes" @click="presetCrashes">Crashes</button>
         <button type="button" class="ghost" @click="presetCompare">Compare</button>
         <button type="button" class="ghost" @click="presetRates">Rates</button>
-        <button type="button" class="ghost" @click="presetAllOn">All on</button>
+        <button type="button" class="ghost" title="Turn every series on" @click="presetAllOn">Every</button>
         <button type="button" class="ghost" @click="presetClear">Clear</button>
       </div>
       <div class="cockpit-focus-row" role="group" aria-label="Open one chart full size">
@@ -715,7 +714,7 @@ watch(timelineOn, async (on) => {
           <canvas ref="canvas" />
         </div>
         <p class="cockpit-note">
-          All inspections = history rows. TRUCK TRACTOR = rbkj unit sightings (not CDL, not Class 8 proof).
+          Inspections = history rows. TRUCK TRACTOR = rbkj unit sightings (not CDL, not Class 8 proof).
           Crashes = distinct crash IDs ({{ crashGrain }} grain). Pale bars = partial weeks. Constants are {{ year }} literals.
         </p>
       </div>

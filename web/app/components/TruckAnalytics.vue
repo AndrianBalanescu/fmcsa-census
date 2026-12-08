@@ -131,7 +131,7 @@
           </label>
         </div>
 
-        <div class="table-responsive model-scroll" @wheel="chainScroll">
+        <div class="table-responsive model-scroll">
           <table class="tractor-table">
             <thead>
               <tr>
@@ -404,18 +404,6 @@ onMounted(async () => {
     console.warn('Could not load truck_analytics.json:', err)
   }
 })
-
-function chainScroll(event: WheelEvent) {
-  const el = event.currentTarget as HTMLElement | null
-  if (!el || event.deltaY === 0) return
-  const max = el.scrollHeight - el.clientHeight
-  const atTop = el.scrollTop <= 0 && event.deltaY < 0
-  const atBottom = el.scrollTop >= max - 1 && event.deltaY > 0
-  if (max <= 1 || atTop || atBottom) {
-    event.preventDefault()
-    window.scrollBy(0, event.deltaY)
-  }
-}
 
 function number(val: number | undefined | null): string {
   return typeof val === 'number' ? val.toLocaleString() : '0'

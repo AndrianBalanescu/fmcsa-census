@@ -5,11 +5,12 @@ import { useDeskSettings } from '~/composables/useDeskSettings'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
 import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
 import TruckAnalytics from '~/components/TruckAnalytics.vue'
-import SnapshotBaseline from '~/components/SnapshotBaseline.vue'
 import MarketWeeks from '~/components/MarketWeeks.vue'
+import ChartLabBoard from '~/components/ChartLabBoard.vue'
 import {
   getTopShippersLeaderboard,
   getStreakBoards,
+  getLeftOffBoard,
   getMeanFilePointsBoard,
   type StreakBoardRow,
   type TopShipperLeaderboardItem
@@ -65,7 +66,7 @@ const showStateMenu = ref(false)
 const stateQuery = ref('')
 const timeWindow = ref<6 | 12 | 24>(12)
 const activeCategory = ref('')
-const primaryTab = ref<'observatory' | 'tractors' | 'leaderboards' | 'changes'>('observatory')
+const primaryTab = ref<'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'changes'>('observatory')
 const route = useRoute()
 const router = useRouter()
 const modal = ref<HTMLDialogElement | null>(null)
@@ -110,18 +111,6 @@ function toggleStationSort(key: 'total' | 'name' | 'state' | 'facility' | 'media
   } else {
     stationSortKey.value = key
     stationSortDir.value = (key === 'name' || key === 'state' || key === 'facility') ? 'asc' : 'desc'
-  }
-}
-
-function chainScroll(event: WheelEvent) {
-  const el = event.currentTarget as HTMLElement | null
-  if (!el || event.deltaY === 0) return
-  const max = el.scrollHeight - el.clientHeight
-  const atTop = el.scrollTop <= 0 && event.deltaY < 0
-  const atBottom = el.scrollTop >= max - 1 && event.deltaY > 0
-  if (max <= 1 || atTop || atBottom) {
-    event.preventDefault()
-    window.scrollBy(0, event.deltaY)
   }
 }
 
@@ -184,8 +173,39 @@ const categories = computed(() => {
   return next
 })
 const active = computed(() => [...INSIGHT_CATEGORIES, ...STREAK_CATEGORIES].find(c => c.id === activeCategory.value))
+const leftOff = ref<StreakBoardRow[] | null>(null)
+const leftOffLoading = ref(false)
+const leftOffError = ref('')
+const leftOffState = ref('')
+let leftOffInflight = ''
+function loadLeftOff() {
+  const state = selectedState.value
+  if (leftOff.value && leftOffState.value === state) return
+  if (leftOffInflight === state) return
+  leftOffInflight = state
+  if (leftOffState.value !== state) leftOff.value = null
+  leftOffLoading.value = true
+  leftOffError.value = ''
+  void getLeftOffBoard(state === 'ALL' ? null : state).then(rows => {
+    if (leftOffInflight !== state) return
+    if (!rows) leftOffError.value = 'The filed-count query failed.'
+    else {
+      leftOff.value = rows
+      leftOffState.value = state
+    }
+  }).catch((err: unknown) => {
+    if (leftOffInflight !== state) return
+    leftOffError.value = err instanceof Error ? err.message : String(err)
+  }).finally(() => {
+    if (leftOffInflight === state) {
+      leftOffInflight = ''
+      leftOffLoading.value = false
+    }
+  })
+}
 const entries = (id: string) => {
   if (id === 'file_points') return filePointsBoard.value || []
+  if (id === 'left_off') return leftOff.value || []
   if (id === 'clean_run') return streakBoards.value?.clean || []
   if (id === 'viol_run') return streakBoards.value?.violation || []
   if (id === 'vclear_run') return streakBoards.value?.vehicleClear || []
@@ -498,6 +518,7 @@ function selectState(value: string) {
   selectedState.value = value
   showStateMenu.value = false
   void loadSelectedScope(value)
+  if (primaryTab.value === 'leaderboards') loadLeftOff()
 }
 async function loadSelectedScope(scope: string) {
   if (!report.value || !report.value.scopes[scope]) return
@@ -519,6 +540,33 @@ async function open(category: string) {
 }
 function close() { modal.value?.close() }
 function onClose() { activeCategory.value = ''; previousFocus?.focus() }
+const SEARCH_LIST: Record<string, string> = {
+  fleets: 'largest_fleets',
+  drivers: 'largest_drivers',
+  trucks: 'largest_trucks',
+  cdl: 'largest_cdl',
+  inspections: 'most_inspections',
+  violations: 'most_violations',
+  crashes: 'most_crashes',
+  hazmat: 'most_hazmat',
+  addresses: 'shared_registered_address_values',
+  phones: 'shared_contact_phone_values',
+  emails: 'shared_contact_email_values',
+  clean_run: 'largest_clean_run',
+  viol_run: 'longest_viol_run',
+}
+const searchListTo = computed(() => {
+  const category = activeCategory.value
+  if (!category) return null
+  const published = SEARCH_LIST[category]
+  if (selectedState.value === 'ALL' && published) return { path: '/', hash: `#${published}` }
+  const dots = entries(category)
+    .map(row => row.dot)
+    .filter((dot): dot is number => typeof dot === 'number' && Number.isSafeInteger(dot) && dot > 0)
+    .slice(0, 100)
+  if (!dots.length) return null
+  return { path: '/', query: { dots: dots.join(',') } }
+})
 function itemUrl(item: StatLeaderItem, category: string) {
   if (item.dot) return siteUrl(`?dot=${item.dot}`)
   const group = ({ phones: 'phone', emails: 'email', addresses: 'address' } as Record<string, string>)[category]
@@ -540,18 +588,19 @@ function itemKind(item: StatLeaderItem, category: string): 'company' | 'phone' |
   if (category === 'states') return 'state'
   return 'company'
 }
-function selectPerspective(tab: 'observatory' | 'tractors' | 'leaderboards' | 'changes') {
+function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'changes') {
   primaryTab.value = tab
   if (tab === 'leaderboards') {
     void loadStreakBoards()
     void loadFilePointsBoard()
+    loadLeftOff()
   }
   const query: Record<string, string | string[]> = {}
   for (const [name, value] of Object.entries(route.query)) {
     if (typeof value === 'string' || Array.isArray(value)) query[name] = value
   }
-  if (tab === 'changes') query.tab = 'changes'
-  else if (query.tab === 'changes') delete query.tab
+  if (tab === 'changes' || tab === 'charts') query.tab = tab
+  else delete query.tab
   void router.replace({ query })
 }
 function openChangedCarrier(dot: number) {
@@ -585,7 +634,8 @@ function measureStickyOffsets() {
 watch(activeCategory, value => { document.body.style.overflow = value ? 'hidden' : '' })
 onMounted(async () => {
   const params = new URLSearchParams(window.location.search)
-  if (params.get('tab') === 'changes') primaryTab.value = 'changes'
+  const openedTab = params.get('tab')
+  if (openedTab === 'changes' || openedTab === 'charts') primaryTab.value = openedTab
   await nextTick()
   measureStickyOffsets()
   stickyRo = new ResizeObserver(() => measureStickyOffsets())
@@ -650,7 +700,6 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             />
           </div>
           <h1>Carrier &amp; Inspection Intelligence</h1>
-          <p class="insights-lab-link"><NuxtLink to="/teststats">Chart lab →</NuxtLink> creative Chart.js candidates from these same artifacts</p>
         </div>
         <div class="insights-controls">
           <div class="insights-picker" @keydown.esc="showStateMenu = false">
@@ -666,7 +715,6 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           <button class="insights-control insights-refresh" aria-label="Reload compiled insights" :disabled="loading" @click="refresh"><RefreshCw :size="15" :class="{ spinning: loading }" /></button>
         </div>
       </section>
-      <SnapshotBaseline />
       <FleetStepBoard />
       <div v-if="error" class="insights-notice" role="alert">{{ error }} <button @click="refresh">Try again</button></div>
       <div v-else-if="loading && !report" class="insights-notice" role="status">Loading compiled insights…</div>
@@ -674,45 +722,64 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
       <nav ref="masterNavEl" class="stats-master-nav" role="tablist" aria-label="Dataset perspectives">
         <button
           role="tab"
+          :aria-selected="primaryTab === 'charts'"
+          :class="{ selected: primaryTab === 'charts' }"
+          aria-label="Charts"
+          @click="selectPerspective('charts')"
+        >
+          <BarChart3 :size="15" aria-hidden="true" />
+          <span class="tab-copy"><span class="tab-full">Charts</span><span class="tab-short">Charts</span></span>
+          <span class="tab-badge">Cockpit</span>
+        </button>
+        <button
+          role="tab"
           :aria-selected="primaryTab === 'observatory'"
           :class="{ selected: primaryTab === 'observatory' }"
+          aria-label="Highway enforcement and weigh stations"
           @click="selectPerspective('observatory')"
         >
-          <Scale :size="15" />
-          Highway Enforcement &amp; Weigh Stations
+          <Scale :size="15" aria-hidden="true" />
+          <span class="tab-copy"><span class="tab-full">Highway Enforcement &amp; Weigh Stations</span><span class="tab-short">Weigh</span></span>
           <span class="tab-badge">MCMIS fx4q</span>
         </button>
         <button
           role="tab"
           :aria-selected="primaryTab === 'tractors'"
           :class="{ selected: primaryTab === 'tractors' }"
+          aria-label="Class-8 tractors and VIN decoder"
           @click="selectPerspective('tractors')"
         >
-          <Truck :size="15" />
-          Class-8 Tractors &amp; VIN Decoder
+          <Truck :size="15" aria-hidden="true" />
+          <span class="tab-copy"><span class="tab-full">Class-8 Tractors &amp; VIN Decoder</span><span class="tab-short">Trucks</span></span>
           <span class="tab-badge">rbkj 3.96M</span>
         </button>
         <button
           role="tab"
           :aria-selected="primaryTab === 'leaderboards'"
           :class="{ selected: primaryTab === 'leaderboards' }"
+          aria-label="Fleet and carrier leaderboards"
           @click="selectPerspective('leaderboards')"
         >
-          <Trophy :size="15" />
-          Fleet &amp; Carrier Leaderboards
+          <Trophy :size="15" aria-hidden="true" />
+          <span class="tab-copy"><span class="tab-full">Fleet &amp; Carrier Leaderboards</span><span class="tab-short">Ranks</span></span>
           <span class="tab-badge">Top 100</span>
         </button>
         <button
           role="tab"
           :aria-selected="primaryTab === 'changes'"
           :class="{ selected: primaryTab === 'changes' }"
+          aria-label="Filing changes"
           @click="selectPerspective('changes')"
         >
-          <History :size="15" />
-          Filing changes
+          <History :size="15" aria-hidden="true" />
+          <span class="tab-copy"><span class="tab-full">Filing changes</span><span class="tab-short">Changes</span></span>
           <span class="tab-badge">30 days</span>
         </button>
       </nav>
+
+      <div v-show="primaryTab === 'charts'">
+        <ChartLabBoard />
+      </div>
 
       <!-- PERSPECTIVE 1: HIGHWAY ENFORCEMENT & WEIGH STATIONS -->
       <div v-show="primaryTab === 'observatory'">
@@ -904,7 +971,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             />
           </div>
 
-          <div class="obs-table-wrap obs-scroll-gate" @wheel="chainScroll">
+          <div class="obs-table-wrap obs-scroll-gate">
             <table class="obs-table">
               <thead>
                 <tr>
@@ -1016,7 +1083,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
                 </div>
                 <Clock :size="18" />
               </header>
-              <div class="insights-bars obs-hour-bars obs-scroll-gate" @wheel="chainScroll">
+              <div class="insights-bars obs-hour-bars obs-scroll-gate">
                 <div
                   v-for="h in obsHours"
                   :key="h.hour"
@@ -1096,7 +1163,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </div>
           </div>
 
-          <div class="obs-heatmap-scroll obs-scroll-gate" @wheel="chainScroll">
+          <div class="obs-heatmap-scroll obs-scroll-gate">
             <table class="obs-heatmap-table" aria-label="7 by 24 Day and Hour Inspection Matrix">
               <thead>
                 <tr>
@@ -1225,7 +1292,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
                 </div>
                 <Building2 :size="18" />
               </header>
-              <div class="obs-table-wrap obs-compact-table obs-scroll-gate" @wheel="chainScroll">
+              <div class="obs-table-wrap obs-compact-table obs-scroll-gate">
                 <table class="obs-table">
                   <thead>
                     <tr>
@@ -1288,7 +1355,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             Querying shipper observations in DuckDB WASM…
           </div>
 
-          <div v-else class="obs-table-wrap obs-scroll-gate" @wheel="chainScroll">
+          <div v-else class="obs-table-wrap obs-scroll-gate">
             <table class="obs-table">
               <thead>
                 <tr>
@@ -1412,6 +1479,8 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
               <strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
             </li>
           </ol>
+          <p v-else-if="category.id === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
+          <p v-else-if="category.id === 'left_off' && leftOffError" class="insights-empty" role="alert">{{ leftOffError }}</p>
           <p v-else-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging file points on the safety file…</p>
           <p v-else-if="category.id === 'file_points' && filePointsError" class="insights-empty" role="alert">{{ filePointsError }}</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakLoading" class="insights-empty">Counting runs in the inspection history…</p>
@@ -1478,9 +1547,17 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </tr>
           </tbody>
         </table>
-        <p v-if="!entries(activeCategory).length" class="insights-empty">No eligible records.</p>
+        <p v-if="activeCategory === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
+        <p v-else-if="activeCategory === 'left_off' && leftOffError" class="insights-empty" role="alert">{{ leftOffError }}</p>
+        <p v-else-if="!entries(activeCategory).length" class="insights-empty">No eligible records.</p>
       </div>
-      <footer><span>Up to 100 records · {{ stamp }} · Values as reported in this snapshot</span><button class="insights-control" @click="downloadTable(activeCategory)"><Download :size="14" /> Download JSON</button></footer>
+      <footer>
+        <span>Up to 100 records · {{ stamp }} · Values as reported in this snapshot</span>
+        <span class="insights-dialog-actions">
+          <NuxtLink v-if="searchListTo" class="insights-control" :to="searchListTo"><Search :size="14" /> Open in full search</NuxtLink>
+          <button class="insights-control" @click="downloadTable(activeCategory)"><Download :size="14" /> Download JSON</button>
+        </span>
+      </footer>
     </dialog>
   </div>
 </template>
@@ -1488,9 +1565,9 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 <style scoped>
 .insights-workspace{background:#eef3f6;color:#172b3a;font:14px/1.45 Inter,ui-sans-serif,system-ui,sans-serif}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:#008938}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid #008938;outline-offset:3px}.insights-topbar{background:#fff;color:#172b3a;border-bottom:1px solid #dce5eb;display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:#008938;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:#526777}.insights-hero p{max-width:650px;margin:0;color:#526777;font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid #dce5eb;border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid #dce5eb;border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:#008938;color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526777;font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:#008938}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:#526777;margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid #dce5eb;border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:#526777;background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:#008938;color:white}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid #dce5eb;border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid #dce5eb;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:#526777;margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:#008938;font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:#526777}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:#008938;border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid #dce5eb;border-radius:999px;background:white;padding:7px 11px;color:#526777;font-size:11px;font-weight:650}.insights-category-tabs .selected{background:#102c36;border-color:#102c36;color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:#526777;font-size:12px}.insights-dialog{padding:0;border:1px solid #dce5eb;border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:#172b3a;box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid #dce5eb}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#526777;text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:#526777;background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
 /* High-Density Entity Clusters & Micro Tooltips */
+.insights-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.insights-dialog-actions .insights-control { text-decoration: none; white-space: nowrap; }
 .insights-hero-copy h1 { font-size: 22px; margin: 0; letter-spacing: -0.5px; }
-.insights-lab-link { margin: 6px 0 0; font-size: 12px; color: #526777; }
-.insights-lab-link a { color: #008938; font-weight: 700; }
 .insights-head-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .insights-head-inline h2 { margin: 0; font-size: 18px; letter-spacing: -0.4px; }
 .insights-eyebrow-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.05em; background: #e6f3f0; color: #086b5f; padding: 2px 7px; border-radius: 999px; }
@@ -1503,23 +1580,26 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
   display: flex;
   gap: 8px;
   margin: 18px 0 22px;
+  width: 100%;
+  max-width: 100%;
   background: #ffffff;
   padding: 6px;
   border-radius: 14px;
   border: 1px solid #dce5eb;
   box-shadow: 0 6px 18px rgba(15, 38, 52, 0.08);
   flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
+  overflow: hidden;
 }
 
+.tab-copy { min-width: 0; }
+.tab-short { display: none; }
+
 .stats-master-nav button {
-  flex: 1;
-  min-width: 180px;
+  flex: 1 1 0;
+  min-width: 0;
   border: 0;
   background: transparent;
-  padding: 10px 16px;
+  padding: 10px 12px;
   border-radius: 10px;
   font-size: 13.5px;
   font-weight: 700;
@@ -1665,7 +1745,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-shippers { order: 7; }
 .obs-stations { min-width: 0; }
 .obs-weights { min-width: 0; }
-.obs-scroll-gate { overflow: auto !important; overscroll-behavior: auto; }
+.obs-scroll-gate { overscroll-behavior: auto; }
 .obs-stations .obs-table-wrap { max-height: 520px; max-width: 100%; }
 .obs-shippers .obs-table-wrap,
 .obs-agencies .obs-table-wrap { max-height: 520px; overflow: auto; }
@@ -1786,9 +1866,36 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
   .obs-quad { grid-template-columns: 1fr 1fr; }
   .obs-levels .obs-levels-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@media (max-width: 960px) {
+  .insights-workspace { width: 100%; max-width: 100%; overflow-x: clip; }
+  .insights-main { padding: 8px; }
+  .insights-hero { gap: 10px; }
+  .stats-master-nav {
+    gap: 2px;
+    margin: 8px 0 10px;
+    padding: 3px;
+    border-radius: 10px;
+    box-shadow: none;
+  }
+  .stats-master-nav button {
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 2px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 750;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+  }
+  .stats-master-nav .tab-full,
+  .stats-master-nav .tab-badge { display: none; }
+  .stats-master-nav .tab-short { display: block; white-space: nowrap; }
+  .stats-master-nav svg { width: 15px; height: 15px; }
+  .obs-section, .obs-heatmap-scroll, .obs-table-wrap { max-width: 100%; min-width: 0; }
+}
 @media (max-width: 720px) {
   .obs-quad { grid-template-columns: 1fr; }
   .obs-two-col, .obs-levels .obs-levels-grid { grid-template-columns: 1fr; }
-  .obs-weight-row { grid-template-columns: 140px 1fr 110px !important; }
+  .obs-weight-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important; }
 }
 </style>

@@ -35,6 +35,7 @@ const props = withDefaults(defineProps<{
   reports?: DocketInspectionReport[]
   loading?: boolean
   loadingViolations?: boolean
+  violationsError?: string
   /** Page search text. An inspection id or report number marks that one row. */
   focusQuery?: string
   /** YYYYMMDD of the inspection the pulse asked to show. */
@@ -47,6 +48,7 @@ const props = withDefaults(defineProps<{
   reports: () => [],
   loading: false,
   loadingViolations: false,
+  violationsError: '',
   focusQuery: '',
   focusYmd: null,
   focusToken: 0,
@@ -555,6 +557,7 @@ defineExpose({ resetLocal })
       <span v-if="inspections.length" class="docket-count">{{ filteredInspections.length }}</span>
     </div>
 
+    <p v-if="violationsError" role="alert" class="docket-status">{{ violationsError }}</p>
     <div v-if="loading" class="docket-status">
       <RefreshCw :size="12" class="inline animate-spin mr-1" />Loading
     </div>
@@ -670,7 +673,7 @@ defineExpose({ resetLocal })
             <b>{{ v.violCode }}</b>
             <span v-if="chipText(v)">{{ chipText(v) }}</span>
           </button>
-          <span v-if="!loadingViolations && insp.viol > 0 && !violationsFor(insp).length" class="docket-cite-missing">Section text is not in the violation file.</span>
+          <span v-if="!violationsError && !loadingViolations && insp.viol > 0 && !violationsFor(insp).length" class="docket-cite-missing">Section text is not in the violation file.</span>
         </div>
         <div v-else class="docket-chips">
           <span class="docket-pill docket-pill--clean">Clean</span>

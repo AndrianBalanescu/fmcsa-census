@@ -23,7 +23,6 @@ from datetime import datetime, timedelta, timezone
 import duckdb
 
 SCHEMA_VERSION = 1
-CLEAN_MIN_INSPECTIONS = 30
 
 # Shared-identifier suppression registry (registry/suppression/*.csv).
 #
@@ -1048,6 +1047,7 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
         safety_join = ""
         safety_cols = """
             0::UINTEGER as insp_total,
+            0::UINTEGER as vehicle_insp,
             0::UINTEGER as viol_total,
             0::UINTEGER as crash_total,
             0::UINTEGER as hazmat_insp,
@@ -1058,6 +1058,7 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
             safety_join = f"LEFT JOIN read_parquet('{safety_parquet}') s ON c.dot = s.dot_number"
             safety_cols = """
                 coalesce(s.insp_total, 0)::UINTEGER as insp_total,
+                coalesce(s.vehicle_insp, 0)::UINTEGER as vehicle_insp,
                 coalesce(s.viol_total, 0)::UINTEGER as viol_total,
                 coalesce(s.crash_total, 0)::UINTEGER as crash_total,
                 coalesce(s.hazmat_insp, 0)::UINTEGER as hazmat_insp,
@@ -1065,6 +1066,19 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                 coalesce(s.vehicle_oos, 0)::UINTEGER as vehicle_oos
             """
 
+        vin_parquet = os.path.join(out_dir, "vin_plate_index.parquet")
+        if os.path.isfile(vin_parquet):
+            vin_sql = vin_parquet.replace("'", "''")
+            vin_join = f"""LEFT JOIN (
+                SELECT dot, count(DISTINCT vin_norm)::UINTEGER AS vin_seen
+                FROM read_parquet('{vin_sql}')
+                WHERE length(vin_norm) = 17
+                GROUP BY dot
+            ) vin ON vin.dot = c.dot"""
+            vin_col = "coalesce(vin.vin_seen, 0)::UINTEGER as vin_seen"
+        else:
+            vin_join = ""
+            vin_col = "0::UINTEGER as vin_seen"
         con.execute(f"""
         CREATE OR REPLACE TEMP TABLE t_active_safety AS
         SELECT 
@@ -1076,9 +1090,11 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
             coalesce(c.truck_units, 0)::UINTEGER as truck_units,
             coalesce(c.drivers, 0)::UINTEGER as drivers,
             coalesce(c.total_cdl, 0)::UINTEGER as total_cdl,
+            {vin_col},
             {safety_cols}
         FROM t_active_canonical c
-        {safety_join};
+        {safety_join}
+        {vin_join};
         """)
 
         # Step 6: Compile scope leaderboards BEFORE writing parquet (so both succeed together)
@@ -1214,22 +1230,87 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
             for item in items:
                 item["inactiveCount"] = found.get(item.get("key"), 0)
 
+        def field_left_off(declared, vins, vehicle_insp):
+            return declared >= 100 and vins * 100 < declared and vehicle_insp * 10 < declared
+
+        def get_left_off(scope_state=None):
+            if not has_safety:
+                return []
+            st_filter = f"AND st = '{sql_escape(scope_state)}'" if scope_state else ""
+            rows = con.execute(f"""
+                SELECT dot, name, city, st, power_units, truck_units, drivers, total_cdl, vin_seen, vehicle_insp
+                FROM t_active_safety
+                WHERE (
+                    (power_units >= 100 AND vin_seen::BIGINT * 100 < power_units::BIGINT AND vehicle_insp::BIGINT * 10 < power_units::BIGINT)
+                    OR (truck_units >= 100 AND vin_seen::BIGINT * 100 < truck_units::BIGINT AND vehicle_insp::BIGINT * 10 < truck_units::BIGINT)
+                    OR (drivers >= 100 AND vin_seen::BIGINT * 100 < drivers::BIGINT AND vehicle_insp::BIGINT * 10 < drivers::BIGINT)
+                    OR (total_cdl >= 100 AND vin_seen::BIGINT * 100 < total_cdl::BIGINT AND vehicle_insp::BIGINT * 10 < total_cdl::BIGINT)
+                ) {st_filter}
+                ORDER BY greatest(
+                    CASE WHEN power_units >= 100 AND vin_seen::BIGINT * 100 < power_units::BIGINT AND vehicle_insp::BIGINT * 10 < power_units::BIGINT THEN power_units ELSE 0 END,
+                    CASE WHEN truck_units >= 100 AND vin_seen::BIGINT * 100 < truck_units::BIGINT AND vehicle_insp::BIGINT * 10 < truck_units::BIGINT THEN truck_units ELSE 0 END,
+                    CASE WHEN drivers >= 100 AND vin_seen::BIGINT * 100 < drivers::BIGINT AND vehicle_insp::BIGINT * 10 < drivers::BIGINT THEN drivers ELSE 0 END,
+                    CASE WHEN total_cdl >= 100 AND vin_seen::BIGINT * 100 < total_cdl::BIGINT AND vehicle_insp::BIGINT * 10 < total_cdl::BIGINT THEN total_cdl ELSE 0 END
+                ) DESC, dot ASC
+                LIMIT 100
+            """).fetchall()
+            items = []
+            labels = (
+                ("power units", 4),
+                ("straight trucks", 5),
+                ("drivers", 6),
+                ("CDL", 7),
+            )
+            for r in rows:
+                vins = int(r[8] or 0)
+                vehicle = int(r[9] or 0)
+                tripped = [(label, int(r[idx] or 0)) for label, idx in labels if field_left_off(int(r[idx] or 0), vins, vehicle)]
+                if not tripped:
+                    continue
+                tripped.sort(key=lambda pair: (-pair[1], pair[0]))
+                dot_num = int(r[0])
+                city = r[2] or ""
+                st = r[3] or ""
+                loc = f"{city}, {st}".strip(", ")
+                filed = " · ".join(f"{label} {val:,}" for label, val in tripped)
+                sub = f"USDOT {dot_num}" + (f" · {loc}" if loc else "")
+                sub += f" · {filed} · {vins:,} VINs · {vehicle:,} vehicle inspections"
+                items.append({
+                    "rank": len(items) + 1,
+                    "dot": dot_num,
+                    "name": r[1] or "(NAME NOT ON FILE)",
+                    "subtext": sub,
+                    "value": tripped[0][1],
+                    "metricLabel": "Filed count left off the size boards",
+                    "st": st,
+                })
+            return items
+
         for sc in all_scopes:
             scope_st = None if sc == "ALL" else sc
             scope_dict = {}
 
-            # Carrier metrics
-            scope_dict["fleets"] = get_top_carriers("power_units", metric_label="Power Units", scope_state=scope_st)
-            scope_dict["drivers"] = get_top_carriers("drivers", metric_label="Drivers", scope_state=scope_st)
-            scope_dict["trucks"] = get_top_carriers("truck_units", metric_label="Straight Trucks", scope_state=scope_st)
-            scope_dict["cdl"] = get_top_carriers("total_cdl", metric_label="CDL Drivers", scope_state=scope_st)
+            # Size boards skip a declared count of 100+ when the distinct unit
+            # VINs are under 1% of that count and vehicle inspections are under
+            # 10% of it. Search still shows the filed number.
+            def declared_size_gate(field):
+                if not has_safety:
+                    return ""
+                return f"""AND NOT (
+                    {field} >= 100
+                    AND coalesce(vin_seen, 0) * 100 < {field}
+                    AND coalesce(vehicle_insp, 0) * 10 < {field}
+                )"""
+
+            scope_dict["fleets"] = get_top_carriers("power_units", where_extra=declared_size_gate("power_units"), metric_label="Power Units", scope_state=scope_st)
+            scope_dict["drivers"] = get_top_carriers("drivers", where_extra=declared_size_gate("drivers"), metric_label="Drivers", scope_state=scope_st)
+            scope_dict["trucks"] = get_top_carriers("truck_units", where_extra=declared_size_gate("truck_units"), metric_label="Straight Trucks", scope_state=scope_st)
+            scope_dict["cdl"] = get_top_carriers("total_cdl", where_extra=declared_size_gate("total_cdl"), metric_label="CDL Drivers", scope_state=scope_st)
             scope_dict["inspections"] = get_top_carriers("insp_total", metric_label="Inspections (24M)", scope_state=scope_st)
             scope_dict["violations"] = get_top_carriers("viol_total", metric_label="Violations (24M)", scope_state=scope_st)
             scope_dict["crashes"] = get_top_carriers("crash_total", metric_label="Crashes (24M)", scope_state=scope_st)
             scope_dict["hazmat"] = get_top_carriers("hazmat_insp", metric_label="Hazmat Inspections (24M)", scope_state=scope_st)
-
-            clean_extra = f"AND driver_oos = 0 AND vehicle_oos = 0 AND insp_total >= {CLEAN_MIN_INSPECTIONS}"
-            scope_dict["clean"] = get_top_carriers("insp_total", where_extra=clean_extra, metric_label="Inspections (0 OOS)", scope_state=scope_st)
+            scope_dict["left_off"] = get_left_off(scope_state=scope_st)
 
             scope_dict["addresses"] = get_top_shared("address_key", "display_address", "Shared Physical Address", "Active Carriers", scope_state=scope_st)
             scope_dict["phones"] = get_top_shared("phone_key", "phone_key", "Shared Contact Phone", "Active Carriers", scope_state=scope_st)
@@ -1300,8 +1381,7 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                 "scopes_count": len(scopes_payload)
             },
             "methodology": {
-                "clean_definition": f"Zero recorded driver and vehicle out-of-service (OOS) inspections within 24-month activity window (minimum {CLEAN_MIN_INSPECTIONS} inspections; does NOT mean clean pass with zero violations)",
-                "fleet_driver_labels": "Reported counts from MCS-150 census filings, not verified size; source outliers retained without silent clamping",
+                "fleet_driver_labels": "Reported counts from MCS-150 census filings. A declared power-unit, straight-truck, driver, or CDL count of 100 or more is left off that size board when distinct 17-character unit VINs are under 1% of that declared count and vehicle inspections are under 10% of it. Those filings are listed on left_off, ranked by the largest declared count that tripped the rule. The carrier stays in search. This is not a safety rating and it does not clamp the filed number.",
                 "ranking": "Stable ranking by value DESC, dot ASC with ordinal rank 1..100",
                 "normalization": "Deterministic canonical keys: phone digits with US 1 prefix normalization excluding repeated placeholders; email lowercased and trimmed; address uppercase normalized street+city+state+zip+country",
                 "shared_clusters": "Shared contact and address keys reflect common filings/agent hubs; neutral counts without fraud or virtual-office assertions",

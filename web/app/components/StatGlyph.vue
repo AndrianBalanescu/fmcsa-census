@@ -1,17 +1,23 @@
 <script setup lang="ts">
 defineProps<{
-  kind: 'truck' | 'driver' | 'cdl' | 'insp' | 'crash' | 'mkt' | 'viol'
+  kind: 'truck' | 'trailer' | 'driver' | 'cdl' | 'insp' | 'crash' | 'mkt' | 'viol'
 }>()
 </script>
 
 <template>
-  <!-- Truck: Bootstrap Icons truck-front (MIT). Driver: Health Icons truck-driver. CDL: Hugeicons semi-truck.
+  <!-- Truck: Bootstrap Icons truck-front (MIT). Trailer: Vadivam trailer (Praveen Juge). Driver: Health Icons truck-driver. CDL: Hugeicons semi-truck.
        Inspections: Carbon inspection. Crash: UIX car-crash. Market: UIX sharp bull.
        Violations: Carbon warning, the column that arrived without a pasted mark. -->
   <svg v-if="kind === 'truck'" class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" aria-hidden="true">
     <g fill="currentColor">
       <path d="M5 11a1 1 0 1 1-2 0a1 1 0 0 1 2 0m8 0a1 1 0 1 1-2 0a1 1 0 0 1 2 0m-6-1a1 1 0 1 0 0 2h2a1 1 0 1 0 0-2zM4 2a1 1 0 0 0-1 1v3.9c0 .625.562 1.092 1.17.994C5.075 7.747 6.792 7.5 8 7.5s2.925.247 3.83.394A1.008 1.008 0 0 0 13 6.9V3a1 1 0 0 0-1-1zm0 1h8v3.9q0 .002 0 0l-.002.004l-.005.002h-.004C11.088 6.761 9.299 6.5 8 6.5s-3.088.26-3.99.406h-.003l-.005-.002L4 6.9q0 .002 0 0z" />
       <path d="M1 2.5A2.5 2.5 0 0 1 3.5 0h9A2.5 2.5 0 0 1 15 2.5v9c0 .818-.393 1.544-1 2v2a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5V14H5v1.5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5v-2a2.5 2.5 0 0 1-1-2zM3.5 1A1.5 1.5 0 0 0 2 2.5v9A1.5 1.5 0 0 0 3.5 13h9a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 12.5 1z" />
+    </g>
+  </svg>
+  <svg v-else-if="kind === 'trailer'" class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+      <path d="M6 17c-.93 0-1.395 0-1.777-.102a3 3 0 0 1-2.12-2.121C2 14.395 2 13.93 2 13V8.8c0-1.68 0-2.52.327-3.162a3 3 0 0 1 1.311-1.311C4.28 4 5.12 4 6.8 4h4.4c1.68 0 2.52 0 3.162.327a3 3 0 0 1 1.311 1.311C16 6.28 16 7.12 16 8.8V13c0 .93 0 1.395-.102 1.777a3 3 0 0 1-2.121 2.12C13.395 17 12.93 17 12 17m4-2h6" />
+      <path d="M6 17a3 3 0 1 0 6 0a3 3 0 0 0-6 0" />
     </g>
   </svg>
   <svg v-else-if="kind === 'driver'" class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" aria-hidden="true">

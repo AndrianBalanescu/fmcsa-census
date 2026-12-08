@@ -16,6 +16,8 @@ export interface DatasetMeta {
     no_email: number
     unique_addresses: number
   } | null
+  /** Census CSV counts for status A, P, and I on this generation. */
+  census_status?: { A: number; P: number; I: number } | null
 }
 
 export type DatasetStatus = 'current' | 'aging' | 'stale' | 'offline' | 'unknown'

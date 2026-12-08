@@ -11,7 +11,7 @@ withDefaults(defineProps<{
 })
 
 const meta = ref<DatasetMeta | null>(null)
-const live = ref<{ a: number, p: number, i: number } | null>(null)
+const census = ref<{ a: number, p: number, i: number } | null>(null)
 
 function millions(count: number) {
   return `${(count / 1e6).toFixed(2)}M`
@@ -22,21 +22,21 @@ const profileCount = computed(() => meta.value?.row_counts?.carriers_details || 
 const carrierCount = computed(() => profileCount.value ? millions(profileCount.value) : '')
 
 const sameVintage = computed(() => {
-  if (!live.value || !profileCount.value) return false
-  return live.value.a + live.value.p === profileCount.value
+  if (!census.value || !profileCount.value) return false
+  return census.value.a + census.value.p === profileCount.value
 })
 
-const inactiveCount = computed(() => live.value ? millions(live.value.i) : '')
+const inactiveCount = computed(() => census.value ? millions(census.value.i) : '')
 
 const fileTitle = computed(() => {
   if (!profileCount.value) return ''
   const profile = `${profileCount.value.toLocaleString('en-US')} rows in carriers_details, census status A and P, snapshot ${meta.value?.dataset_version}.`
-  if (!live.value) return `${profile} Status I is not in this search file.`
-  const census = `Live census az4n-8mr2 on this page load: ${live.value.a.toLocaleString('en-US')} active, ${live.value.p.toLocaleString('en-US')} pending, ${live.value.i.toLocaleString('en-US')} inactive.`
+  if (!census.value) return `${profile} Status I is not in this search file.`
+  const counted = `Census file on this snapshot: ${census.value.a.toLocaleString('en-US')} active, ${census.value.p.toLocaleString('en-US')} pending, ${census.value.i.toLocaleString('en-US')} inactive.`
   const vintage = sameVintage.value
-    ? 'Active plus pending equals this snapshot.'
-    : 'Active plus pending does not equal this snapshot, so the inactive figure is the live census, not the snapshot.'
-  return `${profile} ${census} ${vintage} Inactive rows are not in the search file.`
+    ? 'Active plus pending equals the profile row count.'
+    : 'Active plus pending in the census file does not equal the profile row count.'
+  return `${profile} ${counted} ${vintage} Inactive rows are not in the search file.`
 })
 
 const fileDate = computed(() => {
@@ -53,33 +53,23 @@ onMounted(async () => {
     if (!res.ok) return
     const data = await res.json() as DatasetMeta
     if (data?.dataset_version && data?.row_counts?.carriers_details) meta.value = data
+    const counted = data?.census_status
+    if (!counted) return
+    const a = counted.A
+    const p = counted.P
+    const i = counted.I
+    if (![a, p, i].every(count => Number.isSafeInteger(count) && count >= 0)) return
+    census.value = { a, p, i }
   } catch {
     meta.value = null
-  }
-  try {
-    const res = await fetch('https://data.transportation.gov/resource/az4n-8mr2.json?$select=status_code,count(*)%20as%20n&$group=status_code')
-    if (!res.ok) return
-    const rows = await res.json() as { status_code?: string, n?: string }[]
-    const pick = (code: string) => {
-      const row = rows.find(item => item.status_code === code)
-      const count = Number(row?.n)
-      return Number.isSafeInteger(count) && count >= 0 ? count : null
-    }
-    const a = pick('A')
-    const p = pick('P')
-    const i = pick('I')
-    if (a == null || p == null || i == null) return
-    live.value = { a, p, i }
-  } catch {
-    live.value = null
   }
 })
 </script>
 
 <template>
   <NuxtLink v-if="carrierCount && fileDate" to="/status" class="tdot-footer-file" :class="{ 'is-stack': stacked }" :title="fileTitle">
-    <span class="tdot-census-line"><span class="tdot-census-n">{{ carrierCount }}</span> active + pending · {{ fileDate }}</span>
-    <span v-if="inactiveCount" class="tdot-census-line"><span class="tdot-census-n">{{ inactiveCount }}</span> inactive<template v-if="!sameVintage"> live</template></span>
+    <span class="tdot-census-line"><span class="tdot-census-n">{{ carrierCount }}</span><span class="tdot-census-rest"> active<span class="tdot-census-pending"> + pending</span><span class="tdot-census-when"> · {{ fileDate }}</span></span></span>
+    <span v-if="inactiveCount" class="tdot-census-line"><span class="tdot-census-n">{{ inactiveCount }}</span><span class="tdot-census-rest"> inactive</span></span>
   </NuxtLink>
 </template>
 
@@ -100,6 +90,8 @@ onMounted(async () => {
   flex-direction: column;
   align-items: flex-end;
   gap: 1px;
+  max-width: 100%;
+  min-width: 0;
   font-size: 12px;
   font-weight: 400;
   line-height: 1.25;
@@ -107,4 +99,29 @@ onMounted(async () => {
 }
 .tdot-footer-file.is-stack .tdot-census-n { font-weight: 400; }
 .tdot-footer-file:hover { color: var(--omc-accent, #008938); }
+
+@container road (max-width: 720px) {
+  .tdot-footer-file.is-stack {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+}
+
+@container road (max-width: 520px) {
+  .tdot-footer-file.is-stack {
+    font-size: 8px;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+  .tdot-footer-file.is-stack .tdot-census-pending,
+  .tdot-footer-file.is-stack .tdot-census-live { display: none; }
+}
+
+@container road (max-width: 400px) {
+  .tdot-footer-file.is-stack { font-size: 7.5px; }
+}
+
+@container road (max-width: 360px) {
+  .tdot-footer-file.is-stack .tdot-census-when { display: none; }
+}
 </style>
