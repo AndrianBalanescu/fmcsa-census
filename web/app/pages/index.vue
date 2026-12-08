@@ -151,7 +151,7 @@ function toggleSort(col: SortKey) {
   resortIfSearching()
 }
 
-const showFilters = ref(true)
+const showFilters = ref(false)
 const searchField = ref<'all' | 'name' | 'dot' | 'mc' | 'officer' | 'phone' | 'email' | 'vehicle'>('all')
 const floatSearch = ref(false)
 const floatBox = ref({ left: '16px', width: 'calc(100% - 32px)' })
@@ -172,13 +172,7 @@ const fieldOptions = [
 
 /** Clickable values from the Werner filing, USDOT 53467, on the public snapshot. */
 const DESK_EXAMPLES: { kind: string; label: string; query: string }[] = [
-  { kind: 'USDOT', label: '53467', query: '53467' },
-  { kind: 'MC', label: 'MC 138328', query: 'MC 138328' },
-  { kind: 'Name', label: 'Werner', query: 'Werner' },
   { kind: 'Officer', label: 'Jaime Hamm', query: 'Jaime Hamm' },
-  { kind: 'Phone', label: '402-895-6640', query: '402-895-6640' },
-  { kind: 'Email', label: 'jaime.hamm@werner.com', query: 'jaime.hamm@werner.com' },
-  { kind: 'Address', label: '14507 Frontier Road, Omaha, NE 68138 US', query: '14507 Frontier Road, Omaha, NE 68138 US' },
   { kind: 'VIN', label: '3AKJHHDR1PSUP9927', query: '3AKJHHDR1PSUP9927' },
   { kind: 'Plate', label: 'W41190', query: 'W41190' },
   { kind: 'Report', label: '2516003407', query: '2516003407' },
@@ -405,23 +399,24 @@ const statsKeyInset = ref(0)
 const statsKeyWidth = ref(0)
 const statsKeyRow = ref(false)
 function placeStatsKey() {
-  const bar = document.querySelector('.workspace-viewbar')
+  const host = document.querySelector('.stats-key-host')
   const counts = [...document.querySelectorAll('.omc-list-scroll .omc-counts')].find(el => !el.closest('.stats-key-host'))
-  if (!(bar instanceof HTMLElement) || !(counts instanceof HTMLElement)) return
+  if (!(host instanceof HTMLElement) || !(counts instanceof HTMLElement)) return
   const countsBox = counts.getBoundingClientRect()
-  const barBox = bar.getBoundingClientRect()
-  const tools = bar.querySelector('.workspace-tools')
-  const toolsRight = tools instanceof HTMLElement ? tools.getBoundingClientRect().right : barBox.left
-  const gap = parseFloat(getComputedStyle(bar).columnGap || getComputedStyle(bar).gap) || 0
-  const dex = bar.querySelector('.desk-dex')
-  const dexWidth = dex instanceof HTMLElement ? dex.offsetWidth : 0
+  const dex = host.querySelector('.desk-dex')
+  const dexWidth = dex instanceof HTMLElement ? dex.getBoundingClientRect().width : 0
   const dexGap = dexWidth ? 4 : 0
-  const room = countsBox.left - toolsRight - gap - dexWidth - dexGap
+  const applied = parseFloat(host.style.marginLeft) || 0
+  const naturalLeft = host.getBoundingClientRect().left - applied
+  const row = host.parentElement
+  const rowLeft = row instanceof HTMLElement ? row.getBoundingClientRect().left : naturalLeft
+  const room = countsBox.left - dexWidth - dexGap - naturalLeft
   statsKeyWidth.value = Math.round(countsBox.width)
-  statsKeyRow.value = room < 8
-  const lead = statsKeyRow.value ? countsBox.left - barBox.left : room
-  statsKeyInset.value = Math.max(0, Math.round(lead))
+  statsKeyRow.value = room < 0
+  const origin = room < 0 ? rowLeft : naturalLeft
+  statsKeyInset.value = Math.max(0, Math.round(countsBox.left - dexWidth - dexGap - origin))
 }
+
 const listFile = ref<CarrierListFile>(readCarrierLists())
 const selectedListId = ref(listFile.value.lists[0]?.id || 'watchlist')
 const listCarriers = ref<CarrierSearchResult[]>([])
@@ -562,6 +557,7 @@ const mixBanner = ref('')
 const activeView = computed(() => activeViewId.value ? publishedList(activeViewId.value) : null)
 const viewLinkCopied = ref(false)
 const watchlistLinkNote = ref('')
+const listLinkCopied = ref(false)
 let viewSeq = 0
 
 async function openDotList(items: string[], showResults = true) {
@@ -1003,6 +999,8 @@ function addList() {
 
 function selectList(id: string) {
   if (id === selectedListId.value && activeTab.value === 'favorites') return
+  watchlistLinkNote.value = ''
+  listLinkCopied.value = false
   selectedListId.value = id
   void showTab('favorites')
 }
@@ -1533,6 +1531,8 @@ async function copyWatchlistLink() {
     url.searchParams.set('dots', dots.slice(0, cap).join(','))
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard access requires a secure browser context.')
     await navigator.clipboard.writeText(url.toString())
+    listLinkCopied.value = true
+    setTimeout(() => { listLinkCopied.value = false }, 2000)
     watchlistLinkNote.value = dots.length > cap
       ? `Link has the first ${cap} of ${dots.length} USDOTs. The rest stay in this browser.`
       : `Link has all ${dots.length} USDOTs on ${selectedList.value?.name || 'this list'}.`
@@ -1796,7 +1796,7 @@ async function loadMoreCarriers() {
       </div>
     </div>
 
-    <main v-else class="max-w-[98%] mx-auto px-3 pt-2 pb-4 space-y-2">
+    <main v-else class="omc-page w-full space-y-2">
       <!-- Error Message Banner -->
       <div v-if="errorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
         <AlertCircle class="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -2357,41 +2357,6 @@ async function loadMoreCarriers() {
 
           <!-- Action buttons row on mobile / inline on desktop -->
           <div class="search-actions">
-            <!-- Filter Toggle Button -->
-            <button
-              type="button"
-              class="search-filter"
-              title="Search history stored in this browser"
-              aria-label="Search history"
-              @click="showHistoryModal = true"
-            >
-              <History class="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              class="search-filter"
-              :class="{ on: !!mixBanner }"
-              title="Shuffle 22 filings, each a different shape on this snapshot"
-              aria-label="Filing mix"
-              @click="openDeskMix"
-            >
-              <Shuffle class="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              @click="showFilters = !showFilters"
-              class="search-filter"
-              :class="{ on: narrowFiltersCount > 0 }"
-              :aria-label="narrowFiltersCount > 0 ? `Filters, ${narrowFiltersCount} on` : 'Filters'"
-              data-filter-toggle
-              :aria-expanded="showFilters"
-              aria-controls="carrier-filters"
-              title="Filter by place, fleet, authority, insurance, filing, or the 24-month file"
-            >
-              <SlidersHorizontal class="w-4 h-4" />
-              <span v-if="narrowFiltersCount > 0" class="search-filter-count">{{ narrowFiltersCount }}</span>
-            </button>
-
             <button
               type="submit"
               :disabled="loading"
@@ -2419,6 +2384,42 @@ async function loadMoreCarriers() {
       </div>
 
       <div class="workspace-viewbar">
+        <div class="view-row">
+        <div class="search-tools">
+          <button
+            type="button"
+            class="search-filter"
+            title="Search history stored in this browser"
+            aria-label="Search history"
+            @click="showHistoryModal = true"
+          >
+            <History class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            class="search-filter"
+            :class="{ on: !!mixBanner }"
+            title="Shuffle 22 filings, each a different shape on this snapshot"
+            aria-label="Filing mix"
+            @click="openDeskMix"
+          >
+            <Shuffle class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            class="search-filter"
+            :class="{ on: narrowFiltersCount > 0 }"
+            @click="showFilters = !showFilters"
+            :aria-label="narrowFiltersCount > 0 ? `Filters, ${narrowFiltersCount} on` : 'Filters'"
+            data-filter-toggle
+            :aria-expanded="showFilters"
+            aria-controls="carrier-filters"
+            title="Filter by place, fleet, authority, insurance, filing, or the 24-month file"
+          >
+            <SlidersHorizontal class="w-4 h-4" />
+            <span v-if="narrowFiltersCount > 0" class="search-filter-count">{{ narrowFiltersCount }}</span>
+          </button>
+        </div>
         <div class="desk-tabs" role="tablist" aria-label="Workspace">
           <button
             type="button"
@@ -2520,6 +2521,7 @@ async function loadMoreCarriers() {
             @sort="toggleSort"
           />
         </div>
+        </div>
       </div>
       </div>
       <div v-show="floatSearch" class="search-stack-spacer" :style="{ height: `${stackHeight}px` }" aria-hidden="true"></div>
@@ -2574,6 +2576,18 @@ async function loadMoreCarriers() {
             <button type="button" @click="cancelAddList">Cancel</button>
           </form>
           <button v-else type="button" class="list-add-open" @click="startAddList">Add list</button>
+          <button
+            type="button"
+            class="list-share"
+            :disabled="!selectedList?.dots.length"
+            :title="selectedList?.dots.length ? `Copy a link to the USDOTs on ${selectedList.name}. The link holds at most 100.` : 'This list has no USDOTs to share.'"
+            @click="copyWatchlistLink"
+          >
+            <Check v-if="listLinkCopied" class="w-3.5 h-3.5" aria-hidden="true" />
+            <Share2 v-else class="w-3.5 h-3.5" aria-hidden="true" />
+            {{ listLinkCopied ? 'Copied' : 'Share' }}
+          </button>
+          <p v-if="watchlistLinkNote" class="list-share-note">{{ watchlistLinkNote }}</p>
         </div>
         <div v-if="activeTab === 'results' && (activeView || mixBanner)" class="list-banner">
           <div class="min-w-0">
@@ -2610,7 +2624,12 @@ async function loadMoreCarriers() {
             <p class="empty-desk-title">Work records all day.</p>
             <p class="empty-desk-lead">Each example is a value on the Werner filing, USDOT 53467.</p>
             <button type="button" class="empty-desk-mix" @click="openDeskMix">Open the filing mix</button>
-            <div class="empty-desk-grid">
+            <div class="empty-desk-chips">
+              <EntityChip kind="dot" compact :value="53467" />
+              <EntityChip kind="mc" compact :value="138328" />
+              <EntityChip kind="company" compact value="Werner" :dot="53467" />
+              <EntityChip kind="phone" compact value="402-895-6640" />
+              <EntityChip kind="email" compact value="jaime.hamm@werner.com" />
               <button
                 v-for="example in DESK_EXAMPLES"
                 :key="example.kind"
@@ -2622,19 +2641,20 @@ async function loadMoreCarriers() {
                 <span class="empty-desk-sample">{{ example.label }}</span>
               </button>
             </div>
+            <div class="empty-desk-address">
+              <EntityChip kind="address" compact value="14507 Frontier Road, Omaha, NE 68138 US" />
+            </div>
             <p class="empty-desk-section">Lists on this snapshot</p>
-            <div class="empty-desk-grid">
+            <div class="empty-desk-hashes">
               <button
                 v-for="list in HISTORY_QUICK_LISTS"
                 :key="list.id"
                 type="button"
-                class="empty-desk-card"
-                :title="list.detail"
+                class="empty-desk-hash"
+                :title="`${list.title}. ${list.detail}`"
+                :aria-label="list.title"
                 @click="openPublishedList(list.id)"
-              >
-                <span class="empty-desk-kind plain">{{ list.title }}</span>
-                <span class="empty-desk-sample">#{{ list.id.replaceAll('_', '_\u200b') }}</span>
-              </button>
+              >#{{ list.id }}</button>
             </div>
           </div>
         </div>

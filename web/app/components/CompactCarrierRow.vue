@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { requestVinSeen, trailerSeenMark, vinSeenMark } from '~/composables/useVinSeen'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { useCopyFlash } from '~/composables/useCopyFlash'
 import type { CarrierSearchResult, MeanFilePointPlace, SnapshotOosMarket } from '~/composables/useDuckDB'
@@ -83,6 +84,10 @@ function openPulseEvent(kind: 'inspection' | 'crash') {
 function figChars(text: string): Record<string, string> {
   return { '--ch': String(Math.max(1, text.length)) }
 }
+
+watch(() => props.carrier.dot, dot => { if (dot) requestVinSeen(dot) }, { immediate: true })
+const vinMark = computed(() => vinSeenMark(props.carrier.dot, props.carrier.power_units))
+const trailerMark = computed(() => trailerSeenMark(props.carrier.dot))
 
 const topLabel = computed(() => {
   const place = props.top?.place
@@ -280,9 +285,10 @@ const censusUrl = computed(() =>
     </span>
     <span class="omc-counts" @click.stop>
       <button v-if="topLabel" type="button" class="omc-trophy" :title="topTitle" :aria-label="`${topLabel}, open the top 50`" @click="emit('open-top')"><SkeuoTrophy />{{ topLabel }}</button>
-      <span class="omc-n omc-n-trucks" :title="`Fleet. Power units on the MCS-150 filing, including tractors, straight trucks, and buses. ${exactCount(carrier.power_units)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="truck" />Fleet</span><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(count(carrier.power_units))">{{ count(carrier.power_units) }}</span></span></span>
+      <span class="omc-n omc-n-trucks"><span v-if="caps" class="omc-cap"><StatGlyph kind="truck" />Fleet</span><span class="omc-fleet"><VinSeenChip v-if="vinMark" :mark="vinMark" /><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(count(carrier.power_units))" :title="`Fleet. Power units on the MCS-150 filing, including tractors, straight trucks, and buses. ${exactCount(carrier.power_units)}`">{{ count(carrier.power_units) }}</span></span></span></span>
       <span class="omc-n omc-n-drivers" :title="`Total drivers on the MCS-150 filing. ${exactCount(carrier.drivers)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="driver" />Drivers</span><span class="omc-pair"><StatGlyph kind="driver" /><span class="omc-fig" :style="figChars(count(carrier.drivers))">{{ count(carrier.drivers) }}</span></span></span>
       <span class="omc-n omc-n-cdl" :title="`CDL holders on the MCS-150 filing. ${exactCount(carrier.total_cdl)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="cdl" />CDL</span><span class="omc-pair"><StatGlyph kind="cdl" /><span class="omc-fig" :style="figChars(count(carrier.total_cdl))">{{ count(carrier.total_cdl) }}</span></span></span>
+      <span class="omc-n omc-n-trl" :title="trailerMark?.title"><span v-if="trailerMark" class="omc-pair"><StatGlyph kind="trailer" /><span class="omc-fig">{{ trailerMark.text }}</span></span></span>
       <span class="omc-n omc-n-vinsp" :title="`Vehicle inspections (levels 1, 2, 5, 6): ${exactCount(carrier.vehicle_insp)}. Vehicle out-of-service results: ${exactCount(carrier.vehicle_oos)}.`"><span v-if="caps" class="omc-cap"><StatGlyph kind="insp" />Insp</span><span class="omc-pair"><StatGlyph kind="insp" /><span class="omc-fig" :style="figChars(count(carrier.vehicle_insp))">{{ count(carrier.vehicle_insp) }}</span></span></span>
       <span class="omc-n omc-n-dinsp" :title="`Driver inspections (levels 1, 2, 3, 6): ${exactCount(carrier.driver_insp)}. Driver out-of-service results: ${exactCount(carrier.driver_oos)}.`"><span v-if="caps" class="omc-cap"><StatGlyph kind="insp" />Insp</span><span class="omc-pair"><StatGlyph kind="insp" /><span class="omc-fig" :style="figChars(count(carrier.driver_insp))">{{ count(carrier.driver_insp) }}</span></span></span>
       <span class="omc-n omc-n-vmkt" :class="marketDelta('vehicle').tone" :title="marketDelta('vehicle').title"><span v-if="caps" class="omc-cap"><StatGlyph kind="mkt" />MKT +</span><span class="omc-pair"><StatGlyph kind="mkt" /><span class="omc-fig" :style="figChars(marketDelta('vehicle').text)">{{ marketDelta('vehicle').text }}</span></span></span>
@@ -322,7 +328,7 @@ const censusUrl = computed(() =>
   align-items: center;
 }
 .crow.open { background: #f0fdf8; }
-.who-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.who-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; }
 .row-tools { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 10px; width: 100%; min-width: 0; }
 .row-link {
   display: inline-flex; align-items: center; gap: 3px;
@@ -354,7 +360,7 @@ const censusUrl = computed(() =>
   box-shadow: none;
 }
 .row-tools :deep(.share-item:hover) { background: #e7f3f1; }
-.who-name { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.who-name { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 100%; min-width: 0; }
 .rail-icon { width: 16px; height: 16px; flex: none; color: #5d7380; }
 .who-name .who-open { margin-left: -4px; }
 .who-names {
@@ -362,20 +368,26 @@ const censusUrl = computed(() =>
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
+  flex: 1 1 0%;
   min-width: 0;
   max-width: 100%;
 }
 .who-copy {
+  display: block;
+  width: 100%;
   min-width: 0; max-width: 100%; padding: 0; border: 0; background: transparent;
   color: inherit; text-align: left; cursor: pointer;
 }
 .who-copy strong {
-  display: inline-block;
-  max-width: min(42rem, 100%);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.25;
   cursor: pointer;
 }
 .who-copy:hover strong { color: #126c61; }
@@ -416,12 +428,15 @@ const censusUrl = computed(() =>
 .who-open svg { transition: transform .15s ease; }
 .crow.open .who-open svg { transform: rotate(180deg); }
 .who {
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
   margin-top: 1px;
+  overflow: hidden;
   user-select: text;
   background: none;
   border: 0;
@@ -429,9 +444,8 @@ const censusUrl = computed(() =>
   cursor: text;
   text-align: left;
 }
-.who strong, .who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-size: 11px; color: #64748b; }
 .who strong { font-size: 13px; color: #0f172a; cursor: pointer; }
-.who small { font-size: 11px; color: #64748b; }
 .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; max-width: 100%; }
 .pill { font-size: 10px; font-weight: 750; letter-spacing: 0.01em; line-height: 1.2; padding: 1px 5px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
 .pill.carrier { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
@@ -485,7 +499,7 @@ const censusUrl = computed(() =>
   }
 }
 @container desk (max-width: 480px) {
-  .who strong { font-size: 12px; line-height: 1.25; white-space: normal; overflow: visible; text-overflow: clip; }
+  .who strong { font-size: 12px; line-height: 1.25; }
   .officer-name { white-space: normal; overflow: visible; text-overflow: clip; }
   .facts .cell.phone,
   .facts .cell.email {

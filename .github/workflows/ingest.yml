@@ -401,6 +401,12 @@ jobs:
             data/export/carrier_shippers.parquet
             data/export/broker_bonds.parquet
             data/export/vin_plate_index.parquet
+            data/export/violations.parquet
+            data/export/violation_codes.json
+            data/export/authority_history.parquet
+            data/export/roadside_units.parquet
+            data/export/insurance_filings.parquet
+            data/export/inactive_census.parquet
             data/export/source_versions.json
             data/export/change-feed-meta.json
             data/export/meta.json

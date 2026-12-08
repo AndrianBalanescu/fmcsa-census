@@ -131,7 +131,7 @@ export interface CarrierSearchResult {
   auth_revocations: number
   /** Motus c5y8-a4uz form rows for this DOT. Null when that column is not in the snapshot. */
   insurance_filings: number | null
-  /** True when this row was read from the live census because the snapshot had no exact DOT or MC hit. */
+  /** True when this row was read from inactive_census.parquet because the active and pending file had no exact DOT or MC hit. */
   live_census?: boolean
   driver_oos: number
   vehicle_oos: number
@@ -223,26 +223,26 @@ function ymd(raw: string | null | undefined): string | null {
   return /^\d{8}$/.test(text) ? `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}` : text
 }
 
-/** Live Motus rows for one USDOT. c5y8-a4uz is active and pending forms. It has no cancellation date. */
+/** Motus form rows for one USDOT from insurance_filings.parquet. That file has no cancellation date. */
 export async function getInsuranceFilings(dot: number): Promise<InsuranceFilingRow[]> {
   const clean = Math.floor(dot)
   if (!Number.isSafeInteger(clean) || clean <= 0) return []
-  const padded = String(clean).padStart(8, '0')
-  const url = `https://data.transportation.gov/resource/c5y8-a4uz.json?${new URLSearchParams({
-    '$where': `usdot_number='${clean}' OR usdot_number='${padded}'`,
-    '$order': 'effective_date DESC',
-    '$limit': '200'
-  })}`
-  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-  if (!res.ok) throw new Error(`Insurance file HTTP ${res.status}`)
-  const rows = await res.json()
-  if (!Array.isArray(rows)) return []
-  return rows.map((row: Record<string, string>) => ({
-    docket: String(row.docket_number || ''),
-    formCode: String(row.ins_form_code || ''),
-    typeCode: String(row.ins_type_code || ''),
-    classCode: String(row.ins_class_code || ''),
-    company: String(row.insurance_company_name || ''),
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'insurance_filings.parquet')
+  const source = url.replace(/'/g, "''")
+  const res = await conn.query(`
+    SELECT docket, form_code, type_code, class_code, company, policy_no, effective_date, max_cov_amount, underl_lim_amount, trans_date
+    FROM '${source}'
+    WHERE dot = ${clean}
+    ORDER BY effective_date DESC
+    LIMIT 200
+  `)
+  return res.toArray().map((row: Record<string, string>) => ({
+    docket: String(row.docket || ''),
+    formCode: String(row.form_code || ''),
+    typeCode: String(row.type_code || ''),
+    classCode: String(row.class_code || ''),
+    company: String(row.company || ''),
     policyNo: row.policy_no ? String(row.policy_no) : null,
     effectiveDate: ymd(row.effective_date),
     maxCoverage: row.max_cov_amount ? String(row.max_cov_amount) : null,
@@ -1164,6 +1164,95 @@ const RUN_LABEL: Record<string, string> = {
   violation: 'inspections with a violation in a row',
   vclear: 'history rows in a row without vehicle OOS',
   dclear: 'history rows in a row without driver OOS',
+}
+
+/** Filings the size boards leave off. Same predicate as carrier_insights.get_left_off:
+ *  a declared count of 100+ whose distinct 17-character VINs are under 1% of it
+ *  and whose vehicle inspections are under 10% of it. Ranked by the largest
+ *  declared count that tripped. Null means the query failed. */
+export async function getLeftOffBoard(scopeState: string | null = null): Promise<StreakBoardRow[] | null> {
+  const { db, conn } = await getDuckDB()
+  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
+  const vinUrl = await resolveDataSource(db, 'vin_plate_index.parquet')
+  const q = (url: string) => `'${url.replace(/'/g, "''")}'`
+  const state = scopeState && scopeState !== 'ALL' ? scopeState.replace(/'/g, "''") : ''
+  const stateSql = state ? `AND c.st = '${state}'` : ''
+  const gate = (field: string) =>
+    `(c.${field} >= 100 AND coalesce(v.vin_seen, 0)::BIGINT * 100 < c.${field}::BIGINT AND coalesce(s.vehicle_insp, 0)::BIGINT * 10 < c.${field}::BIGINT)`
+  const tripped = (field: string) => `CASE WHEN ${gate(field)} THEN c.${field} ELSE 0 END`
+  const sql = `
+    WITH canonical AS (
+      SELECT * EXCLUDE (rn) FROM (
+        SELECT dot, name, city, st, power_units, truck_units, drivers, total_cdl,
+          row_number() OVER (
+            PARTITION BY dot
+            ORDER BY mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC
+          ) AS rn
+        FROM ${q(detailsUrl)}
+        WHERE status = 'A'
+      ) WHERE rn = 1
+    ),
+    vins AS (
+      SELECT dot, count(DISTINCT vin_norm)::UINTEGER AS vin_seen
+      FROM ${q(vinUrl)}
+      WHERE length(vin_norm) = 17
+      GROUP BY dot
+    )
+    SELECT c.dot, c.name, c.city, c.st,
+      coalesce(c.power_units, 0)::BIGINT AS power_units,
+      coalesce(c.truck_units, 0)::BIGINT AS truck_units,
+      coalesce(c.drivers, 0)::BIGINT AS drivers,
+      coalesce(c.total_cdl, 0)::BIGINT AS total_cdl,
+      coalesce(v.vin_seen, 0)::BIGINT AS vin_seen,
+      coalesce(s.vehicle_insp, 0)::BIGINT AS vehicle_insp
+    FROM canonical c
+    LEFT JOIN vins v ON v.dot = c.dot
+    LEFT JOIN ${q(safetyUrl)} s ON s.dot_number = c.dot
+    WHERE ${gate('power_units')} OR ${gate('truck_units')} OR ${gate('drivers')} OR ${gate('total_cdl')}
+      ${stateSql}
+    ORDER BY greatest(${tripped('power_units')}, ${tripped('truck_units')}, ${tripped('drivers')}, ${tripped('total_cdl')}) DESC, c.dot ASC
+    LIMIT 100
+  `
+  try {
+    const res = await conn.query(sql)
+    const labels: Array<[string, 'power_units' | 'truck_units' | 'drivers' | 'total_cdl']> = [
+      ['power units', 'power_units'],
+      ['straight trucks', 'truck_units'],
+      ['drivers', 'drivers'],
+      ['CDL', 'total_cdl'],
+    ]
+    const rows: StreakBoardRow[] = []
+    for (const row of res.toArray() as Array<Record<string, unknown>>) {
+      const declared = (key: string) => Number(row[key] || 0)
+      const vins = declared('vin_seen')
+      const vehicle = declared('vehicle_insp')
+      const hit = labels
+        .map(([label, key]) => [label, declared(key)] as const)
+        .filter(([, n]) => n >= 100 && vins * 100 < n && vehicle * 10 < n)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      const top = hit[0]
+      if (!top) continue
+      const dot = Number(row.dot || 0)
+      const city = String(row.city || '')
+      const st = String(row.st || '')
+      const loc = [city, st].filter(Boolean).join(', ')
+      const filed = hit.map(([label, n]) => `${label} ${n.toLocaleString('en-US')}`).join(' · ')
+      rows.push({
+        rank: rows.length + 1,
+        dot,
+        name: String(row.name || '(NAME NOT ON FILE)'),
+        subtext: `USDOT ${dot}${loc ? ` · ${loc}` : ''} · ${filed} · ${vins.toLocaleString('en-US')} VINs · ${vehicle.toLocaleString('en-US')} vehicle inspections`,
+        value: top[1],
+        metricLabel: 'Filed count left off the size boards',
+        st,
+      })
+    }
+    return rows
+  } catch (err) {
+    console.warn('Could not list filings left off the size boards:', err)
+    return null
+  }
 }
 
 /** Longest consecutive runs in the inspection history file, top 100 of each kind.
@@ -2117,25 +2206,21 @@ function censusNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-/** Exact DOT or MC from the live census when the active/pending snapshot has no row. */
+/** Exact DOT or MC from inactive_census.parquet when the active/pending snapshot has no row. */
 async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<CarrierSearchResult | null> {
-  const where = mcOnly
-    ? `docket1='${num}' AND docket1prefix='MC'`
-    : `dot_number='${num}'`
-  const url = `https://data.transportation.gov/resource/az4n-8mr2.json?${new URLSearchParams({
-    '$where': where,
-    '$limit': '2'
-  })}`
-  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-  if (!res.ok) return null
-  const rows = await res.json()
-  if (!Array.isArray(rows) || rows.length !== 1) return null
-  const row = rows[0] as Record<string, string>
-  const dot = Number(row.dot_number)
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'inactive_census.parquet')
+  const source = url.replace(/'/g, "''")
+  const where = mcOnly ? `mc = ${num}` : `dot = ${num}`
+  const res = await conn.query(`SELECT * FROM '${source}' WHERE ${where} LIMIT 2`)
+  const rows = res.toArray() as Record<string, string>[]
+  if (rows.length !== 1) return null
+  const row = rows[0]!
+  const dot = Number(row.dot)
   if (!Number.isSafeInteger(dot) || dot <= 0) return null
-  const status = String(row.status_code || '').trim().toUpperCase()
-  if (status !== 'A' && status !== 'P' && status !== 'I') return null
-  const mc = row.docket1prefix === 'MC' ? censusNumber(row.docket1) : null
+  const status = String(row.status || '').trim().toUpperCase()
+  if (status !== 'I') return null
+  const mc = censusNumber(row.mc)
   return {
     dot,
     mc,
@@ -2241,29 +2326,28 @@ export interface AuthorityEvent {
   dispositionServed: string | null
 }
 
-/** Live AuthHist rows for one DOT. The 4.9M-row file is not in the browser download. */
+/** Newest 40 AuthHist rows for one DOT from authority_history.parquet. */
 export async function getAuthorityHistory(dot: number): Promise<AuthorityEvent[]> {
   const clean = Math.floor(dot)
   if (!Number.isSafeInteger(clean) || clean <= 0) return []
-  const padded = String(clean).padStart(8, '0')
-  const url = `https://data.transportation.gov/resource/9mw4-x3tu.json?${new URLSearchParams({
-    '$where': `dot_number='${padded}'`,
-    '$limit': '40'
-  })}`
-  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-  if (!res.ok) throw new Error(`AuthHist HTTP ${res.status}`)
-  const rows = await res.json()
-  if (!Array.isArray(rows)) return []
-  const events: AuthorityEvent[] = rows.map((row: Record<string, string>) => ({
-    docket: String(row.docket_number || ''),
-    authority: String(row.mod_col_1 || ''),
-    action: String(row.original_action_desc || ''),
-    served: String(row.orig_served_date || ''),
-    disposition: row.disp_action_desc ? String(row.disp_action_desc) : null,
-    dispositionServed: row.disp_served_date ? String(row.disp_served_date) : null
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'authority_history.parquet')
+  const source = url.replace(/'/g, "''")
+  const res = await conn.query(`
+    SELECT docket, authority, action, served, disposition, disposition_served
+    FROM '${source}'
+    WHERE dot = ${clean}
+    ORDER BY served_on DESC NULLS LAST, served DESC
+    LIMIT 40
+  `)
+  return res.toArray().map((row: Record<string, string>) => ({
+    docket: String(row.docket || ''),
+    authority: String(row.authority || ''),
+    action: String(row.action || ''),
+    served: String(row.served || ''),
+    disposition: row.disposition ? String(row.disposition) : null,
+    dispositionServed: row.disposition_served ? String(row.disposition_served) : null
   }))
-  events.sort((a, b) => b.served.localeCompare(a.served))
-  return events
 }
 
 export interface SharedEquipmentHit {
@@ -2426,34 +2510,100 @@ function rememberInspectionHits(query: string, hits: InspectionSearchHit[]) {
   if (hits.length) inspectionHitCache.set(query, hits)
 }
 
-/** Live fx4q-ay7w row for one inspection_id. The shipped parquet does not store this key. */
+/** One inspection_id from inspections_history.parquet. Generations built before the column return null. */
 async function lookupInspectionId(inspectionId: string): Promise<InspectionSearchHit | null> {
   const cached = inspectionHitCache.get(inspectionId)
   if (cached?.length === 1 && cached[0]?.kind === 'inspection_id') return cached[0]
-  const url = `https://data.transportation.gov/resource/fx4q-ay7w.json?${new URLSearchParams({
-    inspection_id: inspectionId,
-    '$select': 'inspection_id,dot_number,report_number,report_state,insp_date',
-    '$limit': '2'
-  })}`
-  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-  if (!res.ok) return null
-  const rows = await res.json()
-  if (!Array.isArray(rows) || rows.length !== 1) return null
-  const row = rows[0] as { inspection_id?: string; dot_number?: string; report_number?: string; report_state?: string; insp_date?: string }
+  if (!/^\d{8}$/.test(inspectionId)) return null
+  const { db, conn } = await getDuckDB()
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const cols = await availableColumns(conn, historyUrl)
+  if (!cols.has('inspection_id')) return null
+  const source = historyUrl.replace(/'/g, "''")
+  const res = await conn.query(`
+    SELECT inspection_id, dot, report_no, st, date
+    FROM '${source}'
+    WHERE inspection_id = '${inspectionId}'
+    LIMIT 2
+  `)
+  const rows = res.toArray() as Array<{ inspection_id?: string; dot?: number; report_no?: string; st?: string; date?: number }>
+  if (rows.length !== 1) return null
+  const row = rows[0]!
   if (String(row.inspection_id || '') !== inspectionId) return null
-  const dot = Number(row.dot_number)
+  const dot = Number(row.dot)
   if (!Number.isSafeInteger(dot) || dot <= 0) return null
   const hit: InspectionSearchHit = {
     query: inspectionId,
     kind: 'inspection_id',
     dot,
-    date: inspectionDateToYmd(String(row.insp_date || '')),
-    state: String(row.report_state || '').trim().toUpperCase(),
-    reportNumber: String(row.report_number || '').trim().toUpperCase(),
+    date: inspectionDateToYmd(String(row.date || '')),
+    state: String(row.st || '').trim().toUpperCase(),
+    reportNumber: String(row.report_no || '').trim().toUpperCase(),
     inspectionId
   }
   rememberInspectionHits(inspectionId, [hit])
   return hit
+}
+
+/** A 10-character report number lives on the inspection row. The unit index is the second copy. */
+async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'], conn: Awaited<ReturnType<typeof getDuckDB>>['conn'], reportNumber: string): Promise<InspectionSearchHit[]> {
+  const key = reportNumber.replace(/'/g, "''")
+  const hits: InspectionSearchHit[] = []
+  const seen = new Set<string>()
+  function push(dotRaw: unknown, dateRaw: unknown, stateRaw: unknown, reportRaw: unknown) {
+    const dot = Number(dotRaw)
+    if (!Number.isSafeInteger(dot) || dot <= 0) return
+    const state = String(stateRaw || '').trim().toUpperCase()
+    const date = inspectionDateToYmd(String(dateRaw || ''))
+    const mark = `${dot}|${state}|${date}`
+    if (seen.has(mark)) return
+    seen.add(mark)
+    hits.push({
+      query: reportNumber,
+      kind: 'report_number',
+      dot,
+      date,
+      state,
+      reportNumber: String(reportRaw || reportNumber).trim().toUpperCase(),
+      inspectionId: null
+    })
+  }
+  try {
+    const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+    const cols = await availableColumns(conn, historyUrl)
+    if (cols.has('report_no')) {
+      const source = historyUrl.replace(/'/g, "''")
+      const res = await conn.query(`
+        SELECT DISTINCT dot, report_no, st, date
+        FROM '${source}'
+        WHERE upper(trim(CAST(report_no AS VARCHAR))) = '${key}' AND dot IS NOT NULL
+      `)
+      for (const row of res.toArray() as Array<{ dot?: unknown; report_no?: unknown; st?: unknown; date?: unknown }>) {
+        push(row.dot, row.date, row.st, row.report_no)
+      }
+    }
+  } catch (err) {
+    console.warn('Could not read report numbers from inspection history:', err)
+  }
+  if (hits.length) return hits
+  try {
+    const idxUrl = await resolveDataSource(db, 'vin_plate_index.parquet').catch(() => null)
+    if (!idxUrl) return hits
+    const cols = await availableColumns(conn, idxUrl)
+    if (!cols.has('report_number')) return hits
+    const source = idxUrl.replace(/'/g, "''")
+    const res = await conn.query(`
+      SELECT DISTINCT dot, upper(trim(CAST(report_state AS VARCHAR))) AS report_state, CAST(insp_date AS VARCHAR) AS insp_date, upper(trim(CAST(report_number AS VARCHAR))) AS report_number
+      FROM '${source}'
+      WHERE upper(trim(report_number)) = '${key}' AND dot IS NOT NULL
+    `)
+    for (const row of res.toArray() as Array<{ dot?: unknown; report_state?: unknown; insp_date?: unknown; report_number?: unknown }>) {
+      push(row.dot, row.insp_date, row.report_state, row.report_number)
+    }
+  } catch (err) {
+    console.warn('Could not read report numbers from the VIN index:', err)
+  }
+  return hits
 }
 
 /** Fold a searched date into a newest-N history when that event sits outside the window. */
@@ -2524,44 +2674,22 @@ async function searchCarriersInner(
   const digits = q.replace(/\D/g, '')
   const compact = q.replace(/\s+/g, '').toUpperCase()
 
-  // Inspection keys, only on the open search. A 10-character report number is the
-  // state report on the unit index (rbkj-cgst). An 8-digit inspection id is the
-  // federal key on the live inspection file (fx4q-ay7w); the shipped history does
-  // not store it. Both are tried before a pure number is read as a USDOT, because
-  // parseInt would drop the leading zeros on a report number and look up a
-  // different carrier. A typed USDOT or MC field keeps the number path below.
+  // Inspection keys, only on the open search. A 10-character report number is
+  // report_no on the inspection history, then report_number on the unit index.
+  // An 8-digit inspection id is inspection_id on that same history. Both are
+  // tried before a pure number is read as a USDOT, because parseInt would drop
+  // the leading zeros on a report number and look up a different carrier.
+  // A typed USDOT or MC field keeps the number path below.
   const isReportKey = /^[A-Z0-9]{10}$/.test(compact) && /\d/.test(compact)
   const isInspectionKey = /^\d{8}$/.test(compact)
   if (searchField === 'all' && (isReportKey || isInspectionKey)) {
     try {
       if (isReportKey) {
-        const idxUrl = await resolveDataSource(db, 'vin_plate_index.parquet').catch(() => null)
-        if (idxUrl) {
-          const key = compact.replace(/'/g, "''")
-          const source = idxUrl.replace(/'/g, "''")
-          const idxRes = await conn.query(
-            `SELECT DISTINCT dot, upper(trim(CAST(report_state AS VARCHAR))) AS report_state, CAST(insp_date AS VARCHAR) AS insp_date, upper(trim(CAST(report_number AS VARCHAR))) AS report_number FROM '${source}' WHERE upper(trim(report_number)) = '${key}' AND dot IS NOT NULL`
-          )
-          const idxRows = idxRes.toArray() as Array<{ dot: unknown; report_state: unknown; insp_date: unknown; report_number: unknown }>
-          const hits: InspectionSearchHit[] = []
-          for (const row of idxRows) {
-            const dot = Number(row.dot)
-            if (!Number.isSafeInteger(dot) || dot <= 0) continue
-            hits.push({
-              query: compact,
-              kind: 'report_number',
-              dot,
-              date: inspectionDateToYmd(String(row.insp_date || '')),
-              state: String(row.report_state || '').trim().toUpperCase(),
-              reportNumber: String(row.report_number || compact).trim().toUpperCase(),
-              inspectionId: null
-            })
-          }
-          rememberInspectionHits(compact, hits)
-          const dots = hits.map(hit => hit.dot)
-          const rows = await carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort)
-          if (rows.length > 0) return rows
-        }
+        const hits = await lookupReportNumber(db, conn, compact)
+        rememberInspectionHits(compact, hits)
+        const dots = [...new Set(hits.map(hit => hit.dot))]
+        const rows = await carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort)
+        if (rows.length > 0) return rows
         // The token is a report number. Do not continue into the USDOT cast.
         return []
       }
@@ -2571,7 +2699,7 @@ async function searchCarriersInner(
         if (rows.length > 0) return rows
       }
     } catch {
-      // Index missing or the live file unreachable: a report number still must
+      // Index missing or the history file unreachable: a report number still must
       // not be re-read as a shorter USDOT. An inspection id may fall through.
       if (isReportKey) return []
     }
@@ -2623,13 +2751,13 @@ async function searchCarriersInner(
         }
         // An exact DOT or MC that is absent from the active/pending snapshot.
         // Name search never reaches this branch. Inactive registrations stay out of it.
-        // A predicate stays on the snapshot. The live census row does not carry it.
+        // A predicate stays on the snapshot. The inactive census row does not carry it.
         if (!hasBrowseFilters(filters) && (isPureNumber || isMcNumber || searchField === 'dot' || searchField === 'mc')) {
           try {
             const live = await lookupMissedRegistration(num, isMcNumber || searchField === 'mc')
             if (live) return [live]
           } catch {
-            // The live census is a fallback. A network miss continues the prefix search.
+            // The inactive file is a fallback. A missing file continues the prefix search.
           }
         }
         // If exact key match not found (e.g. typing prefix like 534...), continue to standard prefix search

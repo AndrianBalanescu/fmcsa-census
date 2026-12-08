@@ -415,7 +415,7 @@ const contactTitle = computed(() => {
   --ec-num-size: 15px;
   --ec-num-track: 0.05em;
   --ec-dot-letter: 9px;
-  --ec-mc-letter: 13px;
+  --ec-mc-letter: 12px;
   display: inline-flex !important;
   flex-direction: row !important;
   align-items: center !important;
@@ -441,7 +441,7 @@ const contactTitle = computed(() => {
   --ec-plate-h: 22px;
   --ec-num-size: 14.5px;
   --ec-dot-letter: 8.5px;
-  --ec-mc-letter: 12px;
+  --ec-mc-letter: 11px;
 }
 
 /* Vertical post. Letters fill it; the plate sits shorter, centered. */
@@ -500,7 +500,7 @@ const contactTitle = computed(() => {
     --ec-num-size: 16px;
     --ec-num-track: 0.06em;
     --ec-dot-letter: 10px;
-    --ec-mc-letter: 14.5px;
+    --ec-mc-letter: 13.5px;
   }
   .ec-num-badge.ec-compact {
     --ec-tab-h: 30px;
@@ -508,7 +508,7 @@ const contactTitle = computed(() => {
     --ec-num-size: 15.5px;
     --ec-num-track: 0.055em;
     --ec-dot-letter: 9.5px;
-    --ec-mc-letter: 13.5px;
+    --ec-mc-letter: 12.5px;
   }
   .ec-num-val {
     padding: 0 7px !important;
@@ -522,7 +522,7 @@ const contactTitle = computed(() => {
     --ec-num-size: 13.5px;
     --ec-num-track: 0.03em;
     --ec-dot-letter: 8px;
-    --ec-mc-letter: 11px;
+    --ec-mc-letter: 10px;
   }
   .ec-vlabel {
     padding: 1px 2px !important;

@@ -51,6 +51,14 @@ The seven required browser Parquets are:
 - `broker_bonds.parquet`
 - `vin_plate_index.parquet`
 
+Companion files are published when the harvest wrote them. They are not in the seven range probes and they are not in the offline download. A browser range-reads one USDOT:
+
+- `violations.parquet` and `violation_codes.json` from `8mt8-2mdr`
+- `authority_history.parquet` from `9mw4-x3tu`
+- `roadside_units.parquet` from the roadside CSV
+- `insurance_filings.parquet` from the insurance CSV
+- `inactive_census.parquet` from status I rows of the census CSV
+
 `meta.json` must give matching `sha256` and `bytes` entries for all seven.
 Companions are `change-feed-meta.json`, `inspection_analytics.json`,
 `market_weeks.json`, `market_snapshots.json` (written when the history and safety files are present; an older release may omit them),

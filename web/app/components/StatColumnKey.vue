@@ -13,8 +13,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <span class="omc-counts" aria-label="Stat columns" :style="width ? { width: `${width}px` } : undefined">
-    <button type="button" class="omc-k omc-n-trucks" title="Power units on the MCS-150 filing, including tractors, straight trucks, and buses." @click="emit('sort', 'fleet')"><StatGlyph kind="truck" /><span class="omc-fig">Fleet<span v-if="sortColumn === 'fleet'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></span></button>
+  <span class="omc-counts" aria-label="Stat columns" :style="width ? { width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` } : undefined">
+    <button type="button" class="omc-k omc-n-trucks" title="Power units on the MCS-150 filing, including tractors, straight trucks, and buses. The seen-VIN row sits so its inspection mark lines up with the inspection column. The count is left of that row's fleet mark. The percent of the filing is right of its inspection mark. Under the filing is a muted red. Over it is a muted green. It is not a safety rating. The trailer row under CDL is distinct trailer VINs seen on roadside rows. It is a count, not a filed number." @click="emit('sort', 'fleet')"><StatGlyph kind="truck" /><span class="omc-fig">Fleet<span v-if="sortColumn === 'fleet'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></span></button>
     <button type="button" class="omc-k omc-n-vinsp" title="Sort by all 24-month inspections. This column is vehicle inspections, levels 1, 2, 5, and 6." @click="emit('sort', 'safety')"><StatGlyph kind="insp" /><span class="omc-fig">Insp<span v-if="sortColumn === 'safety'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></span></button>
     <button type="button" class="omc-k omc-n-drivers" @click="emit('sort', 'drivers')"><StatGlyph kind="driver" /><span class="omc-fig">Drivers<span v-if="sortColumn === 'drivers'"> {{ sortDirection === 'asc' ? '↑' : '↓' }}</span></span></button>
     <span class="omc-k omc-n-dinsp" title="Driver inspections, levels 1, 2, 3, and 6."><StatGlyph kind="insp" /><span class="omc-fig">Insp</span></span>

@@ -49,6 +49,10 @@ SOURCES = {
     "roadside_units": "https://data.transportation.gov/api/views/rbkj-cgst/rows.csv?accessType=DOWNLOAD",
     # Motus active/pending insurance policies, not the retired pre-Motus Insur file.
     "insurance": "https://data.transportation.gov/api/views/c5y8-a4uz/rows.csv?accessType=DOWNLOAD",
+    # SMS citation text. One row per FMCSR citation. Not one of the seven search files.
+    "violations": "https://data.transportation.gov/api/views/8mt8-2mdr/rows.csv?accessType=DOWNLOAD",
+    # AuthHist. The profile keeps one authority row; this file keeps the served-date history.
+    "authority_history": "https://data.transportation.gov/api/views/9mw4-x3tu/rows.csv?accessType=DOWNLOAD",
 }
 
 SOURCE_IDS = {
@@ -60,6 +64,8 @@ SOURCE_IDS = {
     "revocations": "wb4f-neki",
     "roadside_units": "rbkj-cgst",
     "insurance": "c5y8-a4uz",
+    "violations": "8mt8-2mdr",
+    "authority_history": "9mw4-x3tu",
 }
 
 SOURCE_PATHS = {
@@ -71,12 +77,25 @@ SOURCE_PATHS = {
     "revocations": os.path.join(RAW_DIR, "revocations.csv"),
     "roadside_units": os.path.join(RAW_DIR, "roadside_units.csv"),
     "insurance": os.path.join(RAW_DIR, "insurance.csv"),
+    "violations": os.path.join(RAW_DIR, "violations.csv"),
+    "authority_history": os.path.join(RAW_DIR, "authority_history.csv"),
 }
 
 DATASET_FILES = (
     "carriers_details.parquet", "safety.parquet", "changes.parquet",
     "inspections_history.parquet", "carrier_shippers.parquet",
     "broker_bonds.parquet", "vin_plate_index.parquet",
+)
+# On-demand companions. A browser range-reads one USDOT. They are not in the
+# seven-file offline download and they are not required for an older generation.
+COMPANION_FILES = (
+    "violations.parquet",
+    "authority_history.parquet",
+    "roadside_units.parquet",
+    "insurance_filings.parquet",
+    "inactive_census.parquet",
+    "violation_codes.json",
+    "trailer_seen.parquet",
 )
 
 
@@ -357,6 +376,7 @@ def build_inspection_supplementary(con, insp_csv, out_dir):
             try_strptime(nullif(trim(insp_end_time), ''), '%H%M')::TIME end_time,
             try_cast(nullif(trim(gross_comb_veh_wt), '') AS INTEGER) gcvw,
             nullif(trim(report_number), '') report_no,
+            nullif(trim(inspection_id), '') inspection_id,
             nullif(upper(regexp_replace(trim(shipper_name), '\\s+', ' ', 'g')), '') shipper
         FROM read_csv('{_sql_string(insp_csv)}', header=true, all_varchar=true)
         WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
@@ -367,9 +387,9 @@ def build_inspection_supplementary(con, insp_csv, out_dir):
             CASE WHEN start_time IS NOT NULL AND end_time IS NOT NULL
                        AND end_time >= start_time
                  THEN date_diff('minute', start_time, end_time)
-                 ELSE NULL END::INTEGER dur_min, gcvw, report_no, shipper
+                 ELSE NULL END::INTEGER dur_min, gcvw, report_no, inspection_id, shipper
             FROM supplementary_inspections
-            ORDER BY dot, date DESC, st, lvl, fac, loc, viol, oos, d_oos, v_oos, dur_min, gcvw, report_no, shipper
+            ORDER BY dot, date DESC, st, lvl, fac, loc, viol, oos, d_oos, v_oos, dur_min, gcvw, report_no, inspection_id, shipper
         """, os.path.join(out_dir, 'inspections_history.parquet'))
         # Explicit missing-value tokens observed in the federal shipper field;
         # no fuzzy corporate-name merging or guessed entity resolution.
@@ -408,9 +428,217 @@ def build_broker_bonds(con, insurance_csv, out_parquet):
     """, out_parquet)
 
 
+def _federal_ymd(column):
+    """DD-MON-YY text to YYYYMMDD. The year is 20xx, the same reading as the docket. Unparseable values stay NULL."""
+    col = f"upper(trim({column}))"
+    month = f"substr({col}, 4, 3)"
+    return f"""CASE WHEN regexp_matches({col}, '^[0-9]{{2}}-[A-Z]{{3}}-[0-9]{{2}}$')
+        THEN try_cast('20' || substr({col}, 8, 2) || CASE {month}
+            WHEN 'JAN' THEN '01' WHEN 'FEB' THEN '02' WHEN 'MAR' THEN '03'
+            WHEN 'APR' THEN '04' WHEN 'MAY' THEN '05' WHEN 'JUN' THEN '06'
+            WHEN 'JUL' THEN '07' WHEN 'AUG' THEN '08' WHEN 'SEP' THEN '09'
+            WHEN 'OCT' THEN '10' WHEN 'NOV' THEN '11' WHEN 'DEC' THEN '12'
+            ELSE NULL END || substr({col}, 1, 2) AS INTEGER)
+        ELSE NULL END"""
+
+
+def build_violations(con, csv_path, out_parquet, out_json, updated):
+    """Citation rows for one USDOT, plus a code census small enough to load once."""
+    if not (csv_path and os.path.exists(csv_path)):
+        raise FileNotFoundError(f"violations CSV missing: {csv_path}")
+    print("\n--- Building violations.parquet ---")
+    t0 = time.time()
+    ymd = _federal_ymd("insp_date")
+    _copy_supplementary(con, f"""SELECT
+        try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
+        nullif(trim(unique_id), '') unique_id,
+        nullif(trim(insp_date), '') insp_date,
+        {ymd} ymd,
+        nullif(upper(trim(viol_code)), '') viol_code,
+        nullif(trim(basic_desc), '') basic_desc,
+        nullif(trim(group_desc), '') group_desc,
+        nullif(trim(section_desc), '') section_desc,
+        lower(trim(coalesce(oos_indicator, ''))) = 'true' oos,
+        try_cast(nullif(trim(severity_weight), '') AS DOUBLE) severity_weight
+        FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
+        WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
+        ORDER BY dot, ymd DESC, viol_code, unique_id
+    """, out_parquet)
+    codes = con.execute(f"""
+        SELECT viol_code, any_value(basic_desc) basic_desc,
+            count(*)::BIGINT cites, count(DISTINCT dot)::BIGINT carriers
+        FROM read_parquet('{_sql_string(out_parquet)}')
+        WHERE viol_code IS NOT NULL AND viol_code <> ''
+        GROUP BY viol_code
+        ORDER BY cites DESC, viol_code
+    """).fetchall()
+    census = con.execute(f"""
+        SELECT count(*)::BIGINT,
+            count(DISTINCT dot)::BIGINT,
+            count(DISTINCT viol_code)::BIGINT
+        FROM read_parquet('{_sql_string(out_parquet)}')
+    """).fetchone()
+    payload = {
+        "rows": int(census[0]),
+        "carriers": int(census[1]),
+        "codes": int(census[2]),
+        "updated": updated,
+        "items": [
+            {
+                "violCode": code,
+                "basicDesc": desc or "",
+                "cites": int(cites),
+                "carriers": int(carriers),
+            }
+            for code, desc, cites, carriers in codes
+            if code
+        ],
+    }
+    temporary = out_json + ".part"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, separators=(",", ":"))
+    os.replace(temporary, out_json)
+    print(f"  wrote {payload['rows']:,} citation rows and {len(payload['items']):,} codes in {time.time() - t0:.1f}s")
+
+
+def build_authority_history(con, csv_path, out_parquet):
+    """AuthHist rows, one file, ordered so a USDOT read takes the newest served dates."""
+    if not (csv_path and os.path.exists(csv_path)):
+        raise FileNotFoundError(f"authority history CSV missing: {csv_path}")
+    print("\n--- Building authority_history.parquet ---")
+    t0 = time.time()
+    _copy_supplementary(con, f"""SELECT
+        try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
+        nullif(trim(docket_number), '') docket,
+        nullif(trim(mod_col_1), '') authority,
+        nullif(trim(original_action_desc), '') action,
+        nullif(trim(orig_served_date), '') served,
+        coalesce(
+            try_strptime(nullif(trim(orig_served_date), ''), '%Y%m%d'),
+            try_strptime(nullif(trim(orig_served_date), ''), '%m/%d/%Y'),
+            try_strptime(nullif(trim(orig_served_date), ''), '%Y-%m-%d')
+        )::DATE served_on,
+        nullif(trim(disp_action_desc), '') disposition,
+        nullif(trim(disp_served_date), '') disposition_served
+        FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
+        WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
+        ORDER BY dot, served_on DESC NULLS LAST, docket, action
+    """, out_parquet)
+    print(f"  authority history in {time.time() - t0:.1f}s")
+
+
+def build_roadside_units(con, csv_path, out_parquet):
+    """Unit rows the VIN index does not keep: make, trailer, and the OOS counts on that stop."""
+    if not (csv_path and os.path.exists(csv_path)):
+        raise FileNotFoundError(f"roadside units CSV missing: {csv_path}")
+    print("\n--- Building roadside_units.parquet ---")
+    t0 = time.time()
+    ymd = _federal_ymd("insp_date")
+    _copy_supplementary(con, f"""SELECT
+        try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
+        nullif(trim(unit_make), '') unit_make,
+        nullif(trim(vin), '') vin,
+        nullif(trim(unit_license), '') unit_license,
+        nullif(trim(unit_license_state), '') unit_license_state,
+        nullif(trim(report_state), '') report_state,
+        nullif(trim(report_number), '') report_number,
+        nullif(trim(insp_date), '') insp_date,
+        {ymd} ymd,
+        nullif(trim(unit_make2), '') unit_make2,
+        nullif(trim(vin2), '') vin2,
+        try_cast(nullif(trim(vehicle_oos_total), '') AS INTEGER) vehicle_oos_total,
+        try_cast(nullif(trim(driver_oos_total), '') AS INTEGER) driver_oos_total,
+        try_cast(nullif(trim(basic_viol), '') AS INTEGER) basic_viol,
+        try_cast(nullif(trim(unsafe_viol), '') AS INTEGER) unsafe_viol,
+        try_cast(nullif(trim(fatigued_viol), '') AS INTEGER) fatigued_viol,
+        try_cast(nullif(trim(dr_fitness_viol), '') AS INTEGER) dr_fitness_viol,
+        try_cast(nullif(trim(subt_alcohol_viol), '') AS INTEGER) subt_alcohol_viol,
+        try_cast(nullif(trim(vh_maint_viol), '') AS INTEGER) vh_maint_viol,
+        try_cast(nullif(trim(hm_viol), '') AS INTEGER) hm_viol
+        FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
+        WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
+        ORDER BY dot, ymd DESC, report_number, vin
+    """, out_parquet)
+    print(f"  roadside units in {time.time() - t0:.1f}s")
+
+
+def build_insurance_filings(con, csv_path, out_parquet):
+    """Every Motus form row. broker_bonds.parquet still keeps only BMC-84 and BMC-85."""
+    if not (csv_path and os.path.exists(csv_path)):
+        raise FileNotFoundError(f"insurance CSV missing: {csv_path}")
+    print("\n--- Building insurance_filings.parquet ---")
+    t0 = time.time()
+    _copy_supplementary(con, f"""SELECT
+        try_cast(nullif(trim(usdot_number), '') AS UINTEGER) dot,
+        nullif(trim(docket_number), '') docket,
+        nullif(trim(ins_form_code), '') form_code,
+        nullif(trim(ins_type_code), '') type_code,
+        nullif(trim(ins_class_code), '') class_code,
+        nullif(trim(insurance_company_name), '') company,
+        nullif(trim(policy_no), '') policy_no,
+        nullif(trim(effective_date), '') effective_date,
+        nullif(trim(max_cov_amount), '') max_cov_amount,
+        nullif(trim(underl_lim_amount), '') underl_lim_amount,
+        nullif(trim(trans_date), '') trans_date
+        FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
+        WHERE try_cast(nullif(trim(usdot_number), '') AS UINTEGER) > 0
+        ORDER BY dot, effective_date DESC, docket, form_code, policy_no
+    """, out_parquet)
+    print(f"  insurance filings in {time.time() - t0:.1f}s")
+
+
+def build_inactive_census(con, csv_path, out_parquet):
+    """Status I identity rows. Name search stays on active and pending."""
+    if not (csv_path and os.path.exists(csv_path)):
+        raise FileNotFoundError(f"census CSV missing: {csv_path}")
+    print("\n--- Building inactive_census.parquet ---")
+    t0 = time.time()
+    _copy_supplementary(con, f"""SELECT
+        try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
+        CASE WHEN nullif(trim(docket1prefix), '') = 'MC'
+            THEN try_cast(nullif(trim(docket1), '') AS UINTEGER) ELSE NULL END mc,
+        nullif(trim(status_code), '') status,
+        nullif(trim(legal_name), '') legal_name,
+        nullif(trim(dba_name), '') dba_name,
+        nullif(trim(phy_street), '') phy_street,
+        nullif(trim(phy_city), '') phy_city,
+        nullif(trim(phy_state), '') phy_state,
+        nullif(trim(phy_zip), '') phy_zip,
+        nullif(trim(phy_country), '') phy_country,
+        nullif(trim(phone), '') phone,
+        nullif(trim(email_address), '') email_address,
+        nullif(trim(company_officer_1), '') company_officer_1,
+        nullif(trim(company_officer_2), '') company_officer_2,
+        nullif(trim(power_units), '') power_units,
+        nullif(trim(truck_units), '') truck_units,
+        nullif(trim(bus_units), '') bus_units,
+        nullif(trim(carship), '') carship,
+        nullif(trim(business_org_desc), '') business_org_desc,
+        nullif(trim(total_drivers), '') total_drivers,
+        nullif(trim(total_cdl), '') total_cdl,
+        nullif(trim(total_intrastate_drivers), '') total_intrastate_drivers,
+        nullif(trim(mcs150_date), '') mcs150_date,
+        nullif(trim(add_date), '') add_date,
+        nullif(trim(mcs150_mileage), '') mcs150_mileage,
+        nullif(trim(mcs150_mileage_year), '') mcs150_mileage_year,
+        nullif(trim(carrier_operation), '') carrier_operation,
+        nullif(trim(safety_rating), '') safety_rating,
+        nullif(trim(safety_rating_date), '') safety_rating_date,
+        nullif(trim(review_date), '') review_date,
+        nullif(trim(review_type), '') review_type,
+        nullif(trim(hm_ind), '') hm_ind,
+        nullif(trim(crgo_genfreight), '') crgo_genfreight
+        FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
+        WHERE nullif(trim(status_code), '') = 'I'
+            AND try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
+        ORDER BY dot
+    """, out_parquet)
+    print(f"  inactive census in {time.time() - t0:.1f}s")
+
+
 def _supplementary_schema_stale(con, out_dir):
     required = {
-        'inspections_history': {'dot', 'st', 'date', 'lvl', 'fac', 'loc', 'viol', 'oos', 'd_oos', 'v_oos', 'dur_min', 'gcvw', 'report_no', 'shipper'},
+        'inspections_history': {'dot', 'st', 'date', 'lvl', 'fac', 'loc', 'viol', 'oos', 'd_oos', 'v_oos', 'dur_min', 'gcvw', 'report_no', 'inspection_id', 'shipper'},
         'carrier_shippers': {'dot', 'shipper', 'loads', 'last_date'},
         'broker_bonds': {'dot', 'docket', 'form_code', 'surety_company', 'policy_no', 'effective_date', 'cancel_date'},
     }
@@ -1093,6 +1321,60 @@ def build_vin_plate_index(con, rbkj_csv, out_parquet):
     print(f"  wrote {rows:,} VIN/plate rows in {time.time() - t0:.1f}s")
 
 
+def build_trailer_seen(con, rbkj_csv, out_parquet):
+    """Distinct trailer VINs seen on a USDOT, and how many of those VINs also appear on another USDOT.
+
+    A trailer is a 17-character VIN whose recorded unit type says trailer or chassis.
+    Unit 2 is the usual hitch. Unit 1 counts only when the officer recorded that type there.
+    A second power unit in vin2 does not count. There is no filed trailer count to subtract.
+    """
+    print("\n--- Building trailer_seen.parquet (distinct trailer VINs by DOT) ---")
+    t0 = time.time()
+    if not (rbkj_csv and os.path.exists(rbkj_csv)):
+        print("  roadside units CSV missing; skipping trailer counts.")
+        return
+    con.execute(f"""
+        COPY (
+            WITH units AS (
+                SELECT
+                    try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot,
+                    upper(regexp_replace(coalesce(vin, ''), '\\s', '', 'g')) AS vin1,
+                    upper(trim(coalesce(unit_type_desc, ''))) AS type1,
+                    upper(regexp_replace(coalesce(vin2, ''), '\\s', '', 'g')) AS vin2,
+                    upper(trim(coalesce(unit_type_desc2, ''))) AS type2
+                FROM read_csv('{_sql_string(rbkj_csv)}', all_varchar=true, header=true)
+            ),
+            pairs AS (
+                SELECT DISTINCT dot, vin1 AS vin_norm
+                FROM units
+                WHERE dot > 0 AND length(vin1) = 17
+                  AND (type1 LIKE '%TRAILER%' OR type1 = 'INTERMODAL CHASSIS')
+                UNION
+                SELECT DISTINCT dot, vin2 AS vin_norm
+                FROM units
+                WHERE dot > 0 AND length(vin2) = 17
+                  AND (type2 LIKE '%TRAILER%' OR type2 = 'INTERMODAL CHASSIS')
+            ),
+            multi AS (
+                SELECT vin_norm
+                FROM pairs
+                GROUP BY vin_norm
+                HAVING count(DISTINCT dot) > 1
+            )
+            SELECT
+                p.dot,
+                count(*)::UINTEGER AS trailers,
+                count(m.vin_norm)::UINTEGER AS shared
+            FROM pairs p
+            LEFT JOIN multi m USING (vin_norm)
+            GROUP BY p.dot
+            ORDER BY p.dot
+        ) TO '{_sql_string(out_parquet)}' (FORMAT PARQUET, COMPRESSION ZSTD)
+    """)
+    rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]
+    print(f"  wrote {rows:,} trailer-count rows in {time.time() - t0:.1f}s")
+
+
 def publish_market_pulse(out_dir):
     """Write the weekly outcome file and append this snapshot's pooled row."""
     try:
@@ -1132,6 +1414,26 @@ def write_dataset_meta(out_dir, source_versions=None):
         sizes[key] = os.path.getsize(path)
         row_counts[key] = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(path)}')").fetchone()[0]
 
+    for filename in COMPANION_FILES:
+        path = os.path.join(out_dir, filename)
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            continue
+        key = filename[:-len(".parquet")] if filename.endswith(".parquet") else filename[:-len(".json")]
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+        sha256[key] = digest.hexdigest()
+        sizes[key] = os.path.getsize(path)
+        if filename.endswith(".parquet"):
+            row_counts[key] = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(path)}')").fetchone()[0]
+        elif filename == "violation_codes.json":
+            with open(path, encoding="utf-8") as handle:
+                book = json.load(handle)
+            codes = book.get("codes")
+            if isinstance(codes, int) and codes >= 0:
+                row_counts[key] = codes
+
     # Coverage figures the UI must not hardcode. RateConGate carried
     # "1,706,307 of 2,244,301" and "537,994" as literals; both stopped
     # reproducing the moment the pipeline refreshed, which is exactly the
@@ -1160,6 +1462,18 @@ def write_dataset_meta(out_dir, source_versions=None):
             "no_email": total - with_email,
             "unique_addresses": unique_addresses,
         }
+    census_status = None
+    census_csv = SOURCE_PATHS["census"]
+    if os.path.isfile(census_csv):
+        counted = con.execute(f"""
+            SELECT nullif(trim(status_code), '') status, count(*)::BIGINT n
+            FROM read_csv('{_sql_string(census_csv)}', header=true, all_varchar=true)
+            WHERE nullif(trim(status_code), '') IN ('A', 'P', 'I')
+            GROUP BY 1
+        """).fetchall()
+        counts = {status: int(n) for status, n in counted if status in ("A", "P", "I")}
+        if all(code in counts for code in ("A", "P", "I")):
+            census_status = {"A": counts["A"], "P": counts["P"], "I": counts["I"]}
     con.close()
 
     # The combined stats.json was dropped 2026-10-27 (13.4 MB duplicating the
@@ -1184,7 +1498,8 @@ def write_dataset_meta(out_dir, source_versions=None):
         "row_counts": row_counts,
         "bytes": sizes,
         "derived_fields": derived_schema,
-        "email_coverage": email_coverage
+        "email_coverage": email_coverage,
+        "census_status": census_status,
     }
     if source_versions:
         meta["sources"] = {
@@ -1275,10 +1590,12 @@ def main():
             # insights-only repair must not exit with supplementary files absent.
             missing_outputs = [name for name in DATASET_FILES
                                if not os.path.exists(os.path.join(OUT_DIR, name))]
+            missing_companions = [name for name in COMPANION_FILES
+                                  if not os.path.isfile(os.path.join(OUT_DIR, name))]
             with duckdb.connect() as chk_con:
                 supplementary_stale = _supplementary_schema_stale(chk_con, OUT_DIR)
-            if missing_outputs or supplementary_stale:
-                print(f"  [freshness] Missing outputs {missing_outputs} or stale supplementary schema; rebuilding.")
+            if missing_outputs or missing_companions or supplementary_stale:
+                print(f"  [freshness] Missing outputs {missing_outputs} companions {missing_companions} or stale supplementary schema; rebuilding.")
                 schema_stale = True
 
             if schema_stale:
@@ -1333,9 +1650,25 @@ def main():
         build_safety_24mo(con, crash_csv, insp_csv, os.path.join(OUT_DIR, "safety.parquet"))
 
     build_vin_plate_index(con, SOURCE_PATHS["roadside_units"], os.path.join(OUT_DIR, "vin_plate_index.parquet"))
+    build_trailer_seen(con, SOURCE_PATHS["roadside_units"], os.path.join(OUT_DIR, "trailer_seen.parquet"))
+    build_roadside_units(con, SOURCE_PATHS["roadside_units"], os.path.join(OUT_DIR, "roadside_units.parquet"))
 
     build_inspection_supplementary(con, insp_csv, OUT_DIR)
     build_broker_bonds(con, SOURCE_PATHS["insurance"], os.path.join(OUT_DIR, "broker_bonds.parquet"))
+    build_insurance_filings(con, SOURCE_PATHS["insurance"], os.path.join(OUT_DIR, "insurance_filings.parquet"))
+    build_inactive_census(con, census_csv, os.path.join(OUT_DIR, "inactive_census.parquet"))
+    violation_updated = ""
+    violation_version = source_versions.get("violations") if isinstance(source_versions, dict) else None
+    if isinstance(violation_version, (int, float)) and violation_version > 0:
+        violation_updated = datetime.fromtimestamp(violation_version, timezone.utc).strftime("%Y-%m-%d")
+    build_violations(
+        con,
+        SOURCE_PATHS["violations"],
+        os.path.join(OUT_DIR, "violations.parquet"),
+        os.path.join(OUT_DIR, "violation_codes.json"),
+        violation_updated,
+    )
+    build_authority_history(con, SOURCE_PATHS["authority_history"], os.path.join(OUT_DIR, "authority_history.parquet"))
 
     generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR, con=con)
 

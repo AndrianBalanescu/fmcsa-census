@@ -6,7 +6,7 @@ import { useDatasetSync } from '~/composables/useDatasetSync'
 
 // EIA weekly diesel on a price/time grid. Inspection cards live on the empty desk.
 
-const { nationalAverage, monthlyAverages, recentWeeks, regions, releaseDate } = useFuelPrice()
+const { nationalAverage, monthlyAverages, recentWeeks, regions, releaseDate, fuelHistory } = useFuelPrice()
 
 /** Same producer literals as the safety file. Not a current national benchmark. */
 const OOS_THEN = [
@@ -39,7 +39,7 @@ const oosRows = computed(() => OOS_THEN.map(item => {
 
 const oosReady = computed(() => oosRows.value.some(row => row.now != null))
 
-const oosTitle = '2009–2010 file literals versus this snapshot’s pooled out-of-service rates. A plus is a higher share put out of service. Hazmat is its own inspection kind, not the driver rate. Crash counts have no 2009 counterpart in this strip.'
+const oosTitle = '2009–2010 file literals versus this snapshot’s pooled out-of-service rates. The strip is titled 2010 vs the snapshot year. A plus is a higher share put out of service. Hazmat is its own inspection kind, not the driver rate. Crash counts have no 2009–2010 counterpart in this strip.'
 
 function oosNow(value: number | null): string {
   return value == null || Number.isNaN(value) ? '—' : `${value.toFixed(1)}%`
@@ -96,8 +96,32 @@ const candles = computed<Candle[]>(() => {
   })
 })
 
+/** Week-weighted mean of the EIA monthly averages for one calendar year. */
+function weekWeighted(year: string): number | null {
+  const months = monthlyAverages.value.filter(month => month.month.startsWith(`${year}-`))
+  const weeks = months.reduce((sum, month) => sum + month.weeks, 0)
+  if (!weeks) return null
+  return months.reduce((sum, month) => sum + month.avg_price * month.weeks, 0) / weeks
+}
+
+/** Full calendar year before the latest candle. The chart draws this as a flat line. */
+const priorYear = computed(() => {
+  const last = candles.value.at(-1)
+  if (!last) return null
+  const yearNum = Number(last.label.slice(0, 4))
+  if (!Number.isFinite(yearNum)) return null
+  const year = String(yearNum - 1)
+  const avg = weekWeighted(year)
+  if (avg == null) return null
+  return { year, price: avg }
+})
+
+/** 2010 starter, same weighting. Printed beside the price shown, not drawn on the recent scale. */
+const dieselThen = computed(() => weekWeighted('2010'))
+
 const axis = computed(() => {
   const prices = candles.value.map(c => c.price)
+  if (priorYear.value) prices.push(priorYear.value.price)
   if (!prices.length) return { floor: 0, ceil: 1, ticks: [] as number[] }
   const low = Math.min(...prices)
   const high = Math.max(...prices)
@@ -164,6 +188,30 @@ function yBottom(value: number): string {
   return `${Math.max(0, Math.min(100, t * 100))}%`
 }
 
+function provenance(): string {
+  const history = fuelHistory.value
+  return history?.source && history.series ? `${history.source}. ${history.series}. ` : ''
+}
+
+const priorYearTitle = computed(() => {
+  const line = priorYear.value
+  if (!line) return undefined
+  return `${provenance()}Dashed line: week-weighted average of monthly on-highway diesel readings for ${line.year}, ${money(line.price)} per gallon.`
+})
+
+const dieselThenTitle = computed(() => {
+  const then = dieselThen.value
+  if (then == null) return undefined
+  return `${provenance()}Week-weighted average of monthly on-highway diesel readings for 2010 is ${money(then)}. The figure after the arrow is the price shown.`
+})
+
+const chartLabel = computed(() => {
+  const base = candles.value.some(c => c.exact) ? 'EIA diesel prices by week' : 'EIA diesel prices by month'
+  const line = priorYear.value
+  if (!line) return base
+  return `${base}. Dashed line is the ${line.year} week-weighted average, ${money(line.price)} per gallon.`
+})
+
 function tip(c: Candle): string {
   const kind = c.exact ? 'EIA weekly on-highway diesel' : 'EIA monthly mean of the weekly series'
   return `${c.label} · ${money(c.price)}/gal · ${kind}. ${c.detail}.`
@@ -209,7 +257,7 @@ function clearTip() {
 <template>
   <div v-if="price != null" class="fuel-strip" @mouseleave="clearTip">
     <aside v-if="oosReady" class="oos-then" :title="oosTitle">
-      <span class="oos-title">2009 vs {{ snapshotYear ?? 'snapshot' }}</span>
+      <span class="oos-title">2010 vs {{ snapshotYear ?? 'snapshot' }}</span>
       <ul>
         <li v-for="row in oosRows" :key="row.key">
           <em>{{ row.label }}</em>
@@ -223,6 +271,12 @@ function clearTip() {
       <b>{{ money(price) }}</b>
       <small>/gal</small>
       <em v-if="shown">{{ shown.label }}</em>
+      <small
+        v-if="dieselThen != null && price != null"
+        class="fuel-then"
+        :class="{ up: price > dieselThen, down: price < dieselThen }"
+        :title="dieselThenTitle"
+      >2010 {{ money(dieselThen) }} → {{ money(price) }}</small>
     </NuxtLink>
 
     <div v-if="regionRows.length" class="fuel-regions" aria-label="EIA diesel regions">
@@ -236,7 +290,7 @@ function clearTip() {
       <small v-if="releaseDate">{{ releaseDate }}</small>
     </div>
 
-    <div v-if="candles.length" class="fuel-field">
+    <div v-if="candles.length" class="fuel-field" :title="priorYearTitle">
       <div class="fuel-y" aria-hidden="true">
         <span v-for="tick in axis.ticks" :key="tick" :style="{ bottom: yBottom(tick) }">{{ axisMoney(tick) }}</span>
       </div>
@@ -245,7 +299,14 @@ function clearTip() {
           <i v-for="tick in axis.ticks" :key="`h-${tick}`" class="h" :style="{ bottom: yBottom(tick) }" />
           <i v-for="tick in xTicks" :key="`v-${tick.key}`" class="v" :class="tick.place" :style="{ left: tick.left }" />
         </div>
-        <div class="fuel-candles" role="list" aria-label="EIA diesel prices by week">
+        <div
+          v-if="priorYear"
+          class="fuel-const"
+          :style="{ bottom: yBottom(priorYear.price) }"
+        >
+          <span>{{ priorYear.year }} avg {{ money(priorYear.price) }}</span>
+        </div>
+        <div class="fuel-candles" role="list" :aria-label="chartLabel">
           <button
             v-for="c in candles"
             :key="c.key"
@@ -328,6 +389,9 @@ function clearTip() {
 .fuel-now span :deep(.fuel-glyph) { width: 22px; height: 22px; }
 .fuel-now b { font-size: 22px; font-weight: 720; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .fuel-now small, .fuel-now em { font-style: normal; font-size: 11px; color: var(--omc-muted, #526777); font-variant-numeric: tabular-nums; }
+.fuel-then { display: block; margin-top: 3px; font-weight: 720; }
+.fuel-then.up { color: #c47b32; }
+.fuel-then.down { color: #008938; }
 .fuel-field {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
@@ -350,6 +414,27 @@ function clearTip() {
   grid-row: 1;
   border-left: 1px solid #d5e0e6;
   border-bottom: 1px solid #d5e0e6;
+}
+.fuel-const {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  border-top: 1.5px dashed #245864;
+  pointer-events: none;
+}
+.fuel-const span {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  padding: 0 4px;
+  background: rgba(255, 255, 255, 0.92);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1.3;
+  color: #245864;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .fuel-grid { position: absolute; inset: 0; pointer-events: none; }
 .fuel-grid .h, .fuel-grid .v { position: absolute; background: #e4edf1; }
@@ -419,8 +504,18 @@ function clearTip() {
 .fuel-tip b { color: var(--omc-ink, #172b3a); font-size: 14px; font-weight: 720; }
 .fuel-tip small { margin-left: 2px; font-size: 10px; font-weight: 600; color: var(--omc-muted, #526777); }
 @media (max-width: 720px) {
-  .fuel-strip { grid-template-columns: 1fr; }
-  .oos-then, .fuel-now, .fuel-regions, .fuel-field { grid-column: 1; grid-row: auto; }
+  .fuel-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    column-gap: 18px;
+    row-gap: 12px;
+  }
+  .oos-then { flex: 0 1 auto; width: max-content; max-width: 100%; }
+  .oos-then li { grid-template-columns: 52px max-content max-content; justify-content: start; }
+  .fuel-now { flex: 0 0 auto; }
+  .fuel-regions,
+  .fuel-field { flex: 1 1 100%; min-width: 0; }
   .fuel-x span.mid, .fuel-grid .v.mid { display: none; }
 }
 </style>

@@ -42,6 +42,7 @@ const emit = defineEmits<{
 }>()
 const extraCache = new Map<number, DocketExtra>()
 const violations = ref<CarrierViolationRecord[]>([])
+const violationsError = ref('')
 const docketTractors = ref<RoadsideTractorRecord[]>([])
 const docketReports = ref<DocketInspectionReport[]>([])
 const loadingViolations = ref(false)
@@ -56,20 +57,21 @@ async function loadExtras(dot: number) {
   }
   if (loadingViolations.value) return
   loadingViolations.value = true
+  violationsError.value = ''
   try {
     const dates = props.inspections.map(i => String(i.date))
     const v = await fetchCarrierViolations(dot)
+    violations.value = v
     const reportsOnFile = props.inspections.some(i => i.report)
     const [t, reports] = await Promise.all([
       fetchTractorsForDates(dot, dates),
       reportsOnFile ? Promise.resolve([]) : fetchInspectionReports(dot, dates)
     ])
-    violations.value = v
     docketTractors.value = t
     docketReports.value = reports
     extraCache.set(dot, { violations: v, tractors: t, reports })
   } catch (err) {
-    console.warn(`Could not load docket extras for DOT ${dot}:`, err)
+    violationsError.value = err instanceof Error ? err.message : String(err)
   } finally {
     loadingViolations.value = false
   }
@@ -96,6 +98,7 @@ watch(() => props.inspections.map(row => `${row.date}|${row.st}|${row.report ?? 
       :reports="docketReports"
       :loading="inspLoading"
       :loading-violations="loadingViolations"
+      :violations-error="violationsError"
       :focus-query="focusQuery"
       :focus-ymd="focusYmd"
       :focus-token="focusToken"

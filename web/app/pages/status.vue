@@ -32,16 +32,18 @@ interface SourceInput {
   use: string
 }
 
-// The eight CSVs ingest/pipeline.py downloads. URLs match SOURCE_IDS and the CSV map there.
+// The CSVs ingest/pipeline.py downloads. URLs match SOURCE_IDS and the CSV map there.
 const INPUTS: SourceInput[] = [
-  { key: 'census', id: 'az4n-8mr2', name: 'Carrier census', use: 'Registration, contacts, fleet, and profile fields.' },
-  { key: 'carrier_awh', id: '6eyk-hxee', name: 'Authority history', use: 'Selected authority and insurance fields, joined by USDOT.' },
-  { key: 'insurance', id: 'c5y8-a4uz', name: 'Motus insurance filings', use: 'BMC-84/85 filings: insurer or trust, policy number, effective date.' },
+  { key: 'census', id: 'az4n-8mr2', name: 'Carrier census', use: 'Registration, contacts, fleet, and profile fields. Status I rows are a separate file.' },
+  { key: 'carrier_awh', id: '6eyk-hxee', name: 'Authority and insurance snapshot', use: 'Selected authority and insurance fields, joined by USDOT.' },
+  { key: 'insurance', id: 'c5y8-a4uz', name: 'Motus insurance filings', use: 'Every form row. broker_bonds.parquet keeps BMC-84/85.' },
   { key: 'inspections', id: 'fx4q-ay7w', name: 'Safety inspections', use: 'Roadside inspection events used for history, shipper text, and safety counts.' },
   { key: 'crashes', id: 'aayw-vxb3', name: 'Reported crashes', use: 'Crash summaries and change events.' },
   { key: 'oos_orders', id: 'p2mt-9ige', name: 'Out-of-service orders', use: 'OOS orders. The open order is the row whose rescind date is blank. STATUS is not the order status.' },
   { key: 'revocations', id: 'wb4f-neki', name: 'Authority suspensions', use: 'Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.' },
-  { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.' }
+  { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.' },
+  { key: 'violations', id: '8mt8-2mdr', name: 'FMCSR citations', use: 'One row per citation: code, section text, date, and out-of-service flag.' },
+  { key: 'authority_history', id: '9mw4-x3tu', name: 'Authority history', use: 'Served date, action, and disposition for one USDOT. The card shows the newest 40.' }
 ]
 
 const OUTPUTS: Record<string, { label: string; desc: string }> = {
@@ -72,6 +74,34 @@ const OUTPUTS: Record<string, { label: string; desc: string }> = {
   vin_plate_index: {
     label: 'VIN and plate index',
     desc: 'Normalized VIN or plate, USDOT, and the inspection reference from roadside unit rows.'
+  },
+  violations: {
+    label: 'Citation rows',
+    desc: 'FMCSR citation text for one USDOT. A missing section title stays missing.'
+  },
+  authority_history: {
+    label: 'Authority history',
+    desc: 'AuthHist rows. The opened record reads the newest 40 served dates for that USDOT.'
+  },
+  roadside_units: {
+    label: 'Roadside unit rows',
+    desc: 'Make, VIN, plate, trailer, and the out-of-service counts on that stop.'
+  },
+  trailer_seen: {
+    label: 'Trailers seen',
+    desc: 'Distinct trailer VINs on a USDOT, and how many of those VINs also appear on another USDOT.'
+  },
+  insurance_filings: {
+    label: 'Insurance form rows',
+    desc: 'Every Motus form for one USDOT. This file has no cancellation date.'
+  },
+  inactive_census: {
+    label: 'Inactive registrations',
+    desc: 'Status I identity rows. An exact DOT or MC that is absent from the active and pending file reads this.'
+  },
+  violation_codes: {
+    label: 'Citation code census',
+    desc: 'How many citation rows and carriers each violation code has in this generation.'
   }
 }
 
@@ -122,6 +152,7 @@ function inputFile(key: string): InputFileReceipt | undefined {
 }
 
 function manifestFileName(key: string): string {
+  if (key === 'violation_codes') return 'violation_codes.json'
   return key in OUTPUTS || key === 'carrier_snapshot' ? `${key}.parquet` : `${key}.json`
 }
 
@@ -215,8 +246,8 @@ useHead({
           <p>{{ source.use }}</p>
           <dl>
             <div v-if="metaStamp(source.key)">
-              <dt>rowsUpdatedAt in meta.json</dt>
-              <dd>{{ metaStamp(source.key) }}</dd>
+              <!-- <dt>rowsUpdatedAt in meta.json</dt> -->
+              <!-- <dd>{{ metaStamp(source.key) }}</dd> -->
             </div>
             <div v-if="feedStamp(source.key) && feedStamp(source.key) !== metaStamp(source.key)">
               <dt>rowsUpdatedAt in change-feed-meta.json</dt>
@@ -243,21 +274,6 @@ useHead({
         </article>
       </div>
       <p v-if="feed?.generated_at" class="status-note">change-feed-meta.json generated {{ fmtWhen(feed.generated_at) }}.</p>
-    </section>
-
-    <section class="status-block">
-      <header>
-        <h2>Queried live, not stored in the snapshot</h2>
-        <p>The inspection docket asks Socrata for one USDOT at a time. Those citation rows are not one of the eight CSVs and are not in the Parquet hashes.</p>
-      </header>
-      <article class="live-source">
-        <div class="source-title">
-          <h3>FMCSR violation detail</h3>
-          <code>8mt8-2mdr</code>
-        </div>
-        <p>Citation text for a carrier, requested in the browser by USDOT. A missing section title stays missing.</p>
-        <a class="source-page" href="https://data.transportation.gov/d/8mt8-2mdr" target="_blank" rel="noopener noreferrer">https://data.transportation.gov/d/8mt8-2mdr <ExternalLink class="w-3 h-3" /></a>
-      </article>
     </section>
 
     <section v-if="meta?.sha256" class="status-block">
