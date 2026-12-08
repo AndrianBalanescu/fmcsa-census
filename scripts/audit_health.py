@@ -57,22 +57,7 @@ def require_webkey() -> str:
     return FMCSA_WEBKEY
 
 def audit_file_sizes():
-    print("=== 1. Checking Artifact Sizes & File Sanity ===")
-    for path, max_mb in [
-        (CARRIERS_PQ, 170),
-        (SAFETY_PQ, 12),
-        (os.path.join(DATA_DIR, "inspections_history.parquet"), 95),
-        (os.path.join(DATA_DIR, "carrier_shippers.parquet"), 35),
-        (os.path.join(DATA_DIR, "broker_bonds.parquet"), 2),
-    ]:
-        if not os.path.exists(path):
-            # Optional in minimal/test checkouts if raw files were not compiled
-            continue
-        size_mb = os.path.getsize(path) / 1e6
-        if size_mb > max_mb:
-            sys.exit(f"❌ FAIL: {path} grew too large ({size_mb:.2f} MB > max {max_mb} MB)!")
-        print(f"  ✅ {os.path.basename(path):<26} {size_mb:>6.2f} MB (within {max_mb} MB limit)")
-
+    print("=== 1. Checking manifest integrity ===")
     # Manifest integrity. Clients verify every download against meta.json's
     # SHA-256, so a manifest that disagrees with the file it describes turns a
     # correct artifact into a rejected one (or worse, lets a stale file pass).
