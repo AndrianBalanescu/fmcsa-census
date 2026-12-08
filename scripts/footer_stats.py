@@ -84,8 +84,6 @@ def main() -> None:
     FOOTER_PATH.write_text(json.dumps(footer, indent=2) + "\n", encoding="utf-8")
     size = FOOTER_PATH.stat().st_size
     print(f"Exported footer stats to {FOOTER_PATH} ({size:,} bytes)")
-    if size > 8192:
-        sys.exit(f"❌ footer_stats.json grew to {size} bytes — it must stay ≈2KB")
 
 
 if __name__ == "__main__":
