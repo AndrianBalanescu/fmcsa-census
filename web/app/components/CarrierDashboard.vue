@@ -11,8 +11,9 @@
 import { ref, watch, onMounted } from 'vue'
 import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuckDB'
 import { fetchInspectionReports, fetchTractorsForDates, type DocketInspectionReport, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
-import { fetchCarrierViolations, type CarrierViolationRecord } from '~/composables/useCarrierViolations'
+import { fetchCarrierGroupMonths, fetchCarrierViolations, type CarrierViolationRecord, type MonthCountRow } from '~/composables/useCarrierViolations'
 import InspectionDocket from '~/components/dash/InspectionDocket.vue'
+import CategoryMonthChart from '~/components/CategoryMonthChart.vue'
 
 const props = withDefaults(defineProps<{
   carrier: CarrierSearchResult
@@ -46,6 +47,18 @@ const violationsError = ref('')
 const docketTractors = ref<RoadsideTractorRecord[]>([])
 const docketReports = ref<DocketInspectionReport[]>([])
 const loadingViolations = ref(false)
+const groupRows = ref<MonthCountRow[] | null>(null)
+const groupsLoading = ref(false)
+const groupsError = ref('')
+
+async function loadGroups(dot: number) {
+  groupsLoading.value = true
+  groupsError.value = ''
+  const rows = await fetchCarrierGroupMonths(dot)
+  groupsLoading.value = false
+  if (!rows) groupsError.value = 'This snapshot does not include the citation file.'
+  else groupRows.value = rows
+}
 
 async function loadExtras(dot: number) {
   const hit = extraCache.get(dot)
@@ -78,6 +91,7 @@ async function loadExtras(dot: number) {
 }
 
 onMounted(() => {
+  void loadGroups(props.carrier.dot)
   if (props.inspections.length) void loadExtras(props.carrier.dot)
 })
 
@@ -91,6 +105,14 @@ watch(() => props.inspections.map(row => `${row.date}|${row.st}|${row.report ?? 
 
 <template>
   <div class="text-xs">
+    <CategoryMonthChart
+      title="Violation groups"
+      note="Citation rows for this USDOT, counted by the group written on the violation file and by the inspection month. A citation is not an inspection, and a group is not a safety rating."
+      unit="citations"
+      :loading="groupsLoading"
+      :error="groupsError"
+      :rows="groupRows"
+    />
     <InspectionDocket
       :inspections="inspections"
       :violations="violations"

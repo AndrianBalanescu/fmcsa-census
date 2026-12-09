@@ -133,6 +133,7 @@ mark.omc-hit {
   flex-direction: column;
   align-items: flex-end;
   justify-content: flex-end;
+  gap: 4px;
   width: 100%;
   line-height: 16px;
 }
@@ -173,8 +174,8 @@ mark.omc-hit {
   font-weight: 500;
 }
 .omc-list-scroll:not(.record-panel-row) .crow .omc-counts { align-items: end; }
-.omc-list-scroll:not(.record-panel-row) .crow .omc-counts .omc-fleet { min-height: 32px; }
-.omc-list-scroll:not(.record-panel-row) .crow .omc-counts::before { top: 32px; }
+.omc-list-scroll:not(.record-panel-row) .crow .omc-counts .omc-fleet { min-height: 36px; }
+.omc-list-scroll:not(.record-panel-row) .crow .omc-counts::before { top: 36px; }
 .omc-list-scroll:not(.record-panel-row) .crow .omc-n-trl { min-height: 16px; }
 .omc-list-scroll:not(.record-panel-row) .crow .omc-expand-wrap { grid-row: 5; }
 .omc-counts .omc-n-trl {
@@ -188,6 +189,7 @@ mark.omc-hit {
   background: #eef3f6;
 }
 .record-panel .omc-counts:has(.omc-n-trl .omc-pair) .omc-expand-wrap { grid-row: 8; }
+.record-panel .omc-counts { align-items: end; }
 .record-panel .omc-counts::before { display: none; }
 .record-panel .omc-counts .omc-n { display: contents; }
 .record-panel .omc-cap {
@@ -283,6 +285,8 @@ mark.omc-hit {
 .omc-counts .omc-n-crash { grid-area: 3 / 2; color: var(--omc-num-crash); }
 .omc-counts .omc-n-vmkt { grid-area: 1 / 3; padding: 0 3px; box-sizing: border-box; }
 .omc-counts .omc-n-dmkt { grid-area: 2 / 3; padding: 0 3px; box-sizing: border-box; }
+.omc-counts button.omc-n-vmkt,
+.omc-counts button.omc-n-dmkt { justify-self: stretch; }
 .omc-counts .omc-n-vmkt.clean,
 .omc-counts .omc-n-vmkt.marked,
 .omc-counts .omc-n-vmkt.same,
@@ -305,6 +309,33 @@ mark.omc-hit {
 .omc-counts .omc-n-vmkt.same,
 .omc-counts .omc-n-dmkt.same { color: #334155; background: #e2e8f0; }
 .omc-counts .omc-n-viol { grid-area: 3 / 3; color: var(--omc-num); padding: 0 3px; box-sizing: border-box; }
+.omc-counts .omc-basics {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  margin-top: 2px;
+}
+.omc-counts .omc-basic {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+  font-size: 9px;
+  color: #334155;
+  background: #e2e8f0;
+  border-radius: 2px;
+  padding: 1px 0;
+}
+.omc-counts .omc-basic b { font-weight: 650; font-size: 8px; }
+.omc-counts .omc-basic.clean { color: #14532d; background: #cfe6b8; }
+.omc-counts .omc-basic.marked { color: #9f1239; background: #f6e4e6; }
+.omc-counts .omc-basic.same { color: #334155; background: #e2e8f0; }
+.omc-counts .omc-basic.none { color: #64748b; background: transparent; }
+.record-panel .omc-counts .omc-basics { grid-row: 9; }
 .carrier-workspace .omc-counts .omc-expand-wrap {
   grid-column: 1 / -1;
   grid-row: 4;

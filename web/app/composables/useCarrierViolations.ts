@@ -3,7 +3,7 @@
  * Both are written by the harvest from 8mt8-2mdr. A card reads one USDOT.
  */
 import { getDuckDB } from './useDuckDB'
-import { resolveDataSource } from './useDatasetCache'
+import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 import { siteUrl } from './useSiteUrl'
 
 export interface CarrierViolationRecord {
@@ -32,16 +32,19 @@ function mapViolation(r: Record<string, unknown>): CarrierViolationRecord {
   }
 }
 
-async function violationSource(): Promise<{ conn: any; source: string }> {
+async function violationSource(): Promise<{ conn: any; source: string } | null> {
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'violations.parquet')
+  if (!(await remoteParquetAvailable(url))) return null
   return { conn, source: url.replace(/'/g, "''") }
 }
 
 export async function fetchCarrierViolations(dotNumber: number): Promise<CarrierViolationRecord[]> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return []
-  const { conn, source } = await violationSource()
+  const located = await violationSource()
+  if (!located) return []
+  const { conn, source } = located
   const res = await conn.query(`
     SELECT unique_id, insp_date, viol_code, basic_desc, group_desc, section_desc, oos, severity_weight
     FROM '${source}'
@@ -50,6 +53,45 @@ export async function fetchCarrierViolations(dotNumber: number): Promise<Carrier
     LIMIT ${VIOLATIONS_MAX_ROWS}
   `)
   return res.toArray().map(mapViolation)
+}
+
+export interface MonthCountRow {
+  /** YYYYMM from the citation's parsed inspection date. */
+  month: number
+  key: string
+  n: number
+}
+
+/** Citation rows for one USDOT, by the group written on the violation file and by month.
+ *  Null means the read failed. An empty list means the file returned no dated groups. */
+export async function fetchCarrierGroupMonths(dotNumber: number): Promise<MonthCountRow[] | null> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return []
+  try {
+    const located = await violationSource()
+    if (!located) return null
+    const { conn, source } = located
+    const cols = await conn.query(`DESCRIBE SELECT * FROM '${source}'`)
+    const names = new Set(cols.toArray().map((row: { column_name?: string }) => String(row.column_name)))
+    if (!names.has('ymd') || !names.has('group_desc')) return null
+    const res = await conn.query(`
+      SELECT (ymd / 100)::INTEGER AS month,
+             coalesce(nullif(trim(group_desc), ''), 'Not grouped') AS key,
+             count(*)::INTEGER AS n
+      FROM '${source}'
+      WHERE dot = ${dot} AND ymd IS NOT NULL
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+    `)
+    return res.toArray().map((row: { month?: number; key?: string; n?: number }) => ({
+      month: Number(row.month || 0),
+      key: String(row.key || 'Not grouped'),
+      n: Number(row.n || 0)
+    })).filter((row: MonthCountRow) => row.month >= 190001 && row.n > 0)
+  } catch (err) {
+    console.warn(`Could not group citations for DOT ${dot}:`, err)
+    return null
+  }
 }
 
 export interface ViolationPrevalence {
@@ -139,7 +181,9 @@ export async function fetchTopCitedSection(dotNumber: number): Promise<CitedSect
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
   try {
-    const { conn, source } = await violationSource()
+    const located = await violationSource()
+    if (!located) return null
+    const { conn, source } = located
     const res = await conn.query(`
       SELECT section_desc, count(*)::INTEGER AS n
       FROM '${source}'
@@ -195,7 +239,9 @@ export async function fetchCarriersForViolation(code: string, limit = 12): Promi
   if (!key) return []
   const safeLimit = Math.max(1, Math.min(25, Math.floor(limit)))
   try {
-    const { conn, source } = await violationSource()
+    const located = await violationSource()
+    if (!located) return []
+    const { conn, source } = located
     const res = await conn.query(`
       SELECT dot, count(*)::INTEGER AS cites
       FROM '${source}'

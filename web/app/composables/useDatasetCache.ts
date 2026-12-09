@@ -92,6 +92,39 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // without changing the offline plan.
 type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet'
 
+const parquetProbe = new Map<string, Promise<boolean>>()
+
+/** A same-origin miss can be the app shell with status 200. DuckDB then reports missing magic bytes. */
+export function remoteParquetAvailable(url: string): Promise<boolean> {
+  if (!/^https?:/i.test(url)) return Promise.resolve(true)
+  const cached = parquetProbe.get(url)
+  if (cached) return cached
+  const task = probeParquet(url).then(ok => {
+    if (!ok) parquetProbe.delete(url)
+    return ok
+  })
+  parquetProbe.set(url, task)
+  return task
+}
+
+async function probeParquet(url: string): Promise<boolean> {
+  try {
+    const head = await fetch(url, { method: 'HEAD' })
+    const type = (head.headers.get('content-type') || '').toLowerCase()
+    if (!head.ok || type.includes('text/html') || type.includes('application/json')) return false
+    const res = await fetch(url, { headers: { Range: 'bytes=0-3' } })
+    if (!res.ok && res.status !== 206) return false
+    const reader = res.body?.getReader()
+    if (!reader) return false
+    const { value } = await reader.read()
+    await reader.cancel()
+    const bytes = value || new Uint8Array()
+    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x41 && bytes[2] === 0x52 && bytes[3] === 0x31
+  } catch {
+    return false
+  }
+}
+
 export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
   const remote = siteUrl(`data/${filename}`)
   const files = registrations(db)

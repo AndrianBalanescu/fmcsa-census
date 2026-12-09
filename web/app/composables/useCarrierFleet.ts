@@ -3,7 +3,7 @@
  * from rbkj-cgst. A card reads one USDOT from it.
  */
 import { getDuckDB } from './useDuckDB'
-import { resolveDataSource } from './useDatasetCache'
+import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 
 export interface FleetMakeBreakdown {
   make: string
@@ -197,16 +197,19 @@ function fleetYearCutoff(): number {
   return (new Date().getFullYear() - 2) * 10000 + 101
 }
 
-async function unitSource(): Promise<{ conn: any; source: string }> {
+async function unitSource(): Promise<{ conn: any; source: string } | null> {
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'roadside_units.parquet')
+  if (!(await remoteParquetAvailable(url))) return null
   return { conn, source: url.replace(/'/g, "''") }
 }
 
 const UNIT_COLUMNS = `unit_make, vin, unit_license, unit_license_state, report_state, report_number, insp_date, unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol, unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol, vh_maint_viol, hm_viol`
 
-async function fetchAllFleetRows(dot: number): Promise<any[]> {
-  const { conn, source } = await unitSource()
+async function fetchAllFleetRows(dot: number): Promise<any[] | null> {
+  const located = await unitSource()
+  if (!located) return null
+  const { conn, source } = located
   const res = await conn.query(`
     SELECT ${UNIT_COLUMNS}
     FROM '${source}'
@@ -310,7 +313,9 @@ export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[
   const cleanDot = Math.floor(Number(dotNumber))
   const dates = [...new Set(ymdDates.map(d => String(d)))].filter(d => /^\d{8}$/.test(d))
   if (!cleanDot || !dates.length) return []
-  const { conn, source } = await unitSource()
+  const located = await unitSource()
+  if (!located) return []
+  const { conn, source } = located
   const res = await conn.query(`
     SELECT ${UNIT_COLUMNS}
     FROM '${source}'
@@ -424,7 +429,9 @@ export async function fetchTopTractorModels(dotNumber: number, limit = 3): Promi
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return []
   try {
-    const { conn, source } = await unitSource()
+    const located = await unitSource()
+    if (!located) return []
+    const { conn, source } = located
     const res = await conn.query(`
       SELECT unit_make, vin FROM '${source}'
       WHERE dot = ${cleanDot}
@@ -483,6 +490,7 @@ export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFl
 
   try {
     const data = await fetchAllFleetRows(dot)
+    if (data === null) throw new Error('This snapshot does not include the roadside unit file.')
     if (!data.length) return null
 
     const makeCounts: Record<string, number> = {}

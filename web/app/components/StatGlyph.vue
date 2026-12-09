@@ -1,12 +1,12 @@
 <script setup lang="ts">
 defineProps<{
-  kind: 'truck' | 'trailer' | 'driver' | 'cdl' | 'insp' | 'crash' | 'mkt' | 'viol'
+  kind: 'truck' | 'trailer' | 'driver' | 'cdl' | 'insp' | 'crash' | 'viol'
 }>()
 </script>
 
 <template>
   <!-- Truck: Bootstrap Icons truck-front (MIT). Trailer: Vadivam trailer (Praveen Juge). Driver: Health Icons truck-driver. CDL: Hugeicons semi-truck.
-       Inspections: Carbon inspection. Crash: UIX car-crash. Market: UIX sharp bull.
+       Inspections: Carbon inspection. Crash: UIX car-crash.
        Violations: Carbon warning, the column that arrived without a pasted mark. -->
   <svg v-if="kind === 'truck'" class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" aria-hidden="true">
     <g fill="currentColor">
@@ -35,9 +35,6 @@ defineProps<{
   </svg>
   <svg v-else-if="kind === 'crash'" class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
     <path fill="none" stroke="currentColor" stroke-linecap="square" stroke-miterlimit="3.5" stroke-width="1.5" d="M2.5 17.5V14l2-3.5H8l2 3h1a1 1 0 0 1 1 1v3h-1a1.75 1.75 0 0 1-3.5 0h-1a1.75 1.75 0 0 1-3.5 0zm19 0V14l-2-3.5H16l-2 3h-1a1 1 0 0 0-1 1v3h1a1.75 1.75 0 0 0 3.5 0h1a1.75 1.75 0 0 0 3.5 0zM12 3v5M7.5 4.75l1.75 3m7.25-3l-1.75 3" />
-  </svg>
-  <svg v-else-if="kind === 'mkt'" class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
-    <path fill="none" stroke="currentColor" stroke-linecap="square" stroke-miterlimit="3.5" stroke-width="1.5" d="M8.5 14.5L7 7h10l-1.5 7.5M7 7C4.5 7 2.5 5.5 2.5 3M17 7c2.5 0 4.5-1.5 4.5-4m-14 11.5h9a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-4.5a1 1 0 0 1 1-1Zm2.5 3.25h.01m3.99 0h.01" />
   </svg>
   <svg v-else class="stat-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true">
     <path fill="currentColor" d="M16 2 1.5 28h29Zm1.5 22.5h-3v-3h3Zm0-5h-3v-9h3Z" />

@@ -357,7 +357,7 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
         <div v-if="!compact" class="years" aria-hidden="true"><span v-for="y in yearMarks" :key="y.label" :style="{left:`${y.pct}%`}">{{ y.label }}</span></div>
         </div>
         <div v-if="!compact && shownRuns.length" class="pulse-runs">
-          <p class="streak-kicker">Streaks</p>
+          <p class="streak-kicker">in a row</p>
           <button v-for="run in shownRuns" :key="run.kind" type="button" class="run-row" :class="run.rail" :title="runTitle" :aria-pressed="picked === run.kind" @click="pickSpan(run.kind)">
             <span class="run-n">{{ run.count.toLocaleString('en-US') }}</span>
             <span class="run-what">{{ run.label }}<template v-if="nowCount(run.kind) != null"> · {{ nowCount(run.kind)!.toLocaleString('en-US') }} from the newest row</template><template v-if="placeOf(run.kind)"> · place {{ placeOf(run.kind)!.place.toLocaleString('en-US') }} of {{ placeOf(run.kind)!.carriers.toLocaleString('en-US') }}</template><template v-else-if="placeState === 'loading' && (run.kind === 'vclear' || run.kind === 'dclear')"> · counting place</template></span>
@@ -371,7 +371,7 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
     <div v-if="compact" class="pulse-slot" aria-live="polite" :title="streakTitle || 'Click a bar to list those inspections.'">
       <template v-if="activeDay">{{ bucketShort(activeDay) }}</template>
       <template v-else-if="picked != null">Click the bar again to show every loaded row.</template>
-      <template v-else-if="shownRuns.length"><span class="streak-name">Streaks</span><template v-for="(run, i) in shownRuns" :key="run.kind"><span v-if="i" class="streak-dot">·</span><span class="streak-run" :class="run.rail" :title="runCaption(run)"><span class="streak-glyphs"><StatGlyph :class="{ 'is-person': run.kind === 'dclear' || run.kind === 'doos' }" :kind="run.kind === 'dclear' || run.kind === 'doos' ? 'driver' : 'truck'" /><StatGlyph v-if="run.kind === 'voos' || run.kind === 'doos'" kind="viol" /></span><span class="streak-n">{{ run.count }}</span></span></template></template>
+      <template v-else-if="shownRuns.length"><span class="streak-name">in a row</span><template v-for="(run, i) in shownRuns" :key="run.kind"><span v-if="i" class="streak-dot">·</span><span class="streak-run" :class="run.rail" :title="runCaption(run)"><span class="streak-glyphs"><StatGlyph :class="{ 'is-person': run.kind === 'dclear' || run.kind === 'doos' }" :kind="run.kind === 'dclear' || run.kind === 'doos' ? 'driver' : 'truck'" /><StatGlyph v-if="run.kind === 'voos' || run.kind === 'doos'" kind="viol" /></span><span class="streak-n">{{ run.count }}</span></span></template></template>
       <template v-else>Click a bar to list those inspections.</template>
     </div>
   </section>

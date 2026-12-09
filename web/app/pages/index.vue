@@ -8,6 +8,7 @@ import {
 } from '~/composables/useDuckDB'
 import { formatInsurance, highlightMatch as highlightCarrierText } from '~/composables/useCarrierPresentation'
 import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
+import { refreshCategoryHits } from '~/composables/useCategoryGaps'
 import { HISTORY_QUICK_LISTS, publishedList, publishedListFromHash, publishedListPage } from '~/composables/usePublishedLists'
 import { DESK_MIX, DESK_MIX_NOTE, isDeskMix } from '~/data/desk-mix'
 import {
@@ -15,6 +16,7 @@ import {
   MAX_CARRIER_LIST_IMPORT_BYTES, MAX_CARRIER_LISTS, MAX_DOTS_PER_LIST, type CarrierListFile
 } from '~/composables/useCarrierLists'
 import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
+import FilingAuthorityModal from '~/components/FilingAuthorityModal.vue'
 import DeskDex from '~/components/DeskDex.vue'
 import StatColumnKey from '~/components/StatColumnKey.vue'
 import TopFilePoints from '~/components/TopFilePoints.vue'
@@ -455,6 +457,11 @@ const shareMenuDot = ref<number | null>(null)
 // Active tab on home view (search results vs favorites vs changes)
 const activeTab = ref<'results' | 'favorites'>('results')
 const changeCarrier = ref<{ dot: number; name: string } | null>(null)
+const filingCarrier = ref<CarrierSearchResult | null>(null)
+function openFiling(carrier: CarrierSearchResult) {
+  shareMenuDot.value = null
+  filingCarrier.value = carrier
+}
 const changeClose = ref<HTMLButtonElement | null>(null)
 const searchSlow = ref(false)
 const offlineNote = ref('')
@@ -824,6 +831,10 @@ onMounted(() => {
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      if (filingCarrier.value) {
+        filingCarrier.value = null
+        return
+      }
       if (changeCarrier.value) {
         changeCarrier.value = null
         return
@@ -842,7 +853,7 @@ onMounted(() => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target as HTMLElement | null
     if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (changeCarrier.value || showBulkModal.value || showSharedGroupModal.value || showShipperModal.value || showHistoryModal.value || addingList.value || showFieldMenu.value) return
+    if (filingCarrier.value || changeCarrier.value || showBulkModal.value || showSharedGroupModal.value || showShipperModal.value || showHistoryModal.value || addingList.value || showFieldMenu.value) return
     const field = document.querySelector<HTMLInputElement>('input.search-query')
     if (!field) return
     const editing = e.key === 'Backspace' || e.key === 'Delete'
@@ -1689,6 +1700,10 @@ const displayedCarriers = computed(() => {
   })
 })
 
+watch(displayedCarriers, rows => {
+  refreshCategoryHits(rows.map(row => row.dot))
+}, { immediate: true })
+
 const panelCarrier = computed(() => displayedCarriers.value.find(row => row.dot === expandedDot.value) ?? null)
 
 const singleMatch = computed(() => {
@@ -2532,6 +2547,8 @@ async function loadMoreCarriers() {
         <template v-else>All fields was checked too. Nothing matched.</template>
       </p>
 
+      <FilingAuthorityModal v-if="filingCarrier" :carrier="filingCarrier" :vintage="datasetMeta?.generated_at || null" @close="filingCarrier = null" />
+
       <div
         v-if="changeCarrier"
         class="change-modal"
@@ -2669,6 +2686,7 @@ async function loadMoreCarriers() {
                 </template>
                 <template #tools>
                   <button type="button" title="Changes" aria-label="Filing changes" @click="openCarrierChanges(c)"><History class="w-3.5 h-3.5" /></button>
+                  <button type="button" title="Filing & authority" aria-label="Filing and authority" @click="openFiling(c)"><Building2 class="w-3.5 h-3.5" /></button>
                   <div class="share-menu">
                     <button type="button" title="Share this USDOT" aria-label="Share this USDOT" aria-haspopup="menu" :aria-expanded="shareMenuDot === c.dot" @click="toggleShareMenu(c.dot)"><Check v-if="copiedEmbed === c.dot || copiedShareUrl === c.dot" class="w-3.5 h-3.5" /><Share2 v-else class="w-3.5 h-3.5" /></button>
                     <div v-if="shareMenuDot === c.dot" class="share-pop" role="menu">
@@ -2699,6 +2717,7 @@ async function loadMoreCarriers() {
               </template>
               <template #tools>
                 <button type="button" title="Changes" aria-label="Filing changes" @click="openCarrierChanges(panelCarrier)"><History class="w-3.5 h-3.5" /></button>
+                <button type="button" title="Filing & authority" aria-label="Filing and authority" @click="openFiling(panelCarrier)"><Building2 class="w-3.5 h-3.5" /></button>
                 <div class="share-menu">
                   <button type="button" title="Share this USDOT" aria-label="Share this USDOT" aria-haspopup="menu" :aria-expanded="shareMenuDot === panelCarrier.dot" @click="toggleShareMenu(panelCarrier.dot)"><Check v-if="copiedEmbed === panelCarrier.dot || copiedShareUrl === panelCarrier.dot" class="w-3.5 h-3.5" /><Share2 v-else class="w-3.5 h-3.5" /></button>
                   <div v-if="shareMenuDot === panelCarrier.dot" class="share-pop" role="menu">
@@ -2790,20 +2809,6 @@ async function loadMoreCarriers() {
 .stats-key :deep(.omc-counts .omc-n-trucks),
 .stats-key :deep(.omc-counts .omc-n-vinsp),
 .stats-key :deep(.omc-counts .omc-n-viol) { color: var(--omc-num); }
-.stats-key :deep(.mkt-key) {
-  justify-self: end;
-  width: max-content;
-  max-width: 100%;
-  margin-left: auto;
-  padding: 0 3px;
-  box-sizing: border-box;
-  border-radius: 4px;
-  text-transform: none;
-  letter-spacing: 0;
-  font-weight: 500;
-}
-.stats-key :deep(.mkt-key.clean) { color: #14532d; background: #cfe6b8; }
-.stats-key :deep(.mkt-key.marked) { color: #9f1239; background: #f6e4e6; }
 .stats-key :deep(.omc-counts .omc-n-drivers),
 .stats-key :deep(.omc-counts .omc-n-dinsp) { color: var(--omc-num-drivers); }
 .stats-key :deep(.omc-counts .omc-n-cdl) { color: var(--omc-num-cdl); }
