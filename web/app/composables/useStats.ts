@@ -280,6 +280,7 @@ export const INSIGHT_CATEGORIES = [
   { id: 'drivers', title: 'Largest reported driver counts', label: 'drivers', group: 'scale' },
   { id: 'trucks', title: 'Largest reported straight-truck fleets', label: 'straight trucks', group: 'scale' },
   { id: 'cdl', title: 'Largest reported CDL counts', label: 'CDL drivers', group: 'scale' },
+  { id: 'reported_miles', title: 'Largest reported mileage', label: 'reported miles', group: 'scale' },
   { id: 'left_off', title: 'Filed counts left off the size boards', label: 'filed count', group: 'scale' },
   { id: 'inspections', title: 'Most recorded inspections', label: 'inspections · 24M', group: 'safety' },
   { id: 'violations', title: 'Most recorded violations', label: 'violations · 24M', group: 'safety' },

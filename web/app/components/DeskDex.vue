@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
 import { X } from 'lucide-vue-next'
-import StatGlyph from '~/components/StatGlyph.vue'
 import StatColumnKey from '~/components/StatColumnKey.vue'
 import { FILE_POINTS_FLOOR, FILE_POINTS_PRIOR, HOLY_COW_POINTS, filePoints } from '~/composables/useFilePoints'
 import type { SnapshotOosMarket, HeavyCountGreens } from '~/composables/useDuckDB'
@@ -25,16 +24,17 @@ function rateText(rate: number | null | undefined): string | null {
 
 function holyLine(count: number): string {
   if (count <= 0) return `None of them is past ${HOLY_COW_POINTS}.`
-  if (count === 1) return `One of them is past ${HOLY_COW_POINTS}, close to a holy cow.`
-  return `${count.toLocaleString('en-US')} of them are past ${HOLY_COW_POINTS}, close to a holy cow.`
+  if (count === 1) return `One of them is past ${HOLY_COW_POINTS}.`
+  return `${count.toLocaleString('en-US')} of them are past ${HOLY_COW_POINTS}.`
 }
 
 function pointText(points: number | null): string | null {
   if (points == null) return null
-  if (points > HOLY_COW_POINTS) return `${points.toFixed(1)} points cleaner than the snapshot. Green bull. Getting close to a holy cow.`
-  if (points > 0) return `${points.toFixed(1)} points cleaner than the snapshot. Green bull.`
-  if (points < 0) return `${Math.abs(points).toFixed(1)} points worse than the snapshot. Red bull.`
-  return 'The same as the snapshot.'
+  const text = `${points.toFixed(1)}`
+  if (points > HOLY_COW_POINTS) return `${text}, past ${HOLY_COW_POINTS}.`
+  if (points > 0) return `${text}.`
+  if (points < 0) return `${text}.`
+  return '0.0, the same as the snapshot.'
 }
 
 const emit = defineEmits<{ close: [] }>()
@@ -76,7 +76,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         </section>
 
         <section>
-          <h3>The score</h3>
+          <h3>The gap</h3>
           <template v-if="market && rateText(vehicleRate)">
             <p>The snapshot has {{ market.vehicleInsp.toLocaleString('en-US') }} vehicle inspections. {{ rateText(vehicleRate) }}% of those inspections were put out of service.</p>
             <p>A company with 100 vehicle inspections and 10 put out of service is at 10%. {{ rateText(vehicleRate) }} minus 10 is {{ pointText(cleanPoints) }}</p>
@@ -84,15 +84,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
             <p v-if="rateText(market.driverRate)">Driver inspections are a separate count. The snapshot has {{ market.driverInsp.toLocaleString('en-US') }}. {{ rateText(market.driverRate) }}% were put out of service. Same subtraction.</p>
           </template>
           <p v-else>The snapshot's inspection count is not loaded, so there is no example yet.</p>
-          <p>At {{ FILE_POINTS_FLOOR }} or more inspections, the snapshot's share minus the company's. From 1 to {{ FILE_POINTS_FLOOR - 1 }}, we add {{ FILE_POINTS_PRIOR }} inspections at the snapshot's share first, so one inspection cannot read as 0 or 100. Zero inspections, we leave it blank.</p>
-          <p>MKT + is the truck row. MKT − is the driver row. On the company, the bull follows the number.</p>
+          <p>At {{ FILE_POINTS_FLOOR }} or more inspections, the number is this file's pooled share minus the company's share. From 1 to {{ FILE_POINTS_FLOOR - 1 }}, we add {{ FILE_POINTS_PRIOR }} inspections at the snapshot's share first, so one inspection cannot read as 0 or 100. Zero inspections, we leave it blank.</p>
+          <p>The truck mark is the vehicle row. The driver mark is the driver row. Green and red sit on the signed number.</p>
           <ul>
-            <li><span class="swatch clean"><StatGlyph kind="mkt" /></span> Cleaner than the snapshot. Past {{ HOLY_COW_POINTS }}, that green bull is getting close to a holy cow.</li>
-            <li><span class="swatch marked"><StatGlyph kind="mkt" /></span> Worse than the snapshot.</li>
-            <li><b class="top">TOP 739</b> is the average of the two bulls, and only when both rows have an inspection. Highest first. A tie breaks on the USDOT. Places 1 through 1,000 get a chip. Click it for places 1 through 50.</li>
+            <li><span class="swatch clean">+</span> Under this file's pooled share.</li>
+            <li><span class="swatch marked">−</span> Over this file's pooled share.</li>
+            <li><b class="top">TOP 739</b> is the place. <b class="top">AVG +3.8</b> is the average of the two rows, and only when both rows have an inspection. Highest first. A tie breaks on the USDOT. Places 1 through 1,000 get a chip. Click it for places 1 through 50.</li>
           </ul>
           <p>Crashes and violations stay counts. The paper does not say fault, and one inspection can hold several. Fleet, drivers, and CDL are the filing, not the score. No miles in the snapshot, so no per-mile rate. This is not a safety rating, and it does not decide who may haul.</p>
-          <p>A big fleet gets more inspections, so it also stacks more crashes and more violations. The count is the size. The bull is the rate.<template v-if="heavy"> Of the {{ heavy.leaders }} companies with the most crashes, {{ heavy.crashGreen.toLocaleString('en-US') }} still sit cleaner than the snapshot on the whole market score. {{ holyLine(heavy.crashHoly) }} Of the {{ heavy.leaders }} with the most violations, {{ heavy.violGreen.toLocaleString('en-US') }} still sit cleaner. {{ holyLine(heavy.violHoly) }}</template> We don't sell fear, a fraud alarm, or a machine that decides who is dangerous.</p>
+          <p>A big fleet gets more inspections, so it also stacks more crashes and more violations. The count is how many. The signed number is this file's pooled share minus the company's share.<template v-if="heavy"> Of the {{ heavy.leaders }} companies with the most crashes, {{ heavy.crashGreen.toLocaleString('en-US') }} still have an AVG above zero. {{ holyLine(heavy.crashHoly) }} Of the {{ heavy.leaders }} with the most violations, {{ heavy.violGreen.toLocaleString('en-US') }} still have an AVG above zero. {{ holyLine(heavy.violHoly) }}</template> We don't sell fear, a fraud alarm, or a machine that decides who is dangerous.</p>
           <p>This is a research bench. Public files. The subtraction is on this page. If the math is wrong, the page is wrong.</p>
         </section>
       </div>
@@ -184,7 +184,9 @@ li { display: flex; align-items: flex-start; gap: 8px; }
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  font-size: 20px;
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1;
 }
 .swatch.clean { color: #14532d; background: #cfe6b8; }
 .swatch.marked { color: #9f1239; background: #f6e4e6; }

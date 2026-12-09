@@ -21,11 +21,11 @@ import EntityChip from '~/components/EntityChip.vue'
 import CarrierDashboard from '~/components/CarrierDashboard.vue'
 import CarrierOosBadge from '~/components/CarrierOosBadge.vue'
 import LastInspPill from '~/components/LastInspPill.vue'
-import { getCarrierShippers, searchCarrierShippers, getCarrierChanges, lookupCarrierNames, getAuthorityHistory, getInsuranceFilings, getSharedEquipment, getHistoryMix, getOosRatePlaces, getTopShipperShare, ensureHistoryRuns, type CarrierShipperRecord, type CarrierChange, type AuthorityEvent, type InsuranceFilingRow, type SharedEquipmentHit, type HistoryMix, type OosRatePlace, type ShipperShare } from '~/composables/useDuckDB'
+import { getCarrierShippers, searchCarrierShippers, getCarrierChanges, lookupCarrierNames, getSharedEquipment, getHistoryMix, getOosRatePlaces, getTopShipperShare, ensureHistoryRuns, type CarrierShipperRecord, type CarrierChange, type SharedEquipmentHit, type HistoryMix, type OosRatePlace, type ShipperShare } from '~/composables/useDuckDB'
 import { fetchTopCitedSection, type CitedSection } from '~/composables/useCarrierViolations'
 import SideListDrawer from '~/components/lab/SideListDrawer.vue'
 import {
-  Building2, Phone, Mail, User, Truck, Users,
+  Phone, Mail, User, Truck, Users,
   AlertTriangle, ChevronDown, ChevronUp, RefreshCw, Copy, Check, ExternalLink,
   FileJson, Siren, Clock
 } from 'lucide-vue-next'
@@ -33,12 +33,8 @@ import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuc
 import { carriersForVinSeries, type CarrierFleetDNA, type FleetModelBreakdown } from '~/composables/useCarrierFleet'
 import { requestVinSeen, trailerSeenMark, vinSeenMark } from '~/composables/useVinSeen'
 import {
-  carrierHeadline, truncateTradeName, formatInsurance, formatDate, formatRate, formatCount,
-  formatPhoneDisplay, formatCityState
+  carrierHeadline, formatInsurance, formatDate, formatRate, formatCount
 } from '~/composables/useCarrierPresentation'
-import {
-  operationLabel, safetyRatingLabel, authorityLabel, flagLabel
-} from '~/composables/useFieldLabels'
 
 const props = withDefaults(defineProps<{
   inspections?: InspectionRecord[]
@@ -166,11 +162,9 @@ async function loadFilingDiffs(dot: number) {
   }
 }
 
-const companyExpanded = ref(false)
 const rawJsonOpen = ref(false)
 const LIST_PREVIEW = 5
-const INLINE_LIST = 3
-const listDrawer = ref<'shippers' | 'models' | 'authority' | 'shared' | 'insurance' | null>(null)
+const listDrawer = ref<'shippers' | 'models' | 'shared' | null>(null)
 const shipperQuery = ref('')
 const shipperHits = ref<CarrierShipperRecord[] | null>(null)
 const shipperSearchError = ref<string | null>(null)
@@ -183,48 +177,7 @@ function inspectionDate(value: number): string {
 const shippers = ref<CarrierShipperRecord[]>([])
 const shippersLoading = ref(true)
 const shippersError = ref<string | null>(null)
-const authorityEvents = ref<AuthorityEvent[]>([])
-const authorityError = ref('')
 const sharedHits = ref<SharedEquipmentHit[]>([])
-async function loadAuthority(dot: number) {
-  authorityError.value = ''
-  try { authorityEvents.value = await getAuthorityHistory(dot) }
-  catch (error) {
-    authorityEvents.value = []
-    authorityError.value = error instanceof Error ? error.message : String(error)
-  }
-}
-
-const ABSENT_FILING = new Set(['No filing', 'Not on filing', 'NOT ON FILE', 'None on filing', 'Not specified'])
-function filingClass(text: string, ...extra: string[]): string[] {
-  return ABSENT_FILING.has(text) ? ['scr-absent', ...extra] : extra
-}
-function moneyOnFile(raw: string | null): string {
-  if (!raw) return '—'
-  const amount = Number(raw)
-  if (!Number.isFinite(amount)) return raw
-  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
-}
-const insuranceRows = ref<InsuranceFilingRow[]>([])
-const insuranceLoading = ref(false)
-const insuranceError = ref('')
-const insuranceJsonUrl = computed(() => {
-  const dot = Math.floor(props.carrier.dot)
-  return `https://data.transportation.gov/resource/c5y8-a4uz.json?${new URLSearchParams({
-    '$where': `usdot_number='${dot}' OR usdot_number='${String(dot).padStart(8, '0')}'`,
-    '$order': 'effective_date DESC',
-    '$limit': '200'
-  })}`
-})
-async function openInsurance() {
-  listDrawer.value = 'insurance'
-  insuranceLoading.value = true
-  insuranceError.value = ''
-  insuranceRows.value = []
-  try { insuranceRows.value = await getInsuranceFilings(props.carrier.dot) }
-  catch (error) { insuranceError.value = error instanceof Error ? error.message : String(error) }
-  finally { insuranceLoading.value = false }
-}
 const historyMix = ref<HistoryMix | null>(null)
 const ratePlaces = ref<{ vehicle: OosRatePlace | null; driver: OosRatePlace | null } | null>(null)
 const shipperShare = ref<ShipperShare | null>(null)
@@ -254,7 +207,6 @@ function loadRecordFacts(dot: number) {
 }
 onMounted(async () => {
   void loadFilingDiffs(props.carrier.dot)
-  void loadAuthority(props.carrier.dot)
   void loadRecordFacts(props.carrier.dot)
   try { shippers.value = await getCarrierShippers(props.carrier.dot, 80) }
   catch (error) { shippersError.value = error instanceof Error ? error.message : String(error) }
@@ -262,7 +214,6 @@ onMounted(async () => {
 })
 watch(() => props.carrier.dot, (dot) => {
   void loadFilingDiffs(dot)
-  void loadAuthority(dot)
   void loadRecordFacts(dot)
 })
 watch(() => props.fleet, (fleet) => {
@@ -336,12 +287,6 @@ function matchLabel(count: number | null | undefined) {
 }
 
 const { showInactiveFilings } = useDeskSettings()
-function sharedCarrierLabel(count: number | null | undefined, inactive?: number | null): string | null {
-  if (count == null) return null
-  const base = count <= 1 ? 'Only this filing' : `${count} filings`
-  if (!showInactiveFilings.value || inactive == null) return base
-  return `${base} · ${inactive.toLocaleString()} inactive`
-}
 
 const crashCategories = computed(() => {
   const c = props.carrier
@@ -446,12 +391,6 @@ function censusAgeMonths(raw: string | null | undefined): number | undefined {
   return months
 }
 
-function censusMonths(raw: string | null | undefined): string | undefined {
-  const months = censusAgeMonths(raw)
-  if (months == null) return undefined
-  return `${months} mo since this census add date`
-}
-
 function censusTenure(raw: string | null | undefined): string | undefined {
   const months = censusAgeMonths(raw)
   if (months == null) return undefined
@@ -467,113 +406,8 @@ function unitLine(unit: { year: number | null; make: string; model: string }): s
   return [unit.year, unit.make, model].filter(Boolean).join(' ')
 }
 
-const oosOrderOnFile = computed(() => Boolean(props.carrier.oos_date))
 const oosLoadFailed = computed(() => props.carrier.oos_col_present === false)
-
-/** Phrases that mean the federal field is blank. Yes, No, Active, Inactive, and Code N stay in the grid. */
-const BLANK_GLANCE = new Set(['No filing', 'Not on filing', 'NOT ON FILE', 'None on filing', 'Not specified', '—'])
-
-interface FilingGlanceCell {
-  key: string
-  label: string
-  title: string
-  text: string
-  cls: string[]
-  sub?: string
-  git: CarrierChange | null
-  action?: 'insurance'
-}
-
-const filingGlance = computed(() => {
-  const c = props.carrier
-  const rating = safetyRatingLabel(c.safety_rating)
-  const specs: Array<Omit<FilingGlanceCell, 'git'> & { gitKey?: string; pin?: boolean }> = [
-    { key: 'common', label: 'Common', title: PROVENANCE.auth, text: authorityLabel(c.common_auth), cls: filingClass(authorityLabel(c.common_auth), c.common_auth === 'A' ? 'scr-val--accent' : ''), gitKey: 'common_auth_changed' },
-    { key: 'contract', label: 'Contract', title: PROVENANCE.auth, text: authorityLabel(c.contract_auth), cls: filingClass(authorityLabel(c.contract_auth), c.contract_auth === 'A' ? 'scr-val--accent' : ''), gitKey: 'contract_auth_changed' },
-    { key: 'broker', label: 'Broker', title: PROVENANCE.auth, text: authorityLabel(c.broker_auth), cls: filingClass(authorityLabel(c.broker_auth), c.broker_auth === 'A' ? 'scr-val--warn' : ''), gitKey: 'broker_auth_changed' },
-    { key: 'property', label: 'Property', title: 'FMCSA 6eyk-hxee property_chk. Yes is the checkbox on the authority row kept for this DOT.', text: flagLabel(c.property_chk), cls: filingClass(flagLabel(c.property_chk)), gitKey: 'property_chk_changed' },
-    { key: 'passenger', label: 'Passenger', title: 'FMCSA 6eyk-hxee passenger_chk on the same authority row.', text: flagLabel(c.passenger_chk), cls: filingClass(flagLabel(c.passenger_chk)), gitKey: 'passenger_chk_changed' },
-    { key: 'hhg', label: 'HHG', title: 'Household goods. FMCSA 6eyk-hxee hhg_chk. A property grant is not household goods.', text: flagLabel(c.hhg_chk), cls: filingClass(flagLabel(c.hhg_chk)), gitKey: 'hhg_chk_changed' },
-    { key: 'rating', label: 'Rating', title: PROVENANCE.insp, text: rating, cls: c.safety_rating ? [] : ['scr-absent'], gitKey: 'safety_rating_changed' },
-    { key: 'rated', label: 'Rated', title: PROVENANCE.insp, text: formatDate(c.safety_rating_date), cls: ['scr-mono'] },
-    { key: 'bipd', label: 'BIPD', title: `${PROVENANCE.auth} BIPD amount on the authority filing. Not a coverage opinion.`, text: formatInsurance(c.bipd_on_file), cls: filingClass(formatInsurance(c.bipd_on_file), 'scr-mono'), gitKey: 'bipd_on_file_changed' },
-    { key: 'bipdmin', label: 'Min', title: 'FMCSA 6eyk-hxee MIN_COV_AMOUNT. BIPD minimum on the authority row.', text: formatInsurance(c.bipd_required_amount), cls: filingClass(formatInsurance(c.bipd_required_amount), 'scr-mono') },
-    { key: 'forms', label: 'Forms', title: 'Count of Motus insurance form rows for this DOT on c5y8-a4uz. Open the list to read company, form, policy, and effective date.', text: formatCount(c.insurance_filings, 'NOT ON FILE'), cls: filingClass(formatCount(c.insurance_filings, 'NOT ON FILE'), 'scr-mono'), action: 'insurance' },
-    { key: 'cargo', label: 'Cargo', title: `${PROVENANCE.auth} Cargo filing.`, text: flagLabel(c.cargo_on_file), cls: filingClass(flagLabel(c.cargo_on_file)), gitKey: 'cargo_file_changed' },
-    { key: 'bond', label: 'Bond', title: `${PROVENANCE.auth} Bond / trust.`, text: flagLabel(c.bond_on_file), cls: filingClass(flagLabel(c.bond_on_file)), gitKey: 'bond_on_file_changed' },
-    { key: 'oos', label: 'OOS', title: PROVENANCE.oos, text: oosOrderOnFile.value ? String(c.oos_date) : 'None on filing', cls: oosOrderOnFile.value ? ['scr-val--danger', 'scr-mono'] : filingClass('None on filing') },
-    { key: 'mcs', label: 'MCS-150', title: PROVENANCE.census, text: formatDate(c.mcs150_date), cls: ['scr-mono'] },
-    { key: 'operation', label: 'Operation', title: PROVENANCE.census, text: operationLabel(c.op_type), cls: filingClass(operationLabel(c.op_type)), pin: true },
-    { key: 'structure', label: 'Structure', title: PROVENANCE.census, text: c.business_org_desc || 'NOT ON FILE', cls: filingClass(c.business_org_desc || 'NOT ON FILE'), pin: true }
-  ]
-  const shown: FilingGlanceCell[] = []
-  const blank: FilingGlanceCell[] = []
-  for (const spec of specs) {
-    const git = spec.gitKey ? diffRow(spec.gitKey) : null
-    const cell: FilingGlanceCell = { key: spec.key, label: spec.label, title: spec.title, text: spec.text, cls: spec.cls, sub: spec.sub, git, action: spec.action }
-    if (spec.pin || git || !BLANK_GLANCE.has(spec.text)) shown.push(cell)
-    else blank.push(cell)
-  }
-  return { shown, blank }
-})
-const filingBlankTitle = computed(() => filingGlance.value.blank.map(cell => `${cell.title.includes('Household') ? 'Household goods' : cell.label}: ${cell.text}`).join('\n'))
-
-/** Company identity/contact/authority/insurance expandable details block. */
-const detailRows = computed(() => {
-  const c = props.carrier
-  return [
-    { group: 'Registration', rows: [
-      { label: 'MC / Docket', value: c.mc != null ? String(c.mc) : null, prov: PROVENANCE.auth, mono: true },
-      { label: 'DBA / Trade name', value: c.dba ? truncateTradeName(c.dba, 72) : null, full: c.dba, prov: PROVENANCE.census },
-      { label: 'Business structure', value: c.business_org_desc, prov: PROVENANCE.census },
-      { label: 'Operation class', value: operationLabel(c.op_type), prov: PROVENANCE.census },
-      { label: 'Carrier/shipper flags', value: c.carship, prov: PROVENANCE.census, mono: true },
-      { label: 'Census add date', value: formatDate(c.add_date), sub: censusTenure(c.add_date) || censusMonths(c.add_date), prov: 'Day this USDOT was added to the census. The year count is from that day to today. It is not an authority grant and it is not continuous active authority.', mono: true },
-      { label: 'Reported miles', value: c.mcs150_mileage == null ? null : formatCount(c.mcs150_mileage), sub: c.mcs150_mileage_year ? `MCS-150 year ${c.mcs150_mileage_year}` : undefined, prov: 'FMCSA census az4n-8mr2 mcs150_mileage. The carrier reported this figure for that year. It is not an odometer.', mono: true },
-      { label: 'MCS-150 filed', value: formatDate(c.mcs150_date), sub: c.mcs150_outdated === 'Y' ? 'Filing >24 months old' : undefined, prov: PROVENANCE.census, mono: true },
-      { label: 'Status code', value: c.status, prov: PROVENANCE.census, mono: true }
-    ]},
-    { group: 'Contact & location', rows: [
-      { label: 'Street address', value: c.street, prov: PROVENANCE.contact },
-      { label: 'City / state / zip', value: formatCityState(c.city, c.st, c.zip, c.country), prov: PROVENANCE.contact },
-      { label: 'Telephone', value: props.carrier.phone ? formatPhoneDisplay(c.phone) : null, prov: PROVENANCE.contact, mono: true },
-      { label: 'Email', value: c.email, prov: PROVENANCE.contact, mono: true },
-      { label: 'Address shared with carriers', value: sharedCarrierLabel(c.address_carrier_count, c.address_inactive_count), prov: 'Active count is distinct status A filings on this address. The inactive count, when shown, is status I filings on the same key. The address itself is the street row above.' },
-      { label: 'Phone shared with carriers', value: sharedCarrierLabel(c.phone_carrier_count, c.phone_inactive_count), prov: 'Active count is distinct status A filings on this phone. The inactive count, when shown, is status I filings on the same key. The number itself is the telephone row above.' },
-      { label: 'Email shared with carriers', value: sharedCarrierLabel(c.email_carrier_count, c.email_inactive_count), prov: 'Active count is distinct status A filings on this email. The inactive count, when shown, is status I filings on the same key. The address itself is the email row above.' },
-      { label: 'Officer 1', value: c.officer_1, prov: PROVENANCE.contact },
-      { label: 'Officer 2', value: c.officer_2, prov: PROVENANCE.contact }
-    ]},
-    { group: 'Authority & orders', rows: [
-      { label: 'Common authority', value: authorityLabel(c.common_auth), prov: PROVENANCE.auth },
-      { label: 'Contract authority', value: authorityLabel(c.contract_auth), prov: PROVENANCE.auth },
-      { label: 'Broker authority', value: authorityLabel(c.broker_auth), prov: PROVENANCE.auth },
-      { label: 'Property', value: flagLabel(c.property_chk), prov: 'FMCSA 6eyk-hxee property_chk on the one authority row kept for this DOT. Yes is the checkbox. It is not a grant date.' },
-      { label: 'Passenger', value: flagLabel(c.passenger_chk), prov: 'FMCSA 6eyk-hxee passenger_chk on the same authority row.' },
-      { label: 'Household goods', value: flagLabel(c.hhg_chk), prov: 'FMCSA 6eyk-hxee hhg_chk. A property grant is not a household-goods grant. The words "motor property" do not flip this checkbox.' },
-      { label: 'Private authority', value: flagLabel(c.private_auth_chk), prov: 'FMCSA 6eyk-hxee private_auth_chk on the same authority row.' },
-      { label: 'Enterprise', value: flagLabel(c.enterprise_chk), prov: 'FMCSA 6eyk-hxee enterprise_chk on the same authority row.' },
-      { label: 'Revocation orders (history)', value: formatCount(c.auth_revocations), prov: 'FMCSA wb4f-neki', mono: true },
-      { label: 'OOS order date', value: c.oos_date, sub: c.oos_reason ? c.oos_reason : undefined, prov: PROVENANCE.oos, mono: true },
-      { label: 'OOS rescinded', value: c.oos_rescinded_date, prov: PROVENANCE.oos, mono: true }
-    ]},
-    { group: 'Insurance filings', rows: [
-      { label: 'BIPD on file', value: formatInsurance(c.bipd_on_file), prov: PROVENANCE.auth },
-      { label: 'BIPD min amount', value: formatInsurance(c.bipd_required_amount), prov: 'FMCSA 6eyk-hxee MIN_COV_AMOUNT', mono: true },
-      { label: 'Cargo insurance', value: flagLabel(c.cargo_on_file), prov: PROVENANCE.auth },
-      { label: 'Cargo required', value: flagLabel(c.cargo_required), prov: PROVENANCE.auth },
-      { label: 'Bond / trust', value: flagLabel(c.bond_on_file), prov: PROVENANCE.auth },
-      { label: 'Bond required', value: flagLabel(c.bond_required), prov: PROVENANCE.auth }
-    ]},
-    { group: 'Safety record', rows: [
-      { label: 'Safety rating', value: safetyRatingLabel(c.safety_rating), prov: PROVENANCE.insp },
-      { label: 'Rating date', value: formatDate(c.safety_rating_date), prov: PROVENANCE.insp, mono: true },
-      { label: 'Compliance review', value: c.review_date ? `${formatDate(c.review_date)}${c.review_type ? ` (${c.review_type})` : ''}` : null, prov: PROVENANCE.insp },
-      { label: 'Hazmat carrier', value: flagLabel(c.hazmat_indicator), prov: PROVENANCE.census },
-      { label: 'General freight', value: flagLabel(c.general_freight), prov: PROVENANCE.census }
-    ]}
-  ]
-})
+const showCompanyBand = computed(() => !props.headless)
 
 /* ------------------------------------------------------------------ */
 /* External federal links (always real)                                 */
@@ -612,7 +446,16 @@ const CENSUS_JSON_URL = computed(() =>
         </div>
       </div>
       <div class="scr-company-heading">
-        <LastInspPill :date="carrier.last_insp_date" />
+        <div class="scr-insp-block">
+          <LastInspPill :date="carrier.last_insp_date" />
+          <p
+            v-if="historyMix && historyMix.rows"
+            class="scr-fleet-note scr-history-under-insp"
+            :title="`Inspection history rows for this USDOT. F is a scale. R is the roadside. A row with another facility code is in the row count and not in those two figures.`"
+          >
+            History file: <b class="scr-mono">{{ historyMix.states.toLocaleString('en-US') }}</b> states · <b class="scr-mono">{{ historyMix.scaleRows.toLocaleString('en-US') }}</b> scale · <b class="scr-mono">{{ historyMix.roadRows.toLocaleString('en-US') }}</b> roadside.
+          </p>
+        </div>
         <span v-if="cleanStreak !== null && cleanStreak >= 2" class="scr-name-facts">
           <span
             class="scr-clean"
@@ -640,11 +483,11 @@ const CENSUS_JSON_URL = computed(() =>
     </div>
 
     <!-- ============ SEMANTIC BODY: company column + horizontal inspection regions ============ -->
-    <div class="scr-body">
+    <div class="scr-body" :class="{ 'scr-body--trio': !showCompanyBand }">
       <!-- ------------------------------------------------ -->
-      <!-- REGION 1 — COMPANY (identity / authority / insurance) -->
+      <!-- REGION 1 — COMPANY (contact still on the row; filing opens from the row tools) -->
       <!-- ------------------------------------------------ -->
-      <section class="scr-region scr-region--company" aria-label="Company region: identity, contact, authority, insurance">
+      <section v-if="showCompanyBand" class="scr-region scr-region--company" aria-label="Company contact">
         <div v-if="!headless && (carrier.street || carrier.city)" class="scr-address-line">
           <span class="scr-pair">
             <EntityChip kind="address" :navigate="false" :value="fullAddress" tooltip="Physical address on the census filing" />
@@ -716,72 +559,6 @@ const CENSUS_JSON_URL = computed(() =>
             </tbody>
           </table>
         </div>
-
-        <div class="scr-region-title scr-region-title--company">
-          <Building2 class="w-3.5 h-3.5" />
-          <span>Filing & authority</span>
-        </div>
-        <p v-if="carrier.live_census" class="scr-fleet-note">{{ status.text }} registration from the inactive census file. This USDOT is not in the active and pending snapshot. Inspection, crash, and insurance counts were not loaded with this row.</p>
-
-        <dl class="scr-summary-grid">
-          <template v-for="cell in filingGlance.shown" :key="cell.key">
-            <dt :title="cell.title">{{ cell.label }}</dt>
-            <dd :class="cell.cls" :title="cell.text">
-              <button v-if="cell.action === 'insurance'" type="button" class="scr-ins-open" @click="openInsurance">{{ cell.text }}</button>
-              <template v-else>{{ cell.text }}</template>
-              <span v-if="cell.git" class="scr-git" :title="gitTip(cell.git)">{{ gitText(cell.git) }}</span>
-            </dd>
-          </template>
-        </dl>
-        <p v-if="filingGlance.blank.length" class="scr-blank-foot" :title="filingBlankTitle">
-          <b>Not on file</b>
-          {{ ' ' }}
-          <template v-for="(cell, index) in filingGlance.blank" :key="cell.key">
-            <button v-if="cell.action === 'insurance'" type="button" @click="openInsurance">{{ cell.label }}</button>
-            <span v-else>{{ cell.label }}</span><template v-if="index < filingGlance.blank.length - 1"> · </template>
-          </template>
-        </p>
-        <button v-if="authorityEvents.length > INLINE_LIST" type="button" class="scr-fleet-btn" @click="listDrawer = 'authority'">
-          Authority history <b class="scr-mono">{{ authorityEvents.length }}</b>
-        </button>
-        <ol v-else-if="authorityEvents.length" class="scr-auth-list" aria-label="Authority history">
-          <li v-for="(event, index) in authorityEvents" :key="event.docket + event.served + event.action + index">
-            {{ event.served }} · {{ event.authority }} · {{ event.action }}<template v-if="event.disposition"> · {{ event.disposition }} {{ event.dispositionServed }}</template>
-          </li>
-        </ol>
-        <p v-else-if="authorityError" class="scr-fleet-note">Authority history did not load. {{ authorityError }}</p>
-
-        <!-- Expand: full company fields -->
-        <button
-          type="button"
-          class="scr-toggle"
-          :aria-expanded="companyExpanded"
-          @click="companyExpanded = !companyExpanded"
-        >
-          <component :is="companyExpanded ? ChevronUp : ChevronDown" class="w-3 h-3" />
-          <span>{{ companyExpanded ? 'Collapse full company detail' : 'Expand full company detail' }}</span>
-        </button>
-
-        <div v-if="companyExpanded" class="scr-detail">
-          <div v-for="grp in detailRows" :key="grp.group" class="scr-detail-group">
-            <h4 class="scr-detail-group-title">{{ grp.group }}</h4>
-            <div
-              v-for="row in grp.rows"
-              :key="row.label"
-              class="scr-detail-row"
-              :title="row.full ? `${row.prov}\nFull value: ${row.full}` : row.prov"
-              tabindex="0"
-            >
-              <span class="scr-detail-label">{{ row.label }}</span>
-              <span class="scr-detail-value" :class="[row.mono ? 'scr-mono' : '', filingClass(row.value != null && row.value !== '' ? String(row.value) : 'NOT ON FILE'), row.full && row.value !== row.full ? 'scr-detail-clip' : '']">
-                <template v-if="row.value != null && row.value !== ''">{{ row.value }}</template>
-                <template v-else>NOT ON FILE</template>
-                <span v-if="row.sub" class="scr-detail-sub">{{ row.sub }}</span>
-              </span>
-            </div>
-          </div>
-          <p class="scr-detail-note">Every value is the raw federal field at its snapshot vintage. Shared-contact counts are build-time observations, not verdicts.</p>
-        </div>
       </section>
 
       <!-- ------------------------------------------------ -->
@@ -818,7 +595,7 @@ const CENSUS_JSON_URL = computed(() =>
             <span v-if="vehiclePerUnit != null" class="scr-subcount" title="Vehicle inspections in the 24-month safety file divided by power units on the MCS-150 filing. It is not a utilization measure.">
               Per filed unit <b class="scr-mono">{{ vehiclePerUnit }}</b>
             </span>
-            <span class="scr-subcount" title="FMCSA census mcs150_mileage for mcs150_mileage_year. The carrier reported this figure on the MCS-150. It is not an odometer.">
+            <span class="scr-subcount" title="FMCSA census mcs150_mileage for mcs150_mileage_year. The current census row stores this pair. The year can be older than the MCS-150 date. It is not an odometer.">
               Reported miles <b class="scr-mono">{{ formatCount(carrier.mcs150_mileage, 'NOT ON FILE') }}</b><template v-if="carrier.mcs150_mileage != null && carrier.mcs150_mileage_year"> · {{ carrier.mcs150_mileage_year }}</template>
             </span>
             <span class="scr-subcount" title="Census add_date. Day this USDOT was added to the census. Not an authority grant and not continuous active authority.">
@@ -903,8 +680,8 @@ const CENSUS_JSON_URL = computed(() =>
             <span>Loading…</span>
           </span>
 
-          <div v-if="fleetError" class="scr-fleet-error">
-            <AlertTriangle class="w-3 h-3" />
+          <div v-if="fleetError" :class="fleetError.startsWith('This snapshot') ? 'scr-fleet-note' : 'scr-fleet-error'">
+            <AlertTriangle v-if="!fleetError.startsWith('This snapshot')" class="w-3 h-3" />
             <span>{{ fleetError }}</span>
           </div>
 
@@ -927,7 +704,7 @@ const CENSUS_JSON_URL = computed(() =>
           <div v-else-if="fleetLoaded && !fleet && !fleetError" class="scr-fleet-note scr-fleet-note--ok">
             No historical unit records returned for this window.
           </div>
-          <div v-else-if="!fleetLoading && !fleet && !fleetLoaded" class="scr-fleet-note scr-absent">
+          <div v-else-if="!fleetLoading && !fleet && !fleetLoaded && !fleetError" class="scr-fleet-note scr-absent">
             Live historical equipment not loaded.
           </div>
         </div>
@@ -1144,18 +921,6 @@ const CENSUS_JSON_URL = computed(() =>
         </div>
       </SideListDrawer>
       <SideListDrawer
-        :open="listDrawer === 'authority'"
-        title="Authority history"
-        note="Live AuthHist rows for this USDOT, newest served date first, at most 40. A disposition is the later action on that same row. This is the filing record."
-        @close="listDrawer = null"
-      >
-        <ol class="scr-auth-list">
-          <li v-for="(event, index) in authorityEvents" :key="event.docket + event.served + event.action + index">
-            {{ event.served }} · {{ event.authority }} · {{ event.action }}<template v-if="event.disposition"> · {{ event.disposition }} {{ event.dispositionServed }}</template>
-          </li>
-        </ol>
-      </SideListDrawer>
-      <SideListDrawer
         :open="listDrawer === 'shared'"
         title="Same VIN on other USDOTs"
         note="A shared VIN is the same equipment string on two inspections. Trailers get dropped, trucks get sold, and a bad string repeats. It is not a link between the companies."
@@ -1166,50 +931,6 @@ const CENSUS_JSON_URL = computed(() =>
             <span><b class="scr-mono">{{ hit.vin }}</b><small>USDOT {{ hit.dot }}<template v-if="hit.name"> · {{ hit.name }}</template></small></span>
             <b>{{ hit.rows }} {{ hit.rows === 1 ? 'row' : 'rows' }}<template v-if="hit.firstDate && hit.lastDate"><br>{{ hit.firstDate }}–{{ hit.lastDate }}</template></b>
           </div>
-        </div>
-      </SideListDrawer>
-      <SideListDrawer
-        :open="listDrawer === 'insurance'"
-        title="Insurance filings"
-        note="Form rows from insurance_filings.parquet for this USDOT. The snapshot count is every form row. This file has no cancellation date, so a revoked or cancelled policy is not a row here."
-        @close="listDrawer = null"
-      >
-        <p v-if="insuranceLoading">Reading the insurance file…</p>
-        <p v-else-if="insuranceError">The insurance file did not load. {{ insuranceError }}</p>
-        <p v-else-if="!insuranceRows.length">No form row for this USDOT in the live file.</p>
-        <div v-else class="scr-ins-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Effective</th>
-                <th>Posted</th>
-                <th>Form</th>
-                <th>Type</th>
-                <th>Class</th>
-                <th>Company</th>
-                <th>Policy</th>
-                <th>Docket</th>
-                <th>Max coverage</th>
-                <th>Underlying</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, index) in insuranceRows" :key="`${row.docket}-${row.formCode}-${row.policyNo}-${index}`">
-                <td>{{ row.effectiveDate || '—' }}</td>
-                <td>{{ row.posted || '—' }}</td>
-                <td>{{ row.formCode || '—' }}</td>
-                <td>{{ row.typeCode || '—' }}</td>
-                <td>{{ row.classCode || '—' }}</td>
-                <td>{{ row.company || '—' }}</td>
-                <td>{{ row.policyNo || '—' }}</td>
-                <td>{{ row.docket || '—' }}</td>
-                <td>{{ moneyOnFile(row.maxCoverage) }}</td>
-                <td>{{ moneyOnFile(row.underlyingLimit) }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="insuranceRows.length === 200">Showing the newest 200 rows.</p>
-          <p><a :href="insuranceJsonUrl" target="_blank" rel="noopener noreferrer">JSON for this USDOT</a></p>
         </div>
       </SideListDrawer>
     </section>
@@ -1269,7 +990,25 @@ const CENSUS_JSON_URL = computed(() =>
 }
 .scr-header-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .scr-company-heading { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-width: 0; }
-.scr-company-heading :deep(.last-insp) { flex: 1 0 100%; }
+.scr-insp-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.scr-insp-block :deep(.last-insp) {
+  margin-top: -2px;
+  line-height: 1.05;
+}
+.scr-history-under-insp {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .scr-name-facts { display: flex; flex-wrap: wrap; gap: 3px; flex: 1 0 100%; }
 .scr-clean {
   display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 999px;
@@ -1404,11 +1143,13 @@ const CENSUS_JSON_URL = computed(() =>
 }
 @media (max-width: 1100px) {
   .scr-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   .scr-body { grid-template-columns: 1fr; }
 }
 .scr-row--panel .scr-body { grid-template-columns: 1fr; }
+.scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .scr-row--panel ol.scr-fleet-note {
   display: flex;
   flex-direction: column;
@@ -1858,6 +1599,7 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-insp-head > span, .scr-subcount { min-width: 0; }
 @container scr (max-width: 1100px) {
   .scr-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .scr-headrow .scr-big-num,
   .scr-headrow .scr-big--slim .scr-big-num { font-size: 14px; }
   .scr-split, .scr-event-cols { grid-template-columns: minmax(0, 1fr); }

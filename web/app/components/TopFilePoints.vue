@@ -46,14 +46,14 @@ onMounted(async () => {
 </script>
 
 <template>
-  <BoardListModal :title="`Top ${LIMIT} · Mean file points`" :search-href="searchHref" @close="emit('close')">
+  <BoardListModal :title="`Top ${LIMIT} · AVG`" :search-href="searchHref" @close="emit('close')">
     <p>
-      Places 1 through {{ LIMIT }} on this safety file, highest average first. A tie breaks on USDOT.
+      Places 1 through {{ LIMIT }} on this safety file, highest AVG first. AVG is the average of the vehicle row and the driver row. A tie breaks on USDOT.
       <template v-if="fromPlace"> Opened from place {{ fromPlace.toLocaleString('en-US') }}.</template>
       Both rows have at least one inspection. This list is not a safety rating.
     </p>
-    <p v-if="loading">Ranking mean file points on this safety file…</p>
-    <p v-else-if="failed" class="is-error" role="alert">The mean file points ranking failed.</p>
+    <p v-if="loading">Ranking AVG on this safety file…</p>
+    <p v-else-if="failed" class="is-error" role="alert">The AVG ranking failed.</p>
     <p v-else-if="shown.length === 0">No carrier on this file has both a vehicle row and a driver row.</p>
     <ol v-else>
       <li v-for="row in shown" :key="row.dot" :class="{ 'is-here': row.dot === highlightDot }">

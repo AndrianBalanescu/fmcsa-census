@@ -1,5 +1,5 @@
 <script lang="ts">
-const FACES = ['inspections', 'clocks', 'tractors', 'census'] as const
+const FACES = ['levels', 'inspections', 'clocks', 'tractors', 'census'] as const
 type Face = (typeof FACES)[number]
 
 interface MakeRow {
@@ -55,7 +55,7 @@ import { preloadInspectionClocks } from '~/components/InspectionClocks.vue'
 
 const props = defineProps<{ phase: 'idle' | 'busy' | 'results' }>()
 
-const face = ref<Face>('inspections')
+const face = ref<Face>('levels')
 const tractors = ref<TractorFile | null>(tractorCache)
 const census = ref<CensusFile | null>(censusCache)
 const reduced = ref(false)
@@ -67,6 +67,7 @@ const makes = computed(() => {
 })
 
 const label = computed(() => {
+  if (face.value === 'levels') return 'Inspection levels'
   if (face.value === 'clocks') return 'Inspection start hour and weekday'
   if (face.value === 'tractors') return 'Class-8 tractor inspection shares'
   if (face.value === 'census') return 'Census snapshot and change ledger'
@@ -78,8 +79,8 @@ onMounted(async () => {
   void preloadInspectionClocks(siteUrl('data/inspection_analytics.json')).then(file => {
     clocksReady = !!file
   })
-  if (FACES[cursor] === 'inspections') {
-    face.value = 'inspections'
+  if (FACES[cursor] === 'levels' || FACES[cursor] === 'inspections') {
+    face.value = FACES[cursor]
     void ensureLoaded().then(syncCaches)
   } else {
     await ensureLoaded()
@@ -123,13 +124,13 @@ function pickReady(start: number): Face {
   for (let step = 0; step < FACES.length; step++) {
     const index = (start + step) % FACES.length
     const name = FACES[index]
-    if (name === 'inspections' || (name === 'clocks' && clocksReady) || (name === 'tractors' && tractorCache) || (name === 'census' && censusCache)) {
+    if (name === 'levels' || name === 'inspections' || (name === 'clocks' && clocksReady) || (name === 'tractors' && tractorCache) || (name === 'census' && censusCache)) {
       cursor = index
       return name
     }
   }
   cursor = 0
-  return 'inspections'
+  return 'levels'
 }
 
 function finite(n: unknown): n is number {
@@ -181,7 +182,8 @@ function swatch(make: string) {
       <span>{{ label }}</span>
       <p>National counts from the published snapshot {{ census?.dataset_version }}.</p>
     </header>
-    <InspectionClocks v-if="face === 'clocks'" />
+    <InspectionLevelCards v-if="face === 'levels'" />
+    <InspectionClocks v-else-if="face === 'clocks'" />
     <InspectionDesk v-else-if="face === 'inspections'" />
 
     <div v-else-if="face === 'tractors' && tractors" class="desk-face">

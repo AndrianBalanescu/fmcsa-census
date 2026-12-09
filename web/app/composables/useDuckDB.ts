@@ -7,7 +7,7 @@ import {
   type CarrierPredicate,
   type SortKey
 } from './useCarrierFilters'
-import { resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
+import { remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
 import { HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
 
 let db: DuckDB.AsyncDuckDB | null = null
@@ -229,7 +229,8 @@ export async function getInsuranceFilings(dot: number): Promise<InsuranceFilingR
   if (!Number.isSafeInteger(clean) || clean <= 0) return []
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'insurance_filings.parquet')
-  const source = url.replace(/'/g, "''")
+  if (!(await remoteParquetAvailable(url))) throw new Error('This snapshot does not include the insurance filing file.')
+  const source = sqlLiteral(url)
   const res = await conn.query(`
     SELECT docket, form_code, type_code, class_code, company, policy_no, effective_date, max_cov_amount, underl_lim_amount, trans_date
     FROM '${source}'
@@ -309,9 +310,6 @@ export function normalizeShipperName(raw: string): string {
   s = s.replace(/\s+/g, ' ').trim()
 
   // Canonical alias mapping for frequent fragmented officer strings
-  if (s.startsWith('XPO')) return 'XPO LOGISTICS'
-  if (s.startsWith('HOME DEPOT') || s.startsWith('THE HOME DEPOT')) return 'HOME DEPOT'
-  if (s.startsWith('EPSON')) return 'EPSON PORTLAND'
   if (s.startsWith('CLEARWATER')) return 'CLEARWATER PAPER'
   if (s.startsWith('TYSON')) return 'TYSON FOODS'
   if (s.startsWith('WALMART') || s.startsWith('WAL-MART') || s.startsWith('WAL MART')) return 'WALMART'
@@ -408,7 +406,7 @@ export async function getCarrierShippers(dotNumber: number, limit = 20): Promise
 /** Recorded shipper text for one USDOT. This reads the artifact, not the ranked head. */
 export async function searchCarrierShippers(dotNumber: number, query: string, limit = 40): Promise<CarrierShipperRecord[]> {
   const cleanDot = Math.floor(Number(dotNumber))
-  const needle = String(query || '').trim().toUpperCase().replace(/[%_]/g, '').replace(/'/g, "''")
+  const needle = sqlLiteral(String(query || '').trim().toUpperCase().replace(/[%_]/g, ''))
   if (!cleanDot || cleanDot <= 0 || needle.length < 2) return []
 
   const { db, conn } = await getDuckDB()
@@ -468,7 +466,7 @@ export async function getShipperCarrierGroup(
   const { db, conn } = await getDuckDB()
   const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-  const escaped = cleanName.replace(/'/g, "''")
+  const escaped = sqlLiteral(cleanName)
 
   try {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
@@ -551,7 +549,7 @@ export async function getTopShippersLeaderboard(
 ): Promise<TopShipperLeaderboardItem[]> {
   const { db, conn } = await getDuckDB()
   const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
-  const cleanQ = String(query || '').trim().toUpperCase().replace(/'/g, "''")
+  const cleanQ = sqlLiteral(String(query || '').trim().toUpperCase())
   const whereClause = cleanQ ? `WHERE shipper ILIKE '%${cleanQ}%'` : ''
 
   try {
@@ -589,7 +587,7 @@ export async function findCarriersByShipper(shipperName: string, limit = 50): Pr
   const { db, conn } = await getDuckDB()
   const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
   const shippersSource = `'${shippersUrl}'`
-  const escaped = cleanName.replace(/'/g, "''")
+  const escaped = sqlLiteral(cleanName)
 
   try {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
@@ -667,6 +665,66 @@ async function inspectionHistorySql(conn: any, historyUrl: string, where: string
 
 export async function getCarrierInspectionHistory(dotNumber: number, limit = 50): Promise<InspectionRecord[]> {
   return queryCarrierInspections(dotNumber, limit)
+}
+
+export interface InspectionLevelMonth {
+  /** YYYYMM from the inspection row date. */
+  month: number
+  key: string
+  n: number
+}
+
+const LEVEL_NAMES: Record<string, string> = {
+  '1': 'Level 1 full',
+  '2': 'Level 2 walk-around',
+  '3': 'Level 3 driver only',
+  '4': 'Level 4 special study',
+  '5': 'Level 5 vehicle only',
+  '6': 'Level 6 radioactive'
+}
+
+let levelMonthTask: Promise<InspectionLevelMonth[] | null> | null = null
+
+/** Inspection rows by level and month. Null means the history file could not be read. */
+export function fetchInspectionLevelMonths(): Promise<InspectionLevelMonth[] | null> {
+  if (!levelMonthTask) {
+    levelMonthTask = readInspectionLevelMonths().then(rows => {
+      if (!rows) levelMonthTask = null
+      return rows
+    })
+  }
+  return levelMonthTask
+}
+
+async function readInspectionLevelMonths(): Promise<InspectionLevelMonth[] | null> {
+  try {
+    const { db, conn } = await getDuckDB()
+    const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+    if (!(await remoteParquetAvailable(historyUrl))) return null
+    const cols = await availableColumns(conn, historyUrl)
+    if (!cols.has('date') || !cols.has('lvl')) return null
+    const from = historyUrl.startsWith('omc_cache_') ? `'${historyUrl}'` : `'${sqlLiteral(historyUrl)}'`
+    const res = await conn.query(`
+      SELECT (date / 100)::INTEGER AS month,
+             CAST(lvl AS VARCHAR) AS lvl,
+             count(*)::INTEGER AS n
+      FROM ${from}
+      WHERE date IS NOT NULL AND date > 0
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+    `)
+    return res.toArray().map((row: { month?: number; lvl?: string; n?: number }) => {
+      const code = String(row.lvl || '').trim()
+      return {
+        month: Number(row.month || 0),
+        key: LEVEL_NAMES[code] || (code ? `Level ${code}` : 'Level not recorded'),
+        n: Number(row.n || 0)
+      }
+    }).filter((row: InspectionLevelMonth) => row.month >= 190001 && row.n > 0)
+  } catch (err) {
+    console.warn('Could not group inspections by level:', err)
+    return null
+  }
 }
 
 /** History rows for one USDOT whose date is inside an inclusive YYYYMMDD span. */
@@ -751,7 +809,7 @@ export async function getHistoryRunLengths(dotNumber: number): Promise<HistoryRu
   if (!cleanDot || cleanDot <= 0) return null
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const historySource = `'${historyUrl.replace(/'/g, "''")}'`
+  const historySource = `'${sqlLiteral(historyUrl)}'`
   try {
     const sql = `
       WITH ordered AS (
@@ -859,7 +917,7 @@ export async function getCurrentCleanStreak(dotNumber: number): Promise<number |
   if (!cleanDot || cleanDot <= 0) return null
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const historySource = `'${historyUrl.replace(/'/g, "''")}'`
+  const historySource = `'${sqlLiteral(historyUrl)}'`
   try {
     const sql = `
       WITH ordered AS (
@@ -891,7 +949,7 @@ export async function getBestCleanStreak(dotNumber: number): Promise<number | nu
   if (!cleanDot || cleanDot <= 0) return null
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const historySource = `'${historyUrl.replace(/'/g, "''")}'`
+  const historySource = `'${sqlLiteral(historyUrl)}'`
   try {
     const sql = `
       WITH ordered AS (
@@ -930,6 +988,8 @@ export interface SnapshotOosMarket {
   hazmatInsp: number
   inspTotal: number
   crashTotal: number
+  /** Crashes per 100 inspections in this safety file. Null when the file has no inspections. */
+  crashRate: number | null
 }
 
 /** The 100 companies with the most crashes, and the 100 with the most violations.
@@ -973,7 +1033,7 @@ export function getHeavyCountGreens(): Promise<HeavyCountGreens | null> {
 async function loadHeavyCountGreens(): Promise<HeavyCountGreens> {
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
-  const source = `'${safetyUrl.replace(/'/g, "''")}'`
+  const source = `'${sqlLiteral(safetyUrl)}'`
   const vehicle = filePointSql('vehicle_oos', 'vehicle_insp', 'vehicle_oos_rate', 'pool.vehicle_rate')
   const driver = filePointSql('driver_oos', 'driver_insp', 'driver_oos_rate', 'pool.driver_rate')
   const res = await conn.query(`
@@ -1019,7 +1079,7 @@ async function loadHeavyCountGreens(): Promise<HeavyCountGreens> {
 async function loadSnapshotOosMarket(): Promise<SnapshotOosMarket> {
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
-  const source = `'${safetyUrl.replace(/'/g, "''")}'`
+  const source = `'${sqlLiteral(safetyUrl)}'`
   const sql = `
     SELECT
       sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0)::DOUBLE AS vehicle_oos,
@@ -1055,7 +1115,126 @@ async function loadSnapshotOosMarket(): Promise<SnapshotOosMarket> {
     hazmatInsp,
     inspTotal: Number(row?.insp_total || 0),
     crashTotal: Number(row?.crash_total || 0),
+    crashRate: Number(row?.insp_total || 0) > 0
+      ? (Number(row?.crash_total || 0) / Number(row?.insp_total || 0)) * 100
+      : null,
   }
+}
+
+export interface CategoryStopCounts {
+  stops: number
+  unsafe: number
+  hos: number
+  maint: number
+  drugs: number
+  hazmat: number
+  fitness: number
+}
+
+function mapCategoryStops(row: Record<string, unknown> | undefined): CategoryStopCounts {
+  return {
+    stops: Number(row?.stops || 0),
+    unsafe: Number(row?.unsafe || 0),
+    hos: Number(row?.hos || 0),
+    maint: Number(row?.maint || 0),
+    drugs: Number(row?.drugs || 0),
+    hazmat: Number(row?.hazmat || 0),
+    fitness: Number(row?.fitness || 0),
+  }
+}
+
+/** One roadside stop is one report. A category counts when any unit on that stop has that violation count above zero. */
+function categoryStopSql(source: string, where: string, byDot: boolean): string {
+  const head = byDot
+    ? `SELECT dot,
+      count(*)::INTEGER AS stops,`
+    : `SELECT
+      count(*)::INTEGER AS stops,`
+  const tail = byDot ? 'GROUP BY dot' : ''
+  return `
+    WITH units AS (
+      SELECT
+        dot,
+        coalesce(report_state, '') || '|' || coalesce(report_number, '') || '|' || coalesce(insp_date, '') AS stop_key,
+        coalesce(unsafe_viol, 0) AS unsafe_viol,
+        coalesce(fatigued_viol, 0) AS fatigued_viol,
+        coalesce(vh_maint_viol, 0) AS vh_maint_viol,
+        coalesce(subt_alcohol_viol, 0) AS subt_alcohol_viol,
+        coalesce(hm_viol, 0) AS hm_viol,
+        coalesce(dr_fitness_viol, 0) AS dr_fitness_viol
+      FROM ${source}
+      ${where}
+    ),
+    stops AS (
+      SELECT dot, stop_key,
+        max(CASE WHEN unsafe_viol > 0 THEN 1 ELSE 0 END) AS unsafe,
+        max(CASE WHEN fatigued_viol > 0 THEN 1 ELSE 0 END) AS hos,
+        max(CASE WHEN vh_maint_viol > 0 THEN 1 ELSE 0 END) AS maint,
+        max(CASE WHEN subt_alcohol_viol > 0 THEN 1 ELSE 0 END) AS drugs,
+        max(CASE WHEN hm_viol > 0 THEN 1 ELSE 0 END) AS hazmat,
+        max(CASE WHEN dr_fitness_viol > 0 THEN 1 ELSE 0 END) AS fitness
+      FROM units
+      GROUP BY 1, 2
+    )
+    ${head}
+      sum(unsafe)::INTEGER AS unsafe,
+      sum(hos)::INTEGER AS hos,
+      sum(maint)::INTEGER AS maint,
+      sum(drugs)::INTEGER AS drugs,
+      sum(hazmat)::INTEGER AS hazmat,
+      sum(fitness)::INTEGER AS fitness
+    FROM stops
+    ${tail}
+  `
+}
+
+let categoryPoolTask: Promise<CategoryStopCounts | null> | null = null
+
+/** Pooled roadside stops for the six violation categories. Null when that parquet is absent. */
+export function getCategoryPool(): Promise<CategoryStopCounts | null> {
+  if (!categoryPoolTask) {
+    categoryPoolTask = loadCategoryPool().catch((err) => {
+      categoryPoolTask = null
+      console.warn('Could not pool roadside violation stops:', err)
+      return null
+    })
+  }
+  return categoryPoolTask
+}
+
+async function roadsideSource(): Promise<string | null> {
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'roadside_units.parquet')
+  if (!(await remoteParquetAvailable(url))) return null
+  const source = `'${sqlLiteral(url)}'`
+  const described = await conn.query(`DESCRIBE SELECT * FROM ${source}`)
+  const names = new Set(described.toArray().map((row: { column_name?: string }) => String(row.column_name)))
+  if (!names.has('unsafe_viol') || !names.has('report_number')) return null
+  return source
+}
+
+async function loadCategoryPool(): Promise<CategoryStopCounts | null> {
+  const source = await roadsideSource()
+  if (!source) return null
+  const { conn } = await getDuckDB()
+  const res = await conn.query(categoryStopSql(source, 'WHERE dot > 0', false))
+  return mapCategoryStops(res.toArray()[0] as Record<string, unknown> | undefined)
+}
+
+/** Stop counts for the listed USDOTs. Missing dots are absent from the map. */
+export async function getCategoryHits(dots: number[]): Promise<Map<number, CategoryStopCounts>> {
+  const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => dot > 0))]
+  const out = new Map<number, CategoryStopCounts>()
+  if (!ids.length) return out
+  const source = await roadsideSource()
+  if (!source) return out
+  const { conn } = await getDuckDB()
+  const res = await conn.query(categoryStopSql(source, `WHERE dot IN (${ids.join(',')})`, true))
+  for (const row of res.toArray() as Array<Record<string, unknown>>) {
+    const dot = Number(row.dot)
+    if (dot > 0) out.set(dot, mapCategoryStops(row))
+  }
+  return out
 }
 
 export interface StreakBoardRow {
@@ -1087,7 +1266,7 @@ export function whenHistoryRunsReady(fn: () => void): () => void {
 async function buildRunTable(): Promise<boolean> {
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const history = `'${historyUrl.replace(/'/g, "''")}'`
+  const history = `'${sqlLiteral(historyUrl)}'`
   await conn.query(`
     CREATE OR REPLACE TEMP TABLE run_best AS
     WITH ordered AS (
@@ -1175,8 +1354,8 @@ export async function getLeftOffBoard(scopeState: string | null = null): Promise
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   const vinUrl = await resolveDataSource(db, 'vin_plate_index.parquet')
-  const q = (url: string) => `'${url.replace(/'/g, "''")}'`
-  const state = scopeState && scopeState !== 'ALL' ? scopeState.replace(/'/g, "''") : ''
+  const q = (url: string) => `'${sqlLiteral(url)}'`
+  const state = scopeState && scopeState !== 'ALL' ? sqlLiteral(scopeState) : ''
   const stateSql = state ? `AND c.st = '${state}'` : ''
   const gate = (field: string) =>
     `(c.${field} >= 100 AND coalesce(v.vin_seen, 0)::BIGINT * 100 < c.${field}::BIGINT AND coalesce(s.vehicle_insp, 0)::BIGINT * 10 < c.${field}::BIGINT)`
@@ -1255,6 +1434,94 @@ export async function getLeftOffBoard(scopeState: string | null = null): Promise
   }
 }
 
+/** Top 100 by MCS-150 miles. Status A, one row per DOT, miles above 0.
+ *  recentYears is the browser calendar year and the year before it.
+ *  any is every stored mileage year, including years long before the MCS-150 date.
+ *  Null means the query failed. */
+export async function getReportedMilesBoards(
+  scopeState: string | null,
+  recentYears: [number, number]
+): Promise<{ recent: StreakBoardRow[]; any: StreakBoardRow[] } | null> {
+  const { db, conn } = await getDuckDB()
+  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+  const state = scopeState && scopeState !== 'ALL' ? sqlLiteral(scopeState) : ''
+  const stateSql = state ? `AND st = '${state}'` : ''
+  const [older, newer] = recentYears
+  const lo = Math.trunc(Math.min(older, newer))
+  const hi = Math.trunc(Math.max(older, newer))
+  const yearExpr = `try_cast(nullif(trim(cast(mcs150_mileage_year AS VARCHAR)), '') AS INTEGER)`
+  const sql = `
+    WITH canonical AS (
+      SELECT * EXCLUDE (rn) FROM (
+        SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
+          row_number() OVER (
+            PARTITION BY dot
+            ORDER BY mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC
+          ) AS rn
+        FROM '${sqlLiteral(detailsUrl)}'
+        WHERE status = 'A' ${stateSql}
+      ) WHERE rn = 1
+    ),
+    base AS (
+      SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
+        ${yearExpr} AS yr
+      FROM canonical
+      WHERE mcs150_mileage > 0
+    ),
+    picked AS (
+      SELECT 'any' AS bucket, dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date, rk FROM (
+        SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
+          row_number() OVER (ORDER BY mcs150_mileage DESC, dot ASC) AS rk
+        FROM base
+      ) WHERE rk <= 100
+      UNION ALL
+      SELECT 'recent' AS bucket, dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date, rk FROM (
+        SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
+          row_number() OVER (ORDER BY mcs150_mileage DESC, dot ASC) AS rk
+        FROM base
+        WHERE yr BETWEEN ${lo} AND ${hi}
+      ) WHERE rk <= 100
+    )
+    SELECT bucket, dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date, rk
+    FROM picked
+    ORDER BY bucket, rk
+  `
+  try {
+    const res = await conn.query(sql)
+    const any: StreakBoardRow[] = []
+    const recent: StreakBoardRow[] = []
+    const rows = (res.toArray() as Array<Record<string, unknown>>)
+      .sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)) || Number(a.rk) - Number(b.rk))
+    const push = (bucket: StreakBoardRow[], row: Record<string, unknown>) => {
+      const dot = Number(row.dot || 0)
+      const city = String(row.city || '')
+      const st = String(row.st || '')
+      const loc = [city, st].filter(Boolean).join(', ')
+      const year = String(row.mcs150_mileage_year ?? '').trim()
+      const filed = String(row.mcs150_date ?? '').trim()
+      const day = /^\d{8}$/.test(filed) ? `${filed.slice(0, 4)}-${filed.slice(4, 6)}-${filed.slice(6, 8)}` : filed
+      const bits = [`USDOT ${dot}`]
+      if (loc) bits.push(loc)
+      bits.push(`year ${year || 'blank'}`)
+      if (day) bits.push(`MCS-150 ${day}`)
+      bucket.push({
+        rank: bucket.length + 1,
+        dot,
+        name: String(row.name || '(NAME NOT ON FILE)'),
+        subtext: bits.join(' · '),
+        value: Number(row.mcs150_mileage || 0),
+        metricLabel: 'Reported miles',
+        st
+      })
+    }
+    for (const row of rows) push(String(row.bucket) === 'recent' ? recent : any, row)
+    return { recent, any }
+  } catch (err) {
+    console.warn('Could not rank reported miles:', err)
+    return null
+  }
+}
+
 /** Longest consecutive runs in the inspection history file, top 100 of each kind.
  *  Clean: viol, oos, driver OOS, and vehicle OOS are all present and all zero.
  *  Violation run: viol is present and greater than zero.
@@ -1269,7 +1536,7 @@ export async function getStreakBoards(): Promise<{
   if (!await ensureHistoryRuns()) return null
   const { db, conn } = await getDuckDB()
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-  const details = `'${detailsUrl.replace(/'/g, "''")}'`
+  const details = `'${sqlLiteral(detailsUrl)}'`
   const sql = `
     WITH ranked AS (
       SELECT kind, streak, dot FROM (
@@ -1316,7 +1583,7 @@ export async function getStreakBoards(): Promise<{
   }
 }
 
-/** Top 100 by mean file points. Both the vehicle row and the driver row must exist.
+/** Top 100 by AVG. Both the vehicle row and the driver row must exist.
  *  The arithmetic matches filePoints(). Null means the query failed. */
 let meanFilePointsBoardCache: { url: string; rows: StreakBoardRow[] } | null = null
 
@@ -1325,8 +1592,8 @@ export async function getMeanFilePointsBoard(): Promise<StreakBoardRow[] | null>
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   if (meanFilePointsBoardCache?.url === safetyUrl) return meanFilePointsBoardCache.rows
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-  const safety = `'${safetyUrl.replace(/'/g, "''")}'`
-  const details = `'${detailsUrl.replace(/'/g, "''")}'`
+  const safety = `'${sqlLiteral(safetyUrl)}'`
+  const details = `'${sqlLiteral(detailsUrl)}'`
   const vehicle = filePointSql('s.vehicle_oos', 's.vehicle_insp', 's.vehicle_oos_rate', 'pool.vehicle_rate')
   const driver = filePointSql('s.driver_oos', 's.driver_insp', 's.driver_oos_rate', 'pool.driver_rate')
   try {
@@ -1359,14 +1626,14 @@ export async function getMeanFilePointsBoard(): Promise<StreakBoardRow[] | null>
         name: String(row.name || '').trim() || '(NAME NOT ON FILE)',
         subtext: `USDOT ${dot}${loc ? ` · ${loc}` : ''}`,
         value: Number(row.points || 0),
-        metricLabel: 'mean file points',
+        metricLabel: 'AVG',
         st,
       }
     })
     meanFilePointsBoardCache = { url: safetyUrl, rows }
     return rows
   } catch (err) {
-    console.warn('Could not rank mean file points:', err)
+    console.warn('Could not rank AVG:', err)
     return null
   }
 }
@@ -1377,14 +1644,14 @@ export interface MeanFilePointPlace {
   points: number
 }
 
-/** Places 1–1000 by mean file points. Same order as getMeanFilePointsBoard: highest average, then USDOT. */
+/** Places 1–1000 by AVG. Same order as getMeanFilePointsBoard: highest average, then USDOT. */
 let meanFilePointTopCache: { url: string; rows: Map<number, MeanFilePointPlace> } | null = null
 
 export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPlace> | null> {
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   if (meanFilePointTopCache?.url === safetyUrl) return meanFilePointTopCache.rows
-  const safety = `'${safetyUrl.replace(/'/g, "''")}'`
+  const safety = `'${sqlLiteral(safetyUrl)}'`
   const vehicle = filePointSql('s.vehicle_oos', 's.vehicle_insp', 's.vehicle_oos_rate', 'pool.vehicle_rate')
   const driver = filePointSql('s.driver_oos', 's.driver_insp', 's.driver_oos_rate', 'pool.driver_rate')
   try {
@@ -1420,7 +1687,7 @@ export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPl
     meanFilePointTopCache = { url: safetyUrl, rows }
     return rows
   } catch (err) {
-    console.warn('Could not rank the top 1000 mean file points:', err)
+    console.warn('Could not rank the top 1000 by AVG:', err)
     return null
   }
 }
@@ -1437,7 +1704,7 @@ export async function getOosRatePlaces(dotNumber: number): Promise<{ vehicle: Oo
   if (!dot || dot <= 0) return null
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
-  const safety = `'${safetyUrl.replace(/'/g, "''")}'`
+  const safety = `'${sqlLiteral(safetyUrl)}'`
   try {
     const row = (await conn.query(`
       WITH mine AS (
@@ -1484,7 +1751,7 @@ export async function getHistoryMix(dotNumber: number): Promise<HistoryMix | nul
   if (!dot || dot <= 0) return null
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const history = `'${historyUrl.replace(/'/g, "''")}'`
+  const history = `'${sqlLiteral(historyUrl)}'`
   try {
     const row = (await conn.query(`
       SELECT count(*)::INTEGER AS rows,
@@ -1519,7 +1786,7 @@ export async function getTopShipperShare(dotNumber: number): Promise<ShipperShar
   if (!dot || dot <= 0) return null
   const { db, conn } = await getDuckDB()
   const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
-  const shippers = `'${shippersUrl.replace(/'/g, "''")}'`
+  const shippers = `'${sqlLiteral(shippersUrl)}'`
   try {
     const row = (await conn.query(`
       SELECT shipper, loads::INTEGER AS loads, sum(loads) OVER ()::INTEGER AS named_loads
@@ -1574,8 +1841,8 @@ function stateClause(state: string[] | undefined, prefix = ''): string | null {
   if (list.length === 0) return null
   const col = `${prefix}st`
   const singleState = list[0]
-  if (list.length === 1 && singleState !== undefined) return `${col} = '${singleState.replace(/'/g, "''")}'`
-  return `${col} IN (${list.map(s => `'${s.replace(/'/g, "''")}'`).join(', ')})`
+  if (list.length === 1 && singleState !== undefined) return `${col} = '${sqlLiteral(singleState)}'`
+  return `${col} IN (${list.map(s => `'${sqlLiteral(s)}'`).join(', ')})`
 }
 
 export interface CarrierChange {
@@ -1622,7 +1889,14 @@ async function availableColumns(conn: any, url: string): Promise<Set<string>> {
   return cols
 }
 function colExpr(prefix: string, cols: Set<string>, name: string, alias?: string): string {
-  return cols.has(name) ? `${prefix}.${name}${alias ? ` AS ${alias}` : ''}` : `NULL AS ${alias ?? name}`
+  const as = alias ?? name
+  if (!cols.has(name)) return `NULL AS ${as}`
+  // DuckDB-WASM 1.5.4 throws "PlainSkip not implemented" when a filter skips
+  // rows of bipd_insurance_required. That column is INT32 PLAIN. Adding zero
+  // makes the scan materialize the page. NULL + 0 is still NULL, and a stored
+  // integer (older generations put cargo_req here) is unchanged.
+  if (name === 'bipd_insurance_required') return `(${prefix}.${name} + 0) AS ${as}`
+  return `${prefix}.${name}${alias ? ` AS ${alias}` : ''}`
 }
 
 const DETAIL_COLUMNS: Array<[string, string?]> = [
@@ -2073,6 +2347,10 @@ function hasBrowseFilters(filters: SearchFilters): boolean {
   return (filters.predicates?.length ?? 0) > 0
 }
 
+// Queries here are SQL text. A value inside '...' writes an apostrophe as ''.
+// City, name, and address text can contain one (O'FALLON). One quote would end
+// the string and leave the rest as broken SQL. Report numbers, VINs, plates,
+// and file paths go through this same function so the rule lives in one place.
 function sqlLiteral(value: string): string {
   return value.replace(/'/g, "''")
 }
@@ -2131,6 +2409,10 @@ function censusClauses(predicates: CarrierPredicate[], prefix: string): string[]
       else if (predicate.id === 'country') clauses.push(`UPPER(trim(cast(${column} AS VARCHAR))) = '${sqlLiteral(predicate.value.toUpperCase())}'`)
     } else if (predicate.kind === 'range' && !predicateUsesSafety(predicate)) {
       clauses.push(...boundClause(qcol(prefix, predicate.field), predicate.min, predicate.max))
+      if (predicate.field === 'mcs150_mileage' && (predicate.yearMin != null || predicate.yearMax != null)) {
+        const year = `try_cast(nullif(trim(cast(${qcol(prefix, 'mcs150_mileage_year')} AS VARCHAR)), '') AS INTEGER)`
+        clauses.push(...boundClause(year, predicate.yearMin, predicate.yearMax))
+      }
     } else if (predicate.kind === 'op') {
       const column = qcol(prefix, 'op_type')
       const letters = predicate.values.filter(value => value !== 'blank').map(value => `'${value}'`)
@@ -2210,7 +2492,7 @@ function censusNumber(value: unknown): number | null {
 async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<CarrierSearchResult | null> {
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'inactive_census.parquet')
-  const source = url.replace(/'/g, "''")
+  const source = sqlLiteral(url)
   const where = mcOnly ? `mc = ${num}` : `dot = ${num}`
   const res = await conn.query(`SELECT * FROM '${source}' WHERE ${where} LIMIT 2`)
   const rows = res.toArray() as Record<string, string>[]
@@ -2332,7 +2614,8 @@ export async function getAuthorityHistory(dot: number): Promise<AuthorityEvent[]
   if (!Number.isSafeInteger(clean) || clean <= 0) return []
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'authority_history.parquet')
-  const source = url.replace(/'/g, "''")
+  if (!(await remoteParquetAvailable(url))) throw new Error('This snapshot does not include the authority history file.')
+  const source = sqlLiteral(url)
   const res = await conn.query(`
     SELECT docket, authority, action, served, disposition, disposition_served
     FROM '${source}'
@@ -2369,8 +2652,8 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
   const { db, conn } = await getDuckDB()
   const idxUrl = await resolveDataSource(db, 'vin_plate_index.parquet').catch(() => null)
   if (!idxUrl) return []
-  const list = keys.map(v => `'${v.replace(/'/g, "''")}'`).join(',')
-  const source = idxUrl.replace(/'/g, "''")
+  const list = keys.map(v => `'${sqlLiteral(v)}'`).join(',')
+  const source = sqlLiteral(idxUrl)
   const res = await conn.query(`
     WITH hits AS (
       SELECT vin_norm, dot, count(*)::INTEGER AS n,
@@ -2393,7 +2676,7 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
   const names = new Map<number, string>()
   if (dots.length) {
     const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-    const details = detailsUrl.replace(/'/g, "''")
+    const details = sqlLiteral(detailsUrl)
     const named = await conn.query(`SELECT dot, name FROM '${details}' WHERE dot IN (${dots.join(',')})`)
     for (const row of named.toArray() as Array<Record<string, unknown>>) names.set(Number(row.dot), String(row.name || ''))
   }
@@ -2519,7 +2802,7 @@ async function lookupInspectionId(inspectionId: string): Promise<InspectionSearc
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const cols = await availableColumns(conn, historyUrl)
   if (!cols.has('inspection_id')) return null
-  const source = historyUrl.replace(/'/g, "''")
+  const source = sqlLiteral(historyUrl)
   const res = await conn.query(`
     SELECT inspection_id, dot, report_no, st, date
     FROM '${source}'
@@ -2547,7 +2830,7 @@ async function lookupInspectionId(inspectionId: string): Promise<InspectionSearc
 
 /** A 10-character report number lives on the inspection row. The unit index is the second copy. */
 async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'], conn: Awaited<ReturnType<typeof getDuckDB>>['conn'], reportNumber: string): Promise<InspectionSearchHit[]> {
-  const key = reportNumber.replace(/'/g, "''")
+  const key = sqlLiteral(reportNumber)
   const hits: InspectionSearchHit[] = []
   const seen = new Set<string>()
   function push(dotRaw: unknown, dateRaw: unknown, stateRaw: unknown, reportRaw: unknown) {
@@ -2572,7 +2855,7 @@ async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'
     const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
     const cols = await availableColumns(conn, historyUrl)
     if (cols.has('report_no')) {
-      const source = historyUrl.replace(/'/g, "''")
+      const source = sqlLiteral(historyUrl)
       const res = await conn.query(`
         SELECT DISTINCT dot, report_no, st, date
         FROM '${source}'
@@ -2591,7 +2874,7 @@ async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'
     if (!idxUrl) return hits
     const cols = await availableColumns(conn, idxUrl)
     if (!cols.has('report_number')) return hits
-    const source = idxUrl.replace(/'/g, "''")
+    const source = sqlLiteral(idxUrl)
     const res = await conn.query(`
       SELECT DISTINCT dot, upper(trim(CAST(report_state AS VARCHAR))) AS report_state, CAST(insp_date AS VARCHAR) AS insp_date, upper(trim(CAST(report_number AS VARCHAR))) AS report_number
       FROM '${source}'
@@ -2649,10 +2932,10 @@ async function searchCarriersInner(
   const wroteSeparator = /[|,;]/.test(q)
   const looksLikeStreet = /^\d+\s+\S/.test(addressPhrase) && /\b\d{5}(?:-\d{4})?\b/.test(addressPhrase)
   if (searchField === 'all' && (wroteSeparator || looksLikeStreet) && addressPhrase.split(' ').length >= 3) {
-    const escaped = addressPhrase.replace(/'/g, "''")
+    const escaped = sqlLiteral(addressPhrase)
     const withoutCountry = addressPhrase.replace(/\s+US$/, '')
-    const escapedShort = withoutCountry.replace(/'/g, "''")
-    const detailsSource = `'${detailsUrl.replace(/'/g, "''")}'`
+    const escapedShort = sqlLiteral(withoutCountry)
+    const detailsSource = `'${sqlLiteral(detailsUrl)}'`
     try {
       const idxRes = await conn.query(`
         SELECT DISTINCT dot FROM ${detailsSource}
@@ -2780,10 +3063,10 @@ async function searchCarriersInner(
   if (isVin || isPlate) {
     const idxUrl = await resolveDataSource(db, 'vin_plate_index.parquet').catch(() => null)
     if (idxUrl) {
-      const key = compact.replace(/'/g, "''")
+      const key = sqlLiteral(compact)
       const matchCol = isVin ? 'vin_norm' : 'plate_norm'
       try {
-        const source = idxUrl.replace(/'/g, "''")
+        const source = sqlLiteral(idxUrl)
         const idxRes = await conn.query(
           `SELECT DISTINCT dot FROM '${source}' WHERE ${matchCol} = '${key}' AND dot IS NOT NULL`
         )
@@ -2803,8 +3086,8 @@ async function searchCarriersInner(
   const conditions: string[] = []
 
   if (q) {
-    const escaped = q.toUpperCase().replace(/'/g, "''")
-    const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => w.replace(/'/g, "''"))
+    const escaped = sqlLiteral(q.toUpperCase())
+    const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => sqlLiteral(w))
 
     if (searchField === 'officer') {
       // Every typed word should match in officer_1 or officer_2 (order-independent)
@@ -2899,8 +3182,8 @@ async function searchCarriersInner(
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   let orderByClause = ''
   if (q && searchField === 'officer') {
-    const escaped = q.toUpperCase().replace(/'/g, "''")
-    const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => w.replace(/'/g, "''"))
+    const escaped = sqlLiteral(q.toUpperCase())
+    const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => sqlLiteral(w))
     const multiWordCheck = words.length > 1
       ? `WHEN (${words.map(w => `(UPPER(coalesce(c.officer_1,'')) LIKE '%${w}%' OR UPPER(coalesce(c.officer_2,'')) LIKE '%${w}%')`).join(' AND ')}) THEN 70`
       : ''
@@ -2917,7 +3200,7 @@ async function searchCarriersInner(
       ) DESC, c.power_units DESC, c.dot ASC
     `
   } else if (q && searchField === 'name') {
-    const escaped = q.toUpperCase().replace(/'/g, "''")
+    const escaped = sqlLiteral(q.toUpperCase())
     orderByClause = `
       ORDER BY (
         CASE
@@ -2934,8 +3217,8 @@ async function searchCarriersInner(
       ) DESC, c.power_units DESC, c.dot ASC
     `
   } else if (q && searchField === 'all') {
-    const escaped = q.toUpperCase().replace(/'/g, "''")
-    const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => w.replace(/'/g, "''"))
+    const escaped = sqlLiteral(q.toUpperCase())
+    const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => sqlLiteral(w))
     const numCheck = digits ? `
       WHEN CAST(c.dot AS VARCHAR) = '${digits}' THEN 100
       WHEN CAST(coalesce(c.mc, 0) AS VARCHAR) = '${digits}' THEN 98
@@ -3060,9 +3343,9 @@ export async function countMatchingCarriers(query: string, filters: SearchFilter
   const { db, conn } = await getDuckDB()
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
   const searchField = filters.searchField || 'all'
-  const escaped = q.toUpperCase().replace(/'/g, "''")
+  const escaped = sqlLiteral(q.toUpperCase())
   const digits = q.replace(/\D/g, '')
-  const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => w.replace(/'/g, "''"))
+  const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => sqlLiteral(w))
   const conditions: string[] = []
 
   if (q) {
@@ -3356,7 +3639,7 @@ async function getCarrierChangesInner(options: {
     conditions.push(`epoch(coalesce(ch.source_updated_at, ch.first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - ${Math.floor(options.windowDays) * 86400} FROM '${changesUrl}')`)
   }
   if (options.category && options.category !== 'all') {
-    conditions.push(`category = '${options.category.replace(/'/g, "''")}'`)
+    conditions.push(`category = '${sqlLiteral(options.category)}'`)
   } else {
     conditions.push(`category IN (${FILING_CHANGE_SQL})`)
   }
@@ -3414,7 +3697,7 @@ export async function getFilingChangeCarrierPage(offset = 0, limit = 50, windowD
   if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100) throw new Error('Invalid change-feed limit')
   const { db, conn } = await getDuckDB()
   const changesUrl = await resolveDataSource(db, 'changes.parquet')
-  const src = `'${changesUrl.replace(/'/g, "''")}'`
+  const src = `'${sqlLiteral(changesUrl)}'`
   const where = `category IN (${FILING_CHANGE_SQL}) AND epoch(coalesce(source_updated_at, first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - ${Math.floor(windowDays) * 86400} FROM ${src})`
   const countRes = await conn.query(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
   const total = Number(countRes.toArray()[0]?.total ?? 0)
@@ -3445,8 +3728,8 @@ export async function getInsightKeyCarrierPage(
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
   const cols = await availableColumns(conn, detailsUrl)
   if (!cols.has(column)) throw new Error(`This snapshot has no ${column}`)
-  const src = `'${detailsUrl.replace(/'/g, "''")}'`
-  const list = usable.map(key => `'${key.replace(/'/g, "''")}'`).join(',')
+  const src = `'${sqlLiteral(detailsUrl)}'`
+  const list = usable.map(key => `'${sqlLiteral(key)}'`).join(',')
   const where = `${column} IN (${list})`
   const countRes = await conn.query(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
   const total = Number(countRes.toArray()[0]?.total ?? 0)
@@ -3587,7 +3870,7 @@ export async function findCarriersByEmail(
     return { ...empty, verdict: 'unknown' }
   }
 
-  const escaped = queried.replace(/'/g, "''")
+  const escaped = sqlLiteral(queried)
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)))
 
   // Compare lowercase-trimmed on both sides: the stored values are inconsistent
@@ -3762,7 +4045,7 @@ async function getSharedCarrierGroupInner(
   }
 
   const scols = await availableColumns(conn, safetyUrl)
-  const escapedKey = cleanKey.replace(/'/g, "''")
+  const escapedKey = sqlLiteral(cleanKey)
   const detailsSource = detailsUrl.startsWith('omc_cache_') ? `'${detailsUrl}'` : `'${detailsUrl}'`
   const safetySource = safetyUrl.startsWith('omc_cache_') ? `'${safetyUrl}'` : `'${safetyUrl}'`
 

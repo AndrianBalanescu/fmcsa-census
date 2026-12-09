@@ -100,7 +100,7 @@ function onKey(event: KeyboardEvent) {
 function onPointerDown(event: PointerEvent) {
   const target = event.target
   if (!(target instanceof Element)) return
-  if (target.closest('.record-panel, .record-panel-rail, .change-modal, .omc-expand, .who-open, .scr-ins-modal, .side-list-root')) return
+  if (target.closest('.record-panel, .record-panel-rail, .change-modal, .filing-sheet, .omc-expand, .who-open, .scr-ins-modal, .side-list-root')) return
   emit('close')
 }
 
@@ -196,6 +196,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: auto;
+  padding-top: 14px;
   background: #f7fafb;
   border-bottom: 1px solid #dce5eb;
   box-shadow: 0 12px 32px rgba(16, 44, 54, 0.16);

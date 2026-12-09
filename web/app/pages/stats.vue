@@ -7,11 +7,15 @@ import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
 import TruckAnalytics from '~/components/TruckAnalytics.vue'
 import MarketWeeks from '~/components/MarketWeeks.vue'
 import ChartLabBoard from '~/components/ChartLabBoard.vue'
+import CategoryMonthChart from '~/components/CategoryMonthChart.vue'
 import {
   getTopShippersLeaderboard,
   getStreakBoards,
+  fetchInspectionLevelMonths,
   getLeftOffBoard,
   getMeanFilePointsBoard,
+  getReportedMilesBoards,
+  type InspectionLevelMonth,
   type StreakBoardRow,
   type TopShipperLeaderboardItem
 } from '~/composables/useDuckDB'
@@ -67,6 +71,18 @@ const stateQuery = ref('')
 const timeWindow = ref<6 | 12 | 24>(12)
 const activeCategory = ref('')
 const primaryTab = ref<'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'changes'>('observatory')
+const levelRows = ref<InspectionLevelMonth[] | null>(null)
+const levelLoading = ref(false)
+const levelError = ref('')
+async function loadLevelMonths() {
+  if (levelRows.value || levelLoading.value) return
+  levelLoading.value = true
+  levelError.value = ''
+  const rows = await fetchInspectionLevelMonths()
+  levelLoading.value = false
+  if (!rows) levelError.value = 'The inspection history could not be grouped by level.'
+  else levelRows.value = rows
+}
 const route = useRoute()
 const router = useRouter()
 const modal = ref<HTMLDialogElement | null>(null)
@@ -124,7 +140,7 @@ const filteredScopes = computed(() => ['ALL', ...scopes.value].filter(s => s.inc
 const scoped = computed(() => selectedEntries.value)
 const categoryGroup = ref('all')
 const STREAK_CATEGORIES = [
-  { id: 'file_points', title: 'Highest mean file points', label: 'mean file points', group: 'safety' },
+  { id: 'file_points', title: 'Highest AVG', label: 'AVG', group: 'safety' },
   { id: 'clean_run', title: 'Longest clean inspection run', label: 'clean inspections in a row', group: 'safety' },
   { id: 'vclear_run', title: 'Longest run without vehicle OOS', label: 'history rows without vehicle OOS', group: 'safety' },
   { id: 'dclear_run', title: 'Longest run without driver OOS', label: 'history rows without driver OOS', group: 'safety' },
@@ -140,7 +156,7 @@ function loadFilePointsBoard() {
   filePointsLoading.value = true
   filePointsError.value = ''
   filePointsRequest = getMeanFilePointsBoard().then(rows => {
-    if (!rows) filePointsError.value = 'The mean file points count failed.'
+    if (!rows) filePointsError.value = 'The AVG ranking failed.'
     else filePointsBoard.value = rows
   }).catch((err: unknown) => {
     filePointsError.value = err instanceof Error ? err.message : String(err)
@@ -178,6 +194,42 @@ const leftOffLoading = ref(false)
 const leftOffError = ref('')
 const leftOffState = ref('')
 let leftOffInflight = ''
+const milesWindow = ref<'recent' | 'any'>('recent')
+const milesBoards = ref<{ recent: StreakBoardRow[]; any: StreakBoardRow[] } | null>(null)
+const milesLoading = ref(false)
+const milesError = ref('')
+const milesState = ref('')
+let milesInflight = ''
+const milesYears = computed((): [number, number] => {
+  const current = new Date().getFullYear()
+  return [current - 1, current]
+})
+const milesYearLabel = computed(() => `${milesYears.value[0]}–${milesYears.value[1]}`)
+function loadReportedMiles() {
+  const state = selectedState.value
+  if (milesBoards.value && milesState.value === state) return
+  if (milesInflight === state) return
+  milesInflight = state
+  if (milesState.value !== state) milesBoards.value = null
+  milesLoading.value = true
+  milesError.value = ''
+  void getReportedMilesBoards(state === 'ALL' ? null : state, milesYears.value).then(boards => {
+    if (milesInflight !== state) return
+    if (!boards) milesError.value = 'The reported-miles ranking failed.'
+    else {
+      milesBoards.value = boards
+      milesState.value = state
+    }
+  }).catch((err: unknown) => {
+    if (milesInflight !== state) return
+    milesError.value = err instanceof Error ? err.message : String(err)
+  }).finally(() => {
+    if (milesInflight === state) {
+      milesInflight = ''
+      milesLoading.value = false
+    }
+  })
+}
 function loadLeftOff() {
   const state = selectedState.value
   if (leftOff.value && leftOffState.value === state) return
@@ -206,6 +258,11 @@ function loadLeftOff() {
 const entries = (id: string) => {
   if (id === 'file_points') return filePointsBoard.value || []
   if (id === 'left_off') return leftOff.value || []
+  if (id === 'reported_miles') {
+    const boards = milesBoards.value
+    if (!boards) return []
+    return milesWindow.value === 'recent' ? boards.recent : boards.any
+  }
   if (id === 'clean_run') return streakBoards.value?.clean || []
   if (id === 'viol_run') return streakBoards.value?.violation || []
   if (id === 'vclear_run') return streakBoards.value?.vehicleClear || []
@@ -229,14 +286,6 @@ const stateRing = computed(() => {
     { label: 'Rest of this list', value: rest, color: STATE_COLORS[6] }
   ])
 })
-const LEVEL_NOTES: Record<string, string> = {
-  '1': 'North American Standard. The officer checks the driver (license, medical card, hours) and the vehicle.',
-  '2': 'Walk-around. Driver credentials plus a vehicle check that does not go under the truck.',
-  '3': 'Driver only. License, medical certificate, and hours. The vehicle is not inspected.',
-  '4': 'One-time special study. A focused look at one component, not a full inspection.',
-  '5': 'Vehicle only. No driver present, so there is no driver out-of-service result.',
-  '6': 'Enhanced inspection for radioactive hazardous materials. Small count, longer time on the scale.'
-}
 const number = (value: number | string | undefined | null) => typeof value === 'number' ? value.toLocaleString() : (value ?? '0')
 const { showInactiveFilings } = useDeskSettings()
 function inactiveNote(item: { inactiveCount?: number }) {
@@ -380,7 +429,6 @@ const obsLevels = computed<InspectionLevelPoint[]>(() => {
   if (!inspObs.value) return []
   return inspObs.value.levels_by_scope[selectedState.value] || []
 })
-const maxLevelTotal = computed(() => Math.max(1, ...obsLevels.value.map(l => l.total)))
 
 const obsLocations = computed<InspectionLocationItem[]>(() => {
   if (!inspObs.value) return []
@@ -518,7 +566,10 @@ function selectState(value: string) {
   selectedState.value = value
   showStateMenu.value = false
   void loadSelectedScope(value)
-  if (primaryTab.value === 'leaderboards') loadLeftOff()
+  if (primaryTab.value === 'leaderboards') {
+    loadLeftOff()
+    loadReportedMiles()
+  }
 }
 async function loadSelectedScope(scope: string) {
   if (!report.value || !report.value.scopes[scope]) return
@@ -594,6 +645,7 @@ function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderb
     void loadStreakBoards()
     void loadFilePointsBoard()
     loadLeftOff()
+    loadReportedMiles()
   }
   const query: Record<string, string | string[]> = {}
   for (const [name, value] of Object.entries(route.query)) {
@@ -615,6 +667,7 @@ function jumpToCategory() {
   const params = new URLSearchParams(window.location.search)
   const category = params.get('category')
   if (params.get('state') && report.value?.scopes[params.get('state')!]) selectedState.value = params.get('state')!
+  if (category === 'reported_miles') loadReportedMiles()
   if (category && INSIGHT_CATEGORIES.some(c => c.id === category)) void open(category)
 }
 const workspaceEl = ref<HTMLElement | null>(null)
@@ -643,6 +696,7 @@ onMounted(async () => {
   if (road) stickyRo.observe(road)
   if (masterNavEl.value) stickyRo.observe(masterNavEl.value)
   window.addEventListener('resize', measureStickyOffsets)
+  void loadLevelMonths()
   await refresh()
   try {
     const res = await fetch(siteUrl('data/processed/truck_analytics.json'))
@@ -804,6 +858,15 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             <article class="insights-card"><header><div><p>Distinct crash IDs</p><h2>Monthly reported crash activity</h2></div><BarChart3 :size="16" /></header><div class="insights-bars"><div v-for="row in crashRows" :key="row.month" class="insights-bar-row" :title="`${row.month}: ${number(row.total)} crashes; ${number(row.fatal_crashes)} fatal crashes; ${number(row.injury_crashes)} injury crashes; ${number(row.tow_away)} tow-away`"><span>{{ row.month }}</span><div><i class="crash-bar" :style="{ width: `${row.total / maxCrash * 100}%` }" /></div><strong>{{ number(row.total) }}</strong></div><p v-if="!crashRows.length" class="insights-empty">No crash time series for this jurisdiction.</p></div></article>
           </div>
         </div>
+
+        <CategoryMonthChart
+          title="Inspection levels"
+          note="Inspection rows in the published history, counted by level and by month. A level is the inspection type written on the row. It is not the 24-month safety rollup and not a safety rating."
+          unit="inspections"
+          :loading="levelLoading"
+          :error="levelError"
+          :rows="levelRows"
+        />
 
         <!-- INSPECTION INTELLIGENCE & WEIGH STATION OBSERVATORY (fx4q-ay7w) -->
         <section v-if="inspObs && obsSummary" class="obs-section" aria-labelledby="obs-heading">
@@ -1193,66 +1256,8 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           </div>
         </div>
 
-        <div class="obs-panel obs-span-3 obs-levels">
-          <div class="obs-levels-grid">
-            <article v-for="lvl in obsLevels" :key="lvl.level" class="obs-level-card">
-              <div class="obs-level-top">
-                <div class="obs-level-title">
-                  <span class="obs-level-pill">Level {{ lvl.level }}</span>
-                  <InfoTooltip
-                    :title="`Level ${lvl.level}`"
-                    :text="LEVEL_NOTES[String(lvl.level)] || lvl.description"
-                    :meta="lvl.description"
-                    align="left"
-                    position="bottom"
-                  />
-                </div>
-                <div class="obs-level-count-block">
-                  <strong class="obs-level-count">{{ number(lvl.total) }}</strong>
-                  <small>inspections</small>
-                </div>
-              </div>
-              <h3>{{ lvl.description }}</h3>
-              <div class="obs-level-share">
-                <div class="obs-level-share-label">
-                  <span>Share of inspections</span>
-                  <strong>{{ pct(lvl.total, obsSummary.total) }}%</strong>
-                </div>
-                <div
-                  class="obs-level-bar"
-                  :title="`${number(lvl.total)} of ${number(obsSummary.total)} inspections in this scope were Level ${lvl.level}`"
-                >
-                  <i :style="{ width: `${Math.max(1.5, (lvl.total / Math.max(1, obsSummary.total)) * 100)}%` }" />
-                </div>
-              </div>
-              <dl class="obs-level-facts">
-                <div>
-                  <dt>Median time</dt>
-                  <dd>{{ lvl.median_duration_min }}m</dd>
-                </div>
-                <div>
-                  <dt>Average time</dt>
-                  <dd>{{ lvl.avg_duration_min }}m</dd>
-                </div>
-                <div :title="`${number(lvl.with_violations)} inspections recorded at least one violation`">
-                  <dt>Violations</dt>
-                  <dd>{{ pct(lvl.with_violations, lvl.total) }}%</dd>
-                </div>
-                <div :title="`${number(lvl.with_oos)} inspections put the vehicle, the driver, or both out of service`">
-                  <dt>Out of service</dt>
-                  <dd>{{ pct(lvl.with_oos, lvl.total) }}%</dd>
-                </div>
-                <div :title="`${number(lvl.vehicle_oos)} vehicle out-of-service orders`">
-                  <dt>Vehicle OOS</dt>
-                  <dd>{{ number(lvl.vehicle_oos) }}</dd>
-                </div>
-                <div :title="`${number(lvl.driver_oos)} driver out-of-service orders`">
-                  <dt>Driver OOS</dt>
-                  <dd>{{ number(lvl.driver_oos) }}</dd>
-                </div>
-              </dl>
-            </article>
-          </div>
+        <div v-if="obsLevels.length" class="obs-panel obs-span-3 obs-levels">
+          <InspectionLevelCards :levels="obsLevels" :total="obsSummary.total" />
         </div>
 
         <div class="obs-panel obs-weights">
@@ -1430,6 +1435,10 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </div>
             <button @click="open(category.id)" :aria-label="`View Top 100: ${category.title}`">Top 100<ArrowUpRight :size="13" /></button>
           </header>
+          <div v-if="category.id === 'reported_miles'" class="insights-window miles-window" role="tablist" aria-label="Reported miles year">
+            <button type="button" role="tab" :class="{ selected: milesWindow === 'recent' }" :aria-selected="milesWindow === 'recent'" @click="milesWindow = 'recent'">{{ milesYearLabel }}</button>
+            <button type="button" role="tab" :class="{ selected: milesWindow === 'any' }" :aria-selected="milesWindow === 'any'" @click="milesWindow = 'any'">Any year on file</button>
+          </div>
           <div v-if="category.id === 'states' && stateRing.length" class="insights-state-ring">
             <svg class="obs-donut" viewBox="0 0 42 42" aria-hidden="true">
               <circle v-for="slice in stateRing" :key="slice.label" cx="21" cy="21" r="15.5" fill="none" :stroke="slice.color" stroke-width="6" :stroke-dasharray="slice.dash" :stroke-dashoffset="slice.offset" transform="rotate(-90 21 21)" />
@@ -1479,14 +1488,17 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
               <strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
             </li>
           </ol>
+          <p v-else-if="category.id === 'reported_miles' && milesLoading" class="insights-empty">Reading MCS-150 miles and the year they were filed for…</p>
+          <p v-else-if="category.id === 'reported_miles' && milesError" class="insights-empty" role="alert">{{ milesError }}</p>
           <p v-else-if="category.id === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
           <p v-else-if="category.id === 'left_off' && leftOffError" class="insights-empty" role="alert">{{ leftOffError }}</p>
-          <p v-else-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging file points on the safety file…</p>
+          <p v-else-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging the vehicle row and the driver row on the safety file…</p>
           <p v-else-if="category.id === 'file_points' && filePointsError" class="insights-empty" role="alert">{{ filePointsError }}</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakLoading" class="insights-empty">Counting runs in the inspection history…</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakError" class="insights-empty" role="alert">{{ streakError }}</p>
           <p v-else class="insights-empty">No eligible records in this snapshot / jurisdiction.</p>
-          <footer>Top {{ Math.min(meterCategory(category.id) ? 12 : 10, entries(category.id).length) }} of {{ entries(category.id).length }} published <span>{{ selectedState === 'ALL' ? 'All jurisdictions' : selectedState }}</span></footer>
+          <footer v-if="category.id === 'reported_miles'">Top {{ Math.min(10, entries(category.id).length) }} of {{ entries(category.id).length }} · {{ milesWindow === 'recent' ? `mileage year ${milesYearLabel}` : 'any mileage year on file' }} · miles above 0 · active registrations <span>{{ selectedState === 'ALL' ? 'All jurisdictions' : selectedState }}</span></footer>
+          <footer v-else>Top {{ Math.min(meterCategory(category.id) ? 12 : 10, entries(category.id).length) }} of {{ entries(category.id).length }} published <span>{{ selectedState === 'ALL' ? 'All jurisdictions' : selectedState }}</span></footer>
         </article>
       </section>
       </div>
@@ -1502,6 +1514,10 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
         <div>
           <p class="insights-eyebrow"><Trophy :size="13" /> {{ selectedState === 'ALL' ? 'All jurisdictions (National)' : selectedState }} · Snapshot ranking</p>
           <h2>{{ active?.title }}</h2>
+          <div v-if="activeCategory === 'reported_miles'" class="insights-window miles-window" role="tablist" aria-label="Reported miles year">
+            <button type="button" role="tab" :class="{ selected: milesWindow === 'recent' }" :aria-selected="milesWindow === 'recent'" @click="milesWindow = 'recent'">{{ milesYearLabel }}</button>
+            <button type="button" role="tab" :class="{ selected: milesWindow === 'any' }" :aria-selected="milesWindow === 'any'" @click="milesWindow = 'any'">Any year on file</button>
+          </div>
         </div>
         <button aria-label="Close Top 100" class="insights-control" @click="close"><X :size="16" /></button>
       </div>
@@ -1547,12 +1563,15 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </tr>
           </tbody>
         </table>
-        <p v-if="activeCategory === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
+        <p v-if="activeCategory === 'reported_miles' && milesLoading" class="insights-empty">Reading MCS-150 miles and the year they were filed for…</p>
+        <p v-else-if="activeCategory === 'reported_miles' && milesError" class="insights-empty" role="alert">{{ milesError }}</p>
+        <p v-else-if="activeCategory === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
         <p v-else-if="activeCategory === 'left_off' && leftOffError" class="insights-empty" role="alert">{{ leftOffError }}</p>
         <p v-else-if="!entries(activeCategory).length" class="insights-empty">No eligible records.</p>
       </div>
       <footer>
-        <span>Up to 100 records · {{ stamp }} · Values as reported in this snapshot</span>
+        <span v-if="activeCategory === 'reported_miles'">Up to 100 · {{ milesWindow === 'recent' ? `mileage year ${milesYearLabel}` : 'any mileage year on file' }} · miles above 0 · active registrations · {{ stamp }}</span>
+        <span v-else>Up to 100 records · {{ stamp }} · Values as reported in this snapshot</span>
         <span class="insights-dialog-actions">
           <NuxtLink v-if="searchListTo" class="insights-control" :to="searchListTo"><Search :size="14" /> Open in full search</NuxtLink>
           <button class="insights-control" @click="downloadTable(activeCategory)"><Download :size="14" /> Download JSON</button>
@@ -1563,7 +1582,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 </template>
 
 <style scoped>
-.insights-workspace{background:#eef3f6;color:#172b3a;font:14px/1.45 Inter,ui-sans-serif,system-ui,sans-serif}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:#008938}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid #008938;outline-offset:3px}.insights-topbar{background:#fff;color:#172b3a;border-bottom:1px solid #dce5eb;display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:#008938;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:#526777}.insights-hero p{max-width:650px;margin:0;color:#526777;font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid #dce5eb;border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid #dce5eb;border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:#008938;color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526777;font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:#008938}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:#526777;margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid #dce5eb;border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:#526777;background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:#008938;color:white}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid #dce5eb;border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid #dce5eb;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:#526777;margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:#008938;font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:#526777}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:#008938;border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid #dce5eb;border-radius:999px;background:white;padding:7px 11px;color:#526777;font-size:11px;font-weight:650}.insights-category-tabs .selected{background:#102c36;border-color:#102c36;color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:#526777;font-size:12px}.insights-dialog{padding:0;border:1px solid #dce5eb;border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:#172b3a;box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid #dce5eb}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#526777;text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:#526777;background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
+.insights-workspace{background:#eef3f6;color:#172b3a;font:14px/1.45 Inter,ui-sans-serif,system-ui,sans-serif}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:#008938}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid #008938;outline-offset:3px}.insights-topbar{background:#fff;color:#172b3a;border-bottom:1px solid #dce5eb;display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:#008938;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:#526777}.insights-hero p{max-width:650px;margin:0;color:#526777;font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid #dce5eb;border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid #dce5eb;border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:#008938;color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526777;font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:#008938}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:#526777;margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid #dce5eb;border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:#526777;background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:#008938;color:white}.insights-card .miles-window,.insights-dialog-heading .miles-window{margin:10px 16px 0}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid #dce5eb;border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid #dce5eb;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:#526777;margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:#008938;font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:#526777}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:#008938;border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid #dce5eb;border-radius:999px;background:white;padding:7px 11px;color:#526777;font-size:11px;font-weight:650}.insights-category-tabs .selected{background:#102c36;border-color:#102c36;color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:#526777;font-size:12px}.insights-dialog{padding:0;border:1px solid #dce5eb;border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:#172b3a;box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid #dce5eb}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#526777;text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:#526777;background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
 /* High-Density Entity Clusters & Micro Tooltips */
 .insights-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .insights-dialog-actions .insights-control { text-decoration: none; white-space: nowrap; }
@@ -1738,7 +1757,6 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-clock { order: 1; }
 .obs-levels { order: 2; }
 .obs-heat { order: 3; }
-.obs-levels .obs-levels-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .obs-stations { order: 4; }
 .obs-weights { order: 5; }
 .obs-agencies { order: 6; }
@@ -1844,27 +1862,8 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 .obs-heatmap-table tbody td { cursor: pointer; font-weight: 650; transition: transform 0.08s ease; }
 .obs-heatmap-table tbody td:hover, .obs-heatmap-table tbody td:focus { outline: 2px solid #0f172a; z-index: 1; position: relative; }
 
-.obs-levels-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.obs-level-card { border: 1px solid #dae5eb; border-radius: 14px; padding: 12px 12px 10px; background: #fff; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.obs-level-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.obs-level-title { display: flex; align-items: center; gap: 4px; }
-.obs-level-pill { display: inline-block; background: #0c5d56; color: #ffffff; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
-.obs-level-card h3 { margin: 0; font-size: 12.5px; font-weight: 650; color: #3d5564; line-height: 1.35; min-height: 2.7em; }
-.obs-level-count-block { text-align: right; }
-.obs-level-count-block small { display: block; font-size: 10px; color: #6b8492; font-weight: 600; }
-.obs-level-count { font-size: 18px; font-weight: 800; color: #0f2938; font-variant-numeric: tabular-nums; line-height: 1; }
-.obs-level-share-label { display: flex; justify-content: space-between; font-size: 11px; color: #5c7482; margin-bottom: 4px; }
-.obs-level-share-label strong { color: #14303c; font-variant-numeric: tabular-nums; }
-.obs-level-bar { height: 8px; background: #e6eff2; border-radius: 999px; overflow: hidden; }
-.obs-level-bar i { display: block; height: 100%; background: #0c7a6b; border-radius: 999px; }
-.obs-level-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 2px 0 0; }
-.obs-level-facts div { min-width: 0; }
-.obs-level-facts dt { font-size: 10.5px; color: #6a8290; font-weight: 650; }
-.obs-level-facts dd { margin: 0; font-size: 13px; font-weight: 750; color: #173040; font-variant-numeric: tabular-nums; }
-
 @media (max-width: 1100px) {
   .obs-quad { grid-template-columns: 1fr 1fr; }
-  .obs-levels .obs-levels-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 960px) {
   .insights-workspace { width: 100%; max-width: 100%; overflow-x: clip; }
@@ -1895,7 +1894,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 }
 @media (max-width: 720px) {
   .obs-quad { grid-template-columns: 1fr; }
-  .obs-two-col, .obs-levels .obs-levels-grid { grid-template-columns: 1fr; }
+  .obs-two-col { grid-template-columns: 1fr; }
   .obs-weight-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important; }
 }
 </style>

@@ -1,14 +1,14 @@
-/** File points: points cleaner than this safety file's pooled out-of-service share.
+/** Gap: this safety file's pooled out-of-service share minus the company's share.
  *  One row is the vehicle inspections. The other row is the driver inspections.
- *  Mean file points is the average of those two rows. A row with no inspections
- *  is left out, and the mean exists only when both rows exist.
+ *  AVG is the average of those two rows. A row with no inspections
+ *  is left out, and the average exists only when both rows exist.
  *  Below five inspections, ten inspections at the file's pooled share are included
  *  before the comparison, so one stop cannot read as 0 or 100.
  *  This is not a safety rating and it does not decide who may haul a load. */
 
 export const FILE_POINTS_FLOOR = 5
 export const FILE_POINTS_PRIOR = 10
-/** A green whole-market score past this line is the desk's holy cow. Not a rating. */
+/** A green AVG past this line is named on the desk. Not a rating. */
 export const HOLY_COW_POINTS = 12.9
 export const HEAVY_COUNT_LEADERS = 100
 

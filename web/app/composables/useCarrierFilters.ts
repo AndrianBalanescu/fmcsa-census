@@ -92,7 +92,7 @@ export type TextField = 'city' | 'zip' | 'country' | 'business_org_desc'
 export type CarrierPredicate =
   | { id: 'states'; kind: 'states'; values: string[] }
   | { id: TextField; kind: 'text'; value: string }
-  | { id: NumberField; kind: 'range'; field: NumberField; min?: number; max?: number }
+  | { id: NumberField; kind: 'range'; field: NumberField; min?: number; max?: number; yearMin?: number; yearMax?: number }
   | { id: 'op'; kind: 'op'; values: Array<'A' | 'B' | 'C' | 'blank'> }
   | { id: AuthorityField; kind: 'authority'; field: AuthorityField; value: 'A' | 'I' | 'blank' }
   | { id: 'any-authority'; kind: 'anyAuthority' }
@@ -119,9 +119,9 @@ export interface CatalogItem {
 
 export const FILTER_CATALOG: CatalogItem[] = [
   { id: 'states', group: 'Place', label: 'State', hint: 'Census state. One chip, several codes.', editor: 'states' },
-  { id: 'city', group: 'Place', label: 'City', hint: 'City contains this text.', editor: 'contains' },
-  { id: 'zip', group: 'Place', label: 'ZIP', hint: 'ZIP starts with these characters.', editor: 'prefix' },
-  { id: 'country', group: 'Place', label: 'Country', hint: 'Country code, exact.', editor: 'exact' },
+  // { id: 'city', group: 'Place', label: 'City', hint: 'City contains this text.', editor: 'contains' },
+  // { id: 'zip', group: 'Place', label: 'ZIP', hint: 'ZIP starts with these characters.', editor: 'prefix' },
+  // { id: 'country', group: 'Place', label: 'Country', hint: 'Country code, exact.', editor: 'exact' },
 
   { id: 'power_units', group: 'Fleet on the filing', label: 'Power units', hint: 'Min and max. 0 is a real bound. A blank count stays out.', editor: 'range' },
   { id: 'truck_units', group: 'Fleet on the filing', label: 'Truck units', hint: 'Straight trucks and tractors on the filing. 0 is a real bound.', editor: 'range' },
@@ -129,7 +129,7 @@ export const FILTER_CATALOG: CatalogItem[] = [
   { id: 'drivers', group: 'Fleet on the filing', label: 'Drivers', hint: 'Total drivers on the filing. 0 is a real bound.', editor: 'range' },
   { id: 'total_cdl', group: 'Fleet on the filing', label: 'CDL', hint: 'CDL drivers on the filing. 0 is a real bound.', editor: 'range' },
   { id: 'intrastate_drivers', group: 'Fleet on the filing', label: 'Intrastate drivers', hint: 'Intrastate drivers on the filing. 0 is a real bound.', editor: 'range' },
-  { id: 'mcs150_mileage', group: 'Fleet on the filing', label: 'Reported miles', hint: 'MCS-150 miles for the reported year. Not an odometer. 0 stays 0.', editor: 'range' },
+  { id: 'mcs150_mileage', group: 'Fleet on the filing', label: 'Reported miles', hint: 'MCS-150 miles for mcs150_mileage_year. Not an odometer. 0 miles stays 0. A year bound uses that stored year. Year 0 is not a calendar year.', editor: 'range' },
 
   { id: 'op', group: 'Operation', label: 'Operation', hint: 'A interstate. B intrastate hazmat. C intrastate non-hazmat. A blank letter is its own choice.', editor: 'op' },
 
@@ -198,10 +198,14 @@ export function predicateColumns(predicate: CarrierPredicate): { census: string[
   switch (predicate.kind) {
     case 'states': return { census: ['st'], safety: [] }
     case 'text': return { census: [predicate.id], safety: [] }
-    case 'range':
-      return predicateUsesSafety(predicate)
-        ? { census: [], safety: [predicate.field] }
-        : { census: [predicate.field], safety: [] }
+    case 'range': {
+      if (predicateUsesSafety(predicate)) return { census: [], safety: [predicate.field] }
+      const census: string[] = []
+      if (predicate.min != null || predicate.max != null || predicate.field !== 'mcs150_mileage') census.push(predicate.field)
+      if (predicate.field === 'mcs150_mileage' && (predicate.yearMin != null || predicate.yearMax != null)) census.push('mcs150_mileage_year')
+      if (!census.length) census.push(predicate.field)
+      return { census, safety: [] }
+    }
     case 'op': return { census: ['op_type'], safety: [] }
     case 'authority': return { census: [predicate.field], safety: [] }
     case 'anyAuthority':
@@ -264,10 +268,16 @@ export function predicateLabel(predicate: CarrierPredicate): string {
       const name = catalogLabel(predicate.field)
       const min = predicate.min
       const max = predicate.max
-      if (min != null && max != null) return `${name} ${min}–${max}`
-      if (min != null) return `${name} ≥ ${min}`
-      if (max != null) return `${name} ≤ ${max}`
-      return name
+      let miles = name
+      if (min != null && max != null) miles = `${name} ${min}–${max}`
+      else if (min != null) miles = `${name} ≥ ${min}`
+      else if (max != null) miles = `${name} ≤ ${max}`
+      else if (predicate.field !== 'mcs150_mileage') miles = name
+      else miles = ''
+      const years = yearSpan(predicate.yearMin, predicate.yearMax)
+      if (miles && years) return `${miles} · year ${years}`
+      if (years) return `Reported miles year ${years}`
+      return miles || name
     }
     case 'op': {
       const parts = predicate.values.map(value => value === 'blank' ? 'blank' : `${value} · ${OP_LABEL[value]}`)
@@ -293,11 +303,20 @@ export function predicateLabel(predicate: CarrierPredicate): string {
   }
 }
 
+function yearSpan(min?: number, max?: number): string {
+  if (min != null && max != null) return min === max ? String(min) : `${min}–${max}`
+  if (min != null) return `≥ ${min}`
+  if (max != null) return `≤ ${max}`
+  return ''
+}
+
 export interface FilterDraft {
   text: string
   states: string[]
   min: string
   max: string
+  yearMin: string
+  yearMax: string
   op: Array<'A' | 'B' | 'C' | 'blank'>
   letter: '' | 'A' | 'I' | 'blank'
   flag: '' | 'Y' | 'N' | 'blank'
@@ -316,6 +335,8 @@ export function emptyDraft(): FilterDraft {
     states: [],
     min: '',
     max: '',
+    yearMin: '',
+    yearMax: '',
     op: [],
     letter: '',
     flag: '',
@@ -341,6 +362,8 @@ export function draftFromPredicate(predicate: CarrierPredicate): FilterDraft {
     case 'range':
       if (predicate.min != null) draft.min = String(predicate.min)
       if (predicate.max != null) draft.max = String(predicate.max)
+      if (predicate.yearMin != null) draft.yearMin = String(predicate.yearMin)
+      if (predicate.yearMax != null) draft.yearMax = String(predicate.yearMax)
       break
     case 'op':
       draft.op = [...predicate.values]
@@ -372,6 +395,16 @@ export function draftFromPredicate(predicate: CarrierPredicate): FilterDraft {
       break
   }
   return draft
+}
+
+/** Blank is unset. A 4-digit year from 1900 through 2100 is a bound. Anything else is invalid. */
+function parseYear(raw: string): number | undefined | null {
+  const text = raw.trim()
+  if (!text) return undefined
+  if (!/^\d{4}$/.test(text)) return null
+  const year = Number(text)
+  if (year < 1900 || year > 2100) return null
+  return year
 }
 
 function parseBound(raw: string): number | undefined {
@@ -420,10 +453,18 @@ export function predicateFromDraft(item: CatalogItem, draft: FilterDraft): Carri
     case 'min': {
       const min = parseBound(draft.min)
       const max = parseBound(draft.max)
-      if (min == null && max == null) return null
       if (min != null && max != null && min > max) return null
       const field = item.id as NumberField
-      return { id: field, kind: 'range', field, min, max }
+      if (field !== 'mcs150_mileage') {
+        if (min == null && max == null) return null
+        return { id: field, kind: 'range', field, min, max }
+      }
+      const yearMin = parseYear(draft.yearMin)
+      const yearMax = parseYear(draft.yearMax)
+      if (yearMin === null || yearMax === null) return null
+      if (yearMin != null && yearMax != null && yearMin > yearMax) return null
+      if (min == null && max == null && yearMin == null && yearMax == null) return null
+      return { id: field, kind: 'range', field, min, max, yearMin, yearMax }
     }
     case 'op': {
       const values = draft.op.filter((value): value is 'A' | 'B' | 'C' | 'blank' =>
@@ -495,7 +536,7 @@ export function defaultPredicates(settings: {
 
 const PARAM_ROOTS = new Set<string>([
   'st', 'city', 'zip', 'country', 'business_org_desc',
-  'power_units', 'truck_units', 'bus_units', 'drivers', 'total_cdl', 'intrastate_drivers', 'mcs150_mileage',
+  'power_units', 'truck_units', 'bus_units', 'drivers', 'total_cdl', 'intrastate_drivers', 'mcs150_mileage', 'mcs150_mileage_year',
   'op_type', 'authority',
   'common_authority_status', 'contract_authority_status', 'broker_authority_status',
   'property_chk', 'passenger_chk', 'hhg_chk', 'private_auth_chk', 'enterprise_chk',
@@ -538,6 +579,7 @@ export function encodeDeskQuery(predicates: CarrierPredicate[], sort: DeskSort |
         break
       case 'range':
         encodeNumber(params, predicate.field, predicate.min, predicate.max)
+        if (predicate.field === 'mcs150_mileage') encodeNumber(params, 'mcs150_mileage_year', predicate.yearMin, predicate.yearMax)
         break
       case 'op': {
         const letters = predicate.values.filter(value => value !== 'blank')
@@ -610,6 +652,24 @@ function decodeRange(params: URLSearchParams, field: NumberField): CarrierPredic
   return { id: field, kind: 'range', field, min, max }
 }
 
+function decodeYearParam(params: URLSearchParams, name: string): number | undefined {
+  const raw = param(params, name)
+  if (!raw) return undefined
+  const year = parseYear(raw)
+  return year == null ? undefined : year
+}
+
+function decodeMileage(params: URLSearchParams): CarrierPredicate | null {
+  const min = numberParam(params, 'mcs150_mileage.gte')
+  const max = numberParam(params, 'mcs150_mileage.lte')
+  const yearMin = decodeYearParam(params, 'mcs150_mileage_year.gte')
+  const yearMax = decodeYearParam(params, 'mcs150_mileage_year.lte')
+  if (min == null && max == null && yearMin == null && yearMax == null) return null
+  if (min != null && max != null && min > max) return null
+  if (yearMin != null && yearMax != null && yearMin > yearMax) return null
+  return { id: 'mcs150_mileage', kind: 'range', field: 'mcs150_mileage', min, max, yearMin, yearMax }
+}
+
 const NUMBER_FIELDS: NumberField[] = [
   'power_units', 'truck_units', 'bus_units', 'drivers', 'total_cdl', 'intrastate_drivers', 'mcs150_mileage',
   'bipd_required_amount', 'insurance_filings',
@@ -643,6 +703,11 @@ export function decodePredicates(params: URLSearchParams): CarrierPredicate[] {
   if (org) list.push({ id: 'business_org_desc', kind: 'text', value: org })
 
   for (const field of NUMBER_FIELDS) {
+    if (field === 'mcs150_mileage') {
+      const mileage = decodeMileage(params)
+      if (mileage) list.push(mileage)
+      continue
+    }
     const range = decodeRange(params, field)
     if (range) list.push(range)
   }
