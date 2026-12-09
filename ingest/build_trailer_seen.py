@@ -27,8 +27,13 @@ def build(csv_path: str, out_parquet: str) -> None:
     con = duckdb.connect()
     t0 = time.time()
     csv = _sql_string(csv_path)
-    out = _sql_string(out_parquet)
-    con.execute(f"""
+    # Write beside the target and rename only after the row count reads back. A
+    # crash mid-COPY must not leave a truncated parquet that fetch_publish.sh
+    # accepts on file size alone and then publishes.
+    temporary = out_parquet + ".part"
+    part = _sql_string(temporary)
+    try:
+        con.execute(f"""
         COPY (
             WITH units AS (
                 SELECT
@@ -64,11 +69,18 @@ def build(csv_path: str, out_parquet: str) -> None:
             LEFT JOIN multi m USING (vin_norm)
             GROUP BY p.dot
             ORDER BY p.dot
-        ) TO '{out}' (FORMAT PARQUET, COMPRESSION ZSTD)
-    """)
-    rows, trailers, shared = con.execute(
-        f"SELECT count(*), coalesce(sum(trailers), 0), coalesce(sum(shared), 0) FROM read_parquet('{out}')"
-    ).fetchone()
+        ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+        rows, trailers, shared = con.execute(
+            f"SELECT count(*), coalesce(sum(trailers), 0), coalesce(sum(shared), 0) FROM read_parquet('{part}')"
+        ).fetchone()
+        os.replace(temporary, out_parquet)
+    except Exception:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
+    finally:
+        con.close()
     print(f"trailer_seen rows={rows:,} trailer_vins={trailers:,} shared_slots={shared:,} in {time.time() - t0:.1f}s")
 
 

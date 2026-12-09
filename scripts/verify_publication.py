@@ -3,6 +3,7 @@
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 REQUIRED_PARQUETS = (
@@ -37,17 +38,30 @@ def digest(path):
 def verify(root):
     root = pathlib.Path(root)
     manifest = json.loads((root / "meta.json").read_text(encoding="utf-8"))
-    hashes, sizes = manifest.get("sha256", {}), manifest.get("bytes", {})
+    if not isinstance(manifest, dict):
+        raise ValueError("meta.json must contain a JSON object")
+    version = manifest.get("dataset_version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", version):
+        raise ValueError("meta.json dataset_version is not a YYYY-MM-DD date")
+    hashes, sizes = manifest.get("sha256"), manifest.get("bytes")
+    if not isinstance(hashes, dict) or not isinstance(sizes, dict):
+        raise ValueError("meta.json must contain sha256 and bytes objects")
     files = []
     for name in REQUIRED_PARQUETS:
         path = root / f"{name}.parquet"
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"required parquet missing or empty: {path}")
+        expected_hash = hashes.get(name)
+        expected_size = sizes.get(name)
+        if not isinstance(expected_hash, str) or len(expected_hash) != 64 or any(char not in "0123456789abcdef" for char in expected_hash):
+            raise ValueError(f"manifest sha256 is malformed: {path}")
+        if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 0:
+            raise ValueError(f"manifest byte count is malformed: {path}")
         actual_hash = digest(path)
-        if hashes.get(name) != actual_hash:
+        if expected_hash != actual_hash:
             raise ValueError(f"manifest sha256 mismatch: {path}")
-        if sizes.get(name) != path.stat().st_size:
-            raise ValueError(f"manifest byte count missing or mismatched: {path}")
+        if expected_size != path.stat().st_size:
+            raise ValueError(f"manifest byte count mismatch: {path}")
         files.append(path)
     for name in REQUIRED_JSON:
         path = root / name
@@ -69,15 +83,24 @@ def verify(root):
         raise ValueError(f"required stats index missing: {stats}")
     files.append(stats)
     stats_index = json.loads(stats.read_text(encoding="utf-8"))
-    scopes = stats_index.get("scopes", {})
-    if not scopes:
-        raise ValueError("stats index has no scopes")
-    for entry in scopes.values():
+    if not isinstance(stats_index, dict):
+        raise ValueError("stats index must contain a JSON object")
+    scopes = stats_index.get("scopes")
+    if not isinstance(scopes, dict) or not scopes:
+        raise ValueError("stats index has no valid scopes object")
+    for scope_name, entry in scopes.items():
+        if not isinstance(scope_name, str) or not isinstance(entry, dict):
+            raise ValueError("stats index scope entries must be named objects")
         name = entry.get("file")
-        if not isinstance(name, str) or pathlib.Path(name).name != name:
+        if not isinstance(name, str) or pathlib.Path(name).name != name or name in {"", ".", ".."}:
             raise ValueError("stats index scope file is not a safe basename")
+        byte_count, expected_hash = entry.get("bytes"), entry.get("sha256")
+        if not isinstance(byte_count, int) or isinstance(byte_count, bool) or byte_count < 0:
+            raise ValueError(f"stats scope has invalid byte count: {name}")
+        if not isinstance(expected_hash, str) or len(expected_hash) != 64 or any(char not in "0123456789abcdef" for char in expected_hash):
+            raise ValueError(f"stats scope has invalid SHA-256: {name}")
         path = stats.parent / name
-        if not path.is_file() or entry.get("bytes") != path.stat().st_size or entry.get("sha256") != digest(path):
+        if not path.is_file() or byte_count != path.stat().st_size or expected_hash != digest(path):
             raise ValueError(f"stats scope hash/bytes mismatch or missing: {name}")
         files.append(path)
     receipt = {

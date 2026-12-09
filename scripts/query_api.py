@@ -16,6 +16,7 @@ together. This service does not score a carrier and does not call QCMobile.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -211,9 +212,14 @@ def coerce(kind: str, raw: str, op: str) -> object:
             raise ValueError("integer is outside the published range")
         return number
     if kind == "float":
-        if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw.strip()):
+        stripped = raw.strip()
+        # A 300-digit literal parses to inf; reject the wire form, not just the value.
+        if len(stripped) > 64 or not re.fullmatch(r"-?\d+(?:\.\d+)?", stripped):
             raise ValueError(f"expected a number, got {raw!r}")
-        return float(raw.strip())
+        number = float(stripped)
+        if not math.isfinite(number):
+            raise ValueError("number is out of range")
+        return number
     if len(raw) > MAX_TEXT:
         raise ValueError("text filter is longer than 200 characters")
     return raw

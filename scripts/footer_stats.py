@@ -2,10 +2,11 @@
 """
 scripts/footer_stats.py — Compact footer pulse artifact generator.
 
-Emits web/public/data/footer_stats.json (~2KB): the national inspection
-figures the footer shows, taken from inspection_analytics.json so a page
-does not download that file. ALL is the national scope the stats page
-opens on. US is one reporting jurisdiction, not the country.
+Emits web/public/data/footer_stats.json: the national inspection figures
+the footer shows, taken from inspection_analytics.json so a page does not
+download that file. ALL is the national scope the stats page opens on.
+US is one reporting jurisdiction, not the country. `levels` is the ALL
+rows of levels 1–6, the same cards the stats page draws.
 
 The artifact carries its own generation stamp and is registered in
 audit_health.py's VOLATILE_JSONS cadence registry.
@@ -19,6 +20,38 @@ ROOT = Path(__file__).resolve().parent.parent
 ANALYTICS_PATH = ROOT / "web" / "public" / "data" / "inspection_analytics.json"
 FOOTER_PATH = ROOT / "web" / "public" / "data" / "footer_stats.json"
 CHANGE_FEED_PATH = ROOT / "web" / "public" / "data" / "change-feed-meta.json"
+
+
+def national_levels(analytics: dict) -> list:
+    rows = (analytics.get("levels_by_scope") or {}).get("ALL")
+    if not isinstance(rows, list) or not rows:
+        sys.exit("❌ inspection_analytics.json has no national ALL inspection levels")
+    numeric = (
+        "total", "with_violations", "with_oos", "driver_oos", "vehicle_oos",
+        "median_duration_min", "avg_duration_min",
+    )
+    out = []
+    seen: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            sys.exit("❌ a national inspection level row is not an object")
+        level = row.get("level")
+        if level not in {"1", "2", "3", "4", "5", "6"}:
+            sys.exit(f"❌ unexpected inspection level {level!r}")
+        description = row.get("description")
+        if not isinstance(description, str) or not description.strip():
+            sys.exit(f"❌ level {level} has no description")
+        bad = [
+            key for key in numeric
+            if isinstance(row.get(key), bool) or not isinstance(row.get(key), (int, float)) or row[key] < 0
+        ]
+        if bad:
+            sys.exit(f"❌ level {level} is missing numeric fields: {', '.join(bad)}")
+        seen.append(level)
+        out.append({"level": level, "description": description, **{key: row[key] for key in numeric}})
+    if len(seen) != len(set(seen)) or seen != sorted(seen, key=int):
+        sys.exit(f"❌ national levels are {seen}; expected levels 1–6 once, in order")
+    return out
 
 
 def main() -> None:
@@ -40,6 +73,7 @@ def main() -> None:
     bad = [key for key in required if isinstance(national.get(key), bool) or not isinstance(national.get(key), (int, float))]
     if bad:
         sys.exit(f"❌ national ALL scope is missing numeric fields: {', '.join(bad)}")
+    levels = national_levels(analytics)
 
     change_count = None
     if CHANGE_FEED_PATH.exists():
@@ -78,6 +112,7 @@ def main() -> None:
                 )
             },
         },
+        "levels": levels,
         "changes": {"count": change_count},
         "privacy_note": window.get("privacy_note"),
     }
