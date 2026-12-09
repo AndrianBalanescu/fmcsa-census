@@ -158,6 +158,10 @@ if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/traile
     log "Building trailer_seen from the roadside CSV already on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_trailer_seen.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/trailer_seen.parquet"
 fi
+if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/roadside_units.parquet" || "$STATE_DIR/raw/roadside_units.csv" -nt "$STATE_DIR/export/roadside_units.parquet" ) ]]; then
+    log "Building roadside_units from the roadside CSV already on disk"
+    "$PYTHON" "$PROJECT_DIR/ingest/build_roadside_units.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/roadside_units.parquet"
+fi
 FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
 trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
 GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness

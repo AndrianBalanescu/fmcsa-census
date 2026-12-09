@@ -260,8 +260,12 @@ def refresh_sources(force=False):
     try:
         with open(state_file, "r", encoding="utf-8") as f:
             saved_state = json.load(f)
-            previous = saved_state.get("sources", saved_state)
     except (OSError, ValueError):
+        saved_state = {}
+    # A hand-edited or truncated checkpoint must degrade to "no prior versions",
+    # not crash the hourly job with AttributeError outside the except tuple.
+    previous = saved_state.get("sources", saved_state) if isinstance(saved_state, dict) else {}
+    if not isinstance(previous, dict):
         previous = {}
 
     current = {}
@@ -291,8 +295,14 @@ def refresh_sources(force=False):
         if metadata is None:
             raise RuntimeError(f"Socrata metadata for {name} unreachable after retries: {last_err}")
         version = metadata.get("rowsUpdatedAt") or metadata.get("dataUpdatedAt")
-        if not version:
-            raise RuntimeError(f"FMCSA metadata for {name} did not contain an update timestamp")
+        if isinstance(version, str) and version.strip().isdigit():
+            version = int(version.strip())
+        # A dict/list/empty version must not be stored: it would compare unequal to
+        # every future epoch and force a multi-gigabyte download on every run.
+        if isinstance(version, bool) or not isinstance(version, (int, float)) or version <= 0:
+            raise RuntimeError(
+                f"FMCSA metadata for {name} did not contain a usable update timestamp: {version!r}"
+            )
         current[name] = version
 
     changed = force or any(previous.get(name) != version for name, version in current.items())
@@ -529,37 +539,12 @@ def build_authority_history(con, csv_path, out_parquet):
 
 def build_roadside_units(con, csv_path, out_parquet):
     """Unit rows the VIN index does not keep: make, trailer, and the OOS counts on that stop."""
-    if not (csv_path and os.path.exists(csv_path)):
-        raise FileNotFoundError(f"roadside units CSV missing: {csv_path}")
+    try:
+        from ingest.build_roadside_units import build
+    except ImportError:
+        from build_roadside_units import build
     print("\n--- Building roadside_units.parquet ---")
-    t0 = time.time()
-    ymd = _federal_ymd("insp_date")
-    _copy_supplementary(con, f"""SELECT
-        try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
-        nullif(trim(unit_make), '') unit_make,
-        nullif(trim(vin), '') vin,
-        nullif(trim(unit_license), '') unit_license,
-        nullif(trim(unit_license_state), '') unit_license_state,
-        nullif(trim(report_state), '') report_state,
-        nullif(trim(report_number), '') report_number,
-        nullif(trim(insp_date), '') insp_date,
-        {ymd} ymd,
-        nullif(trim(unit_make2), '') unit_make2,
-        nullif(trim(vin2), '') vin2,
-        try_cast(nullif(trim(vehicle_oos_total), '') AS INTEGER) vehicle_oos_total,
-        try_cast(nullif(trim(driver_oos_total), '') AS INTEGER) driver_oos_total,
-        try_cast(nullif(trim(basic_viol), '') AS INTEGER) basic_viol,
-        try_cast(nullif(trim(unsafe_viol), '') AS INTEGER) unsafe_viol,
-        try_cast(nullif(trim(fatigued_viol), '') AS INTEGER) fatigued_viol,
-        try_cast(nullif(trim(dr_fitness_viol), '') AS INTEGER) dr_fitness_viol,
-        try_cast(nullif(trim(subt_alcohol_viol), '') AS INTEGER) subt_alcohol_viol,
-        try_cast(nullif(trim(vh_maint_viol), '') AS INTEGER) vh_maint_viol,
-        try_cast(nullif(trim(hm_viol), '') AS INTEGER) hm_viol
-        FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
-        WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
-        ORDER BY dot, ymd DESC, report_number, vin
-    """, out_parquet)
-    print(f"  roadside units in {time.time() - t0:.1f}s")
+    build(csv_path, out_parquet, con=con)
 
 
 def build_insurance_filings(con, csv_path, out_parquet):
@@ -656,6 +641,26 @@ def _supplementary_schema_stale(con, out_dir):
                 return True
         except duckdb.Error:
             return True
+    # Companion files are only written when their source CSV is present, so an
+    # absent file is not stale. A present file written before a column was added
+    # is stale: the browser would otherwise range-read an old shape forever.
+    companions = {
+        'roadside_units': {'dot', 'insp_date', 'ymd', 'vin', 'unit_make',
+                           'vehicle_oos_total', 'driver_oos_total'},
+        'trailer_seen': {'dot', 'trailers', 'shared'},
+        'insurance_filings': {'dot', 'form_code', 'effective_date'},
+    }
+    for name, columns in companions.items():
+        path = os.path.join(out_dir, name + '.parquet')
+        if not os.path.exists(path):
+            continue
+        try:
+            schema = {row[0] for row in con.execute(
+                f"DESCRIBE SELECT * FROM read_parquet('{_sql_string(path)}')").fetchall()}
+        except duckdb.Error:
+            return True
+        if not columns.issubset(schema):
+            return True
     return False
 
 
@@ -687,11 +692,22 @@ def assert_oos_source_shape(con, oos_csv):
     ('ACTIVE'/'INACTIVE') in RESCIND_DATE, a parseable date in OOS_REASON, or a
     non-empty unparseable OOS_DATE.
     """
-    shifted_predicate = """(
+    # Detection must use the same three date formats the derivation below accepts.
+    # Probing only %Y-%m-%d would flag a legitimate YYYYMMDD order date as shifted
+    # (a false ACTIVE shift fails the build) and miss a shifted MM/DD/YYYY reason.
+    parsed_oos_date = """coalesce(
+        try_strptime(trim(coalesce(oos_date,'')),'%Y-%m-%d'),
+        try_strptime(trim(coalesce(oos_date,'')),'%m/%d/%Y'),
+        try_strptime(trim(coalesce(oos_date,'')),'%Y%m%d'))"""
+    parsed_reason_date = """coalesce(
+        try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d'),
+        try_strptime(trim(coalesce(oos_reason,'')),'%m/%d/%Y'),
+        try_strptime(trim(coalesce(oos_reason,'')),'%Y%m%d'))"""
+    shifted_predicate = f"""(
         upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
-        OR try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d') IS NOT NULL
+        OR {parsed_reason_date} IS NOT NULL
         OR (nullif(trim(coalesce(oos_date,'')),'') IS NOT NULL
-            AND try_strptime(trim(oos_date),'%Y-%m-%d') IS NULL)
+            AND {parsed_oos_date} IS NULL)
     )"""
     cache_key = (id(con), os.path.abspath(oos_csv), os.path.getmtime(oos_csv))
     if cache_key in _OOS_SHAPE_CACHE:
@@ -908,7 +924,9 @@ def append_profile_history(con, previous_snapshot, next_snapshot, history_path):
     return count
 
 def get_24_month_cutoff():
-    cutoff = datetime.now() - timedelta(days=731)
+    # UTC, matching carrier_insights.get_24_month_cutoff and the documented window.
+    # A naive local now() shifted the cutoff by up to a day from every other producer.
+    cutoff = datetime.now(timezone.utc) - timedelta(days=731)
     return cutoff.strftime("%Y%m%d")
 
 def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parquet, insurance_csv=None):
@@ -1199,6 +1217,7 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             0 AS crash_older
         FROM read_csv('{insp_csv}', header=true, all_varchar=true, ignore_errors=true)
         WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
+          AND try_strptime(nullif(trim(insp_date),''),'%Y%m%d') IS NOT NULL
           AND nullif(trim(insp_date),'') >= '{cutoff}'
         GROUP BY 1
         """)
@@ -1218,6 +1237,7 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             0 AS crash_older
         FROM read_csv('{crash_csv}', header=true, all_varchar=true, ignore_errors=true)
         WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
+          AND try_strptime(nullif(trim(report_date),''),'%Y%m%d') IS NOT NULL
           AND nullif(trim(report_date),'') >= '{cutoff}'
         GROUP BY 1
         """)
@@ -1232,7 +1252,7 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             count(*) AS crash_older
         FROM read_csv('{crash_csv}', header=true, all_varchar=true, ignore_errors=true)
         WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
-          AND nullif(trim(report_date),'') IS NOT NULL
+          AND try_strptime(nullif(trim(report_date),''),'%Y%m%d') IS NOT NULL
           AND nullif(trim(report_date),'') < '{cutoff}'
         GROUP BY 1
         """)
@@ -1506,8 +1526,13 @@ def write_dataset_meta(out_dir, source_versions=None):
             key: {"socrata_rows_updated_at": version}
             for key, version in sorted(source_versions.items())
         }
-    with open(os.path.join(out_dir, "meta.json"), "w", encoding="utf-8") as f:
+    # Atomic replace: a crash mid-write must not leave a truncated meta.json that
+    # clients and verify_publication.py then reject as a corrupt publication.
+    meta_path = os.path.join(out_dir, "meta.json")
+    temporary_meta = meta_path + ".part"
+    with open(temporary_meta, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
+    os.replace(temporary_meta, meta_path)
     total_rows = sum(row_counts.values())
     print(f"  meta.json: version {meta['dataset_version']}, {total_rows:,} rows across {len(sha256)} files ({time.time()-t0:.1f}s)")
     return meta
@@ -1530,6 +1555,8 @@ def main():
             saved_state = json.load(f)
         previous_versions = saved_state.get("sources", saved_state)
     except (OSError, ValueError):
+        previous_versions = {}
+    if not isinstance(previous_versions, dict):
         previous_versions = {}
     os.makedirs(OUT_DIR, exist_ok=True)
     if args.check_freshness:
@@ -1714,8 +1741,11 @@ def main():
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "change_feed_window_days": 30,
     }
-    with open(os.path.join(OUT_DIR, "change-feed-meta.json"), "w", encoding="utf-8") as f:
+    feed_meta_path = os.path.join(OUT_DIR, "change-feed-meta.json")
+    temporary_feed = feed_meta_path + ".part"
+    with open(temporary_feed, "w", encoding="utf-8") as f:
         json.dump(source_versions_payload, f, indent=2)
+    os.replace(temporary_feed, feed_meta_path)
     if args.check_freshness:
         save_source_versions(source_versions)
 

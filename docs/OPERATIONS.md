@@ -55,7 +55,7 @@ Companion files are published when the harvest wrote them. They are not in the s
 
 - `violations.parquet` and `violation_codes.json` from `8mt8-2mdr`
 - `authority_history.parquet` from `9mw4-x3tu`
-- `roadside_units.parquet` from the roadside CSV
+- `roadside_units.parquet` from the roadside CSV already on disk. `fetch_publish.sh` builds it when the parquet is missing or older than that CSV, including on a run whose census sources did not change
 - `insurance_filings.parquet` from the insurance CSV
 - `inactive_census.parquet` from status I rows of the census CSV
 
@@ -83,8 +83,11 @@ metadata and receipt, typechecks, and builds with
 `NUXT_PUBLIC_DATA_BASE_URL` set to that immutable generation. Local datasets are
 not bundled into the Pages artifact. Changes to the selected data URL require a
 new static build; changing an Actions variable does not change an existing app.
-Without an explicit data URL, the client helper stays same-origin: it never
-implicitly selects an external bucket.
+Without an explicit data URL, the built client stays same-origin: it never
+implicitly selects an external bucket. `nuxt dev` is the exception. It proxies
+`/data` to the generation named by the live site's `generation.json`, because
+the data host does not send `Access-Control-Allow-Origin` for localhost.
+`NUXT_DEV_DATA=local` keeps the dev server on `web/public/data`.
 
 After deployment, Pages verifies the selected `meta.json` against its receipt
 and checks **all seven** Parquets for HTTP `206`, exact four-byte `PAR1` body,
