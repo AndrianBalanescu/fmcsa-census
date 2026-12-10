@@ -64,7 +64,7 @@ function bipdPill(c: CarrierSearchResult): string {
 }
 
 const showFilingPills = (c: CarrierSearchResult) =>
-  authActive(c.common_auth) || authActive(c.contract_auth) || authActive(c.broker_auth) || !!bipdPill(c) || !!c.oos_date?.trim() || c.oos_col_present === false
+  authActive(c.common_auth) || authActive(c.contract_auth) || authActive(c.broker_auth) || !!bipdPill(c) || !!c.oos_date?.trim() || (c.oos_unknown_date_orders ?? 0) > 0 || c.oos_col_present === false
 
 function count(value: number | null | undefined): string {
   return formatFitCount(value)
@@ -271,7 +271,7 @@ const censusUrl = computed(() =>
           <span v-if="authActive(carrier.broker_auth)" class="pill broker" title="Broker authority is Active on the filing. This is not an operating verdict.">Broker</span>
           <span v-if="bipdPill(carrier)" class="pill ins" title="BIPD amount on the authority filing. Not a coverage opinion.">{{ bipdPill(carrier) }}</span>
           <HazmatMark v-if="showHazmat(carrier)" :indicator="carrier.hazmat_indicator" :inspections="carrier.hazmat_insp" :oos="carrier.hazmat_oos" />
-          <CarrierOosBadge :date="carrier.oos_date" :reason="carrier.oos_reason" :vintage="vintage" :oos-load-failed="carrier.oos_col_present === false" />
+          <CarrierOosBadge :date="carrier.oos_date" :reason="carrier.oos_reason" :vintage="vintage" :unknown-date-orders="carrier.oos_unknown_date_orders" :oos-load-failed="carrier.oos_col_present === false" />
         </span>
         <span v-if="officers.length" class="officers">
           <button
