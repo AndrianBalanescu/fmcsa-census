@@ -26,6 +26,13 @@ import urllib.request
 from datetime import datetime, timezone
 import duckdb
 
+# The OOS shift predicate, rescind boundary and date grammar are owned by
+# ingest/oos_selection.py. Repeating them here is how the audit and the producer
+# drifted apart once already (a rescind dated today read as in effect here and as
+# rescinded there).
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from ingest.oos_selection import PARSED_RESCIND_DATE, SHIFTED, TODAY_UTC
+
 DATA_DIR = "data/export"
 CARRIERS_PQ = os.path.join(DATA_DIR, "carriers_details.parquet")
 SAFETY_PQ = os.path.join(DATA_DIR, "safety.parquet")
@@ -349,19 +356,13 @@ def audit_zero_false_positives(con):
             WITH raw AS (
                 SELECT try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_num,
                        upper(nullif(trim(status),'')) AS st,
-                       coalesce(
-                           try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                           try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                           try_strptime(nullif(trim(rescind_date),''),'%Y%m%d'))::DATE AS resc
+                       {PARSED_RESCIND_DATE}::DATE AS resc
                 FROM read_csv('{OOS_CSV}', header=true, all_varchar=true, ignore_errors=true)
                 WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
-                  AND NOT (
-                    upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
-                    OR try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d') IS NOT NULL
-                  )
+                  AND NOT {SHIFTED}
             ), qualifying AS (
                 SELECT DISTINCT dot_num FROM raw
-                WHERE resc IS NULL OR resc > current_date
+                WHERE resc IS NULL OR resc > {TODAY_UTC}
             )
             SELECT
                 (SELECT count(*) FROM read_parquet('{CARRIERS_PQ}') WHERE oos_date IS NOT NULL) AS shown,
@@ -383,19 +384,13 @@ def audit_zero_false_positives(con):
             WITH raw AS (
                 SELECT try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_num,
                        upper(nullif(trim(status),'')) AS st,
-                       coalesce(
-                           try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                           try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                           try_strptime(nullif(trim(rescind_date),''),'%Y%m%d'))::DATE AS resc
+                       {PARSED_RESCIND_DATE}::DATE AS resc
                 FROM read_csv('{OOS_CSV}', header=true, all_varchar=true, ignore_errors=true)
                 WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
-                  AND NOT (
-                    upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
-                    OR try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d') IS NOT NULL
-                  )
+                  AND NOT {SHIFTED}
             ), qualifying AS (
                 SELECT DISTINCT dot_num FROM raw
-                WHERE resc IS NULL OR resc > current_date
+                WHERE resc IS NULL OR resc > {TODAY_UTC}
             )
             SELECT count(*) FROM qualifying q
             WHERE EXISTS (SELECT 1 FROM read_parquet('{CARRIERS_PQ}') c WHERE c.dot = q.dot_num)

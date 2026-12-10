@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - ingest/pipeline.py
+      - ingest/oos_selection.py
       - scripts/oos_regression.py
       - docs/OOS-REGRESSION.md
       - .github/workflows/oos-regression.yml
   pull_request:
     paths:
       - ingest/pipeline.py
+      - ingest/oos_selection.py
       - scripts/oos_regression.py
       - docs/OOS-REGRESSION.md
       - .github/workflows/oos-regression.yml

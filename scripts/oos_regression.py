@@ -14,6 +14,7 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ingest.pipeline import build_carriers_details
+from ingest.oos_selection import TODAY_UTC
 
 CENSUS_HEADER = (
     "dot_number,docket1prefix,docket1,legal_name,dba_name,status_code,"
@@ -37,7 +38,8 @@ def census_row(dot, status):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        today = duckdb.connect().execute("SELECT current_date").fetchone()[0]
+        # Same boundary expression the producer uses, so the case does not depend on the host time zone.
+        today = duckdb.connect().execute(f"SELECT {TODAY_UTC}").fetchone()[0]
         census = tmp / "census.csv"
         oos = tmp / "oos.csv"
         out = tmp / "carriers_details.parquet"
