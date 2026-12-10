@@ -564,7 +564,7 @@ def build_authority_history(con, csv_path, out_parquet):
     _copy_supplementary(con, f"""SELECT
         try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
         nullif(trim(docket_number), '') docket,
-        nullif(trim(mod_col_1), '') authority,
+        nullif(trim(op_auth_type), '') authority,
         nullif(trim(original_action_desc), '') action,
         nullif(trim(orig_served_date), '') served,
         coalesce(
