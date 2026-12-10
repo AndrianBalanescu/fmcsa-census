@@ -358,12 +358,10 @@ def audit_zero_false_positives(con):
                   AND NOT (
                     upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
                     OR try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d') IS NOT NULL
-                    OR (nullif(trim(coalesce(oos_date,'')),'') IS NOT NULL
-                        AND try_strptime(trim(oos_date),'%Y-%m-%d') IS NULL)
                   )
             ), qualifying AS (
                 SELECT DISTINCT dot_num FROM raw
-                WHERE resc IS NULL OR resc >= current_date
+                WHERE resc IS NULL OR resc > current_date
             )
             SELECT
                 (SELECT count(*) FROM read_parquet('{CARRIERS_PQ}') WHERE oos_date IS NOT NULL) AS shown,
@@ -394,17 +392,16 @@ def audit_zero_false_positives(con):
                   AND NOT (
                     upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
                     OR try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d') IS NOT NULL
-                    OR (nullif(trim(coalesce(oos_date,'')),'') IS NOT NULL
-                        AND try_strptime(trim(oos_date),'%Y-%m-%d') IS NULL)
                   )
             ), qualifying AS (
                 SELECT DISTINCT dot_num FROM raw
-                WHERE resc IS NULL OR resc >= current_date
+                WHERE resc IS NULL OR resc > current_date
             )
             SELECT count(*) FROM qualifying q
             WHERE EXISTS (SELECT 1 FROM read_parquet('{CARRIERS_PQ}') c WHERE c.dot = q.dot_num)
               AND NOT EXISTS (SELECT 1 FROM read_parquet('{CARRIERS_PQ}') c
-                              WHERE c.dot = q.dot_num AND c.oos_date IS NOT NULL)
+                              WHERE c.dot = q.dot_num
+                                AND (c.oos_date IS NOT NULL OR coalesce(c.oos_unknown_date_orders, 0) > 0))
         """).fetchone()[0]
         if missing > 0:
             sys.exit(

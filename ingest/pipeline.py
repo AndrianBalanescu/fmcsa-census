@@ -733,16 +733,14 @@ def assert_oos_source_shape(con, oos_csv):
          actively-effective order would silently hide a real one.
 
     A shift signature is unambiguous: no legitimate row carries a STATUS value
-    ('ACTIVE'/'INACTIVE') in RESCIND_DATE, a parseable date in OOS_REASON, or a
-    non-empty unparseable OOS_DATE.
+    ('ACTIVE'/'INACTIVE') in RESCIND_DATE or a parseable date in OOS_REASON.
+    A non-empty unparseable OOS_DATE is NOT a shift signature: it is an order whose
+    date is unknown. Treating it as a shift dropped unrescinded orders silently, so
+    derivation counts those rows in oos_unknown_date_orders instead.
     """
     # Detection must use the same three date formats the derivation below accepts.
     # Probing only %Y-%m-%d would flag a legitimate YYYYMMDD order date as shifted
     # (a false ACTIVE shift fails the build) and miss a shifted MM/DD/YYYY reason.
-    parsed_oos_date = """coalesce(
-        try_strptime(trim(coalesce(oos_date,'')),'%Y-%m-%d'),
-        try_strptime(trim(coalesce(oos_date,'')),'%m/%d/%Y'),
-        try_strptime(trim(coalesce(oos_date,'')),'%Y%m%d'))"""
     parsed_reason_date = """coalesce(
         try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d'),
         try_strptime(trim(coalesce(oos_reason,'')),'%m/%d/%Y'),
@@ -750,8 +748,6 @@ def assert_oos_source_shape(con, oos_csv):
     shifted_predicate = f"""(
         upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
         OR {parsed_reason_date} IS NOT NULL
-        OR (nullif(trim(coalesce(oos_date,'')),'') IS NOT NULL
-            AND {parsed_oos_date} IS NULL)
     )"""
     cache_key = (id(con), os.path.abspath(oos_csv), os.path.getmtime(oos_csv))
     if cache_key in _OOS_SHAPE_CACHE:
@@ -773,8 +769,8 @@ def assert_oos_source_shape(con, oos_csv):
         )
     if shifted:
         print(
-            f"  [validate] {shifted:,} of {total:,} raw OOS rows are structurally shifted "
-            f"(unescaped quotes); all are INACTIVE and are excluded from derivation."
+            f"  [validate] {shifted:,} of {total:,} raw OOS rows have fields that no longer "
+            f"match the header; they are excluded from derivation."
         )
     else:
         print(f"  [validate] OOS source shape intact ({total:,} rows, 0 shifted)")
@@ -1014,9 +1010,9 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                 NULL AS bipd_insurance_required,
                 try_cast(nullif(trim(min_cov_amount), '') AS INTEGER) AS bipd_required_amount,
                 nullif(trim(bond_file), '') AS bond_insurance_on_file,
-                coalesce(nullif(trim(bond_req), ''), 'N') AS bond_insurance_required,
+                nullif(trim(bond_req), '') AS bond_insurance_required,
                 nullif(trim(cargo_file), '') AS cargo_insurance_on_file,
-                coalesce(nullif(trim(cargo_req), ''), 'N') AS cargo_insurance_required,
+                nullif(trim(cargo_req), '') AS cargo_insurance_required,
                 nullif(trim(property_chk), '') AS property_chk,
                 nullif(trim(passenger_chk), '') AS passenger_chk,
                 nullif(trim(hhg_chk), '') AS hhg_chk,
@@ -1059,13 +1055,17 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
     # EARLIEST unrescinded order date (DOT 1000206: two unrescinded orders =>
     # 2011-03-01). Derivation therefore filters eligible rows on rescind state
     # alone and selects the EARLIEST qualifying order. Registration status
-    # filters the carrier population, not individual OOS rows. Same-day/future
-    # rescinds and unparseable nonempty dates were not exercised by the sample;
-    # unparseable dates fail these date predicates (conservative preexisting
-    # behavior).
+    # filters the carrier population, not individual OOS rows.
+    # Rescind boundary (one rule for both the order and the past-rescind bucket):
+    # a rescind dated on or before today is rescinded; a rescind dated after today,
+    # or no rescind, keeps the order in effect. Unparseable nonempty rescind dates
+    # fail the predicate. Unparseable order dates are not selected: they are
+    # counted in oos_unknown_date_orders, so an unrescinded order is never shown as none.
     oos_join = ""
     oos_hist_join = ""
-    oos_select = "NULL AS oos_date, NULL AS oos_reason, NULL AS oos_rescinded_date,"
+    oos_unknown_join = ""
+    oos_select = ("NULL AS oos_date, NULL AS oos_reason, NULL AS oos_rescinded_date,"
+                  " CAST(NULL AS UINTEGER) AS oos_unknown_date_orders,")
     if oos_csv and os.path.exists(oos_csv):
         # Rows whose fields shifted under an unescaped quote are excluded here
         # explicitly; this makes that a stated rule instead of a coincidence (see
@@ -1089,7 +1089,8 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                         ORDER BY coalesce(
                             try_strptime(nullif(trim(oos_date),''),'%Y-%m-%d'),
                             try_strptime(nullif(trim(oos_date),''),'%m/%d/%Y'),
-                            try_strptime(nullif(trim(oos_date),''),'%Y%m%d')) ASC NULLS LAST) rn
+                            try_strptime(nullif(trim(oos_date),''),'%Y%m%d')) ASC NULLS LAST,
+                            nullif(trim(oos_reason),'') ASC NULLS LAST) rn
                 FROM read_csv('{oos_csv}', header=true, all_varchar=true, ignore_errors=true)
                 WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
                   AND {not_shifted}
@@ -1097,10 +1098,31 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                        OR coalesce(
                            try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
                            try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                           try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) >= current_date)
+                           try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) > current_date)
             )
-            WHERE rn = 1
+            WHERE rn = 1 AND oos_date IS NOT NULL
         ) oos ON c.dot = oos.dot_num
+        """
+        parsed_oos_sql = """coalesce(
+            try_strptime(nullif(trim(oos_date),''),'%Y-%m-%d'),
+            try_strptime(nullif(trim(oos_date),''),'%m/%d/%Y'),
+            try_strptime(nullif(trim(oos_date),''),'%Y%m%d'))"""
+        oos_unknown_join = f"""
+        LEFT JOIN (
+            SELECT
+                try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_num,
+                count(*)::UINTEGER AS oos_unknown_date_orders
+            FROM read_csv('{oos_csv}', header=true, all_varchar=true, ignore_errors=true)
+            WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
+              AND {not_shifted}
+              AND {parsed_oos_sql} IS NULL
+              AND (nullif(trim(rescind_date),'') IS NULL
+                   OR coalesce(
+                       try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
+                       try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
+                       try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) > current_date)
+            GROUP BY 1
+        ) oosu ON c.dot = oosu.dot_num
         """
         oos_hist_join = f"""
         LEFT JOIN (
@@ -1123,12 +1145,13 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                   AND coalesce(
                       try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
                       try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                      try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) < current_date
+                      try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) <= current_date
             )
             WHERE rn = 1
         ) oosh ON c.dot = oosh.dot_num
         """
-        oos_select = "oos.oos_date, oos.oos_reason, oosh.rescind_date AS oos_rescinded_date,"
+        oos_select = ("oos.oos_date, oos.oos_reason, oosh.rescind_date AS oos_rescinded_date,"
+                      " coalesce(oosu.oos_unknown_date_orders, 0) AS oos_unknown_date_orders,")
 
     # Authority suspension/revocation history (Socrata wb4f-neki, all-with-history).
     rev_join = ""
@@ -1215,12 +1238,14 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
             -- We export NULL (unknown) to preserve schema compatibility without inventing permission;
             -- official Y/N is only displayed upon live identity-matched QCMobile verification.
             CAST(NULL AS VARCHAR) AS allowed_to_operate,
-            CASE WHEN c.mcs150_date IS NOT NULL AND c.mcs150_date < '{get_24_month_cutoff()}'
-                 THEN 'Y' ELSE 'N' END AS mcs150_outdated
+            -- A missing MCS-150 date is unknown, not 'N' (not outdated).
+            CASE WHEN c.mcs150_date IS NULL THEN NULL
+                 WHEN c.mcs150_date < '{get_24_month_cutoff()}' THEN 'Y' ELSE 'N' END AS mcs150_outdated
         FROM c
         {awh_join}
         {oos_join}
         {oos_hist_join}
+        {oos_unknown_join}
         {rev_join}
         {ins_join}
         ORDER BY c.st, c.city, c.name
@@ -1324,17 +1349,18 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             max(last_insp_date) AS last_insp_date,
             -- Inspection-event rates: SAFER Help defines OOS as one or more
             -- violations in a single inspection, with category-specific levels.
+            -- No inspections of that kind means no rate: NULL, not 0.
             CASE WHEN sum(driver_insp) > 0
                  THEN least(100.0, round(sum(driver_oos)::FLOAT / sum(driver_insp) * 100, 2))
-                 ELSE 0.0 END AS driver_oos_rate,
+                 ELSE NULL END AS driver_oos_rate,
             5.51::FLOAT AS nat_driver_oos_avg,
             CASE WHEN sum(vehicle_insp) > 0
                  THEN least(100.0, round(sum(vehicle_oos)::FLOAT / sum(vehicle_insp) * 100, 2))
-                 ELSE 0.0 END AS vehicle_oos_rate,
+                 ELSE NULL END AS vehicle_oos_rate,
             20.72::FLOAT AS nat_vehicle_oos_avg,
             CASE WHEN sum(hazmat_insp) > 0 
                  THEN least(100.0, round(sum(hazmat_oos)::FLOAT / sum(hazmat_insp) * 100, 2))
-                 ELSE 0.0 END AS hazmat_oos_rate,
+                 ELSE NULL END AS hazmat_oos_rate,
             4.5::FLOAT AS nat_hazmat_oos_avg,
             '2009-2010'::VARCHAR AS nat_avg_year,
             -- Crash breakdown
@@ -1648,6 +1674,7 @@ def main():
                     # testing for its presence would loop a full rebuild forever.
                     has_rescind_cols = (
                         "oos_rescinded_date" in chk_cols and "rescind_date" not in chk_cols
+                        and "oos_unknown_date_orders" in chk_cols
                     )
                     has_guessed_allowed = chk_con.execute(
                         f"SELECT 1 FROM read_parquet('{details_path}') WHERE allowed_to_operate IS NOT NULL LIMIT 1"

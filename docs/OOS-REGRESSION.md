@@ -9,6 +9,8 @@ These describe what `ingest/pipeline.py:build_carriers_details` must produce for
 | Non-A/P registration excluded | DOT 999999, census `status_code='I'` | 2024-02-01 unrescinded | **absent from output** — profile population is `STATUS_CODE IN ('A','P')`, so an `I` carrier never reaches `carriers_details`. This is the census population filter, unrelated to the removed OOS-source `STATUS` gate. |
 | Single order, `STATUS=INACTIVE` | DOT 1001, census `A` | 2024-02-01 unrescinded, OOS-source `STATUS=INACTIVE`, no rescind | **`oos_date` = 2024-02-01** — the minimal case proving the removed gate must not drop an effective order from an A/P carrier. |
 | Past rescind only | DOT 1002, census `A` | 2019-01-01 order, rescinded 2020-01-01 (past) | `oos_date` NULL, `oos_rescinded_date` = 2020-01-01 |
+| Unparseable order date, unrescinded | DOT 1003, census `A` | order dated `03/31/20xx` (unparseable), no rescind | `oos_date` NULL, `oos_unknown_date_orders` = 1. The order is counted, not dropped. |
+| Rescind dated today | DOT 1004, census `A` | 2024-01-01 order, rescinded on DuckDB `current_date` | `oos_date` NULL, `oos_rescinded_date` = today (rescinded on or before today) |
 | Bulk flag | all cases | — | `allowed_to_operate` NULL on every row |
 
 ## Reproduction shape

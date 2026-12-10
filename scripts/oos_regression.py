@@ -37,6 +37,7 @@ def census_row(dot, status):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        today = duckdb.connect().execute("SELECT current_date").fetchone()[0]
         census = tmp / "census.csv"
         oos = tmp / "oos.csv"
         out = tmp / "carriers_details.parquet"
@@ -48,6 +49,8 @@ def main():
                 census_row(1001, "A"),
                 census_row(1002, "A"),
                 census_row(999999, "I"),
+                census_row(1003, "A"),
+                census_row(1004, "A"),
             ]) + "\n",
             encoding="utf-8",
         )
@@ -60,23 +63,27 @@ def main():
                 "1001,X,,2024-02-01,reason,INACTIVE,",
                 "1002,X,,2019-01-01,reason,ACTIVE,2020-01-01",
                 "999999,X,,2024-02-01,reason,INACTIVE,",
+                "1003,X,,03/31/20xx,reason,INACTIVE,",
+                f"1004,X,,2024-01-01,reason,INACTIVE,{today.isoformat()}",
             ]) + "\n",
             encoding="utf-8",
         )
         con = duckdb.connect()
         build_carriers_details(con, str(census), None, str(oos), None, str(out))
         rows = {
-            int(dot): (oos_date, oos_reason, rescinded, allowed)
-            for dot, oos_date, oos_reason, rescinded, allowed in con.execute(
-                "SELECT dot, oos_date, oos_reason, oos_rescinded_date, allowed_to_operate "
+            int(dot): (oos_date, oos_reason, rescinded, allowed, unknown)
+            for dot, oos_date, oos_reason, rescinded, allowed, unknown in con.execute(
+                "SELECT dot, oos_date, oos_reason, oos_rescinded_date, allowed_to_operate, oos_unknown_date_orders "
                 f"FROM read_parquet('{out}')"
             ).fetchall()
         }
     expected = {
-        7989: (None, None, None, None),
-        1000206: ("2011-03-01", "reason", "2010-04-23", None),
-        1001: ("2024-02-01", "reason", None, None),
-        1002: (None, None, "2020-01-01", None),
+        7989: (None, None, None, None, 0),
+        1000206: ("2011-03-01", "reason", "2010-04-23", None, 0),
+        1001: ("2024-02-01", "reason", None, None, 0),
+        1002: (None, None, "2020-01-01", None, 0),
+        1003: (None, None, None, None, 1),
+        1004: (None, None, today.isoformat(), None, 0),
     }
     failed = False
     for dot, want in expected.items():
