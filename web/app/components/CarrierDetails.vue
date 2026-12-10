@@ -5,7 +5,7 @@ import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuc
 import { getCarrierInspectionHistory } from '~/composables/useDuckDB'
 import { fetchCarrierFleetDNA, matchInspectionUnits, type CarrierFleetDNA, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
 import type { DatasetMeta } from '~/composables/useDatasetSync'
-import { useQcMobile, createBenchmarkDiff, type QcCompareResult } from '~/composables/useQcMobile'
+import { useQcMobile, type QcCompareResult } from '~/composables/useQcMobile'
 import {
   formatInsurance,
   formatTimestamp,
@@ -75,19 +75,13 @@ const { getVerification } = useQcMobile()
 
 const showDiffModal = ref(false)
 const showSqlReceipt = ref(false)
-const benchmarkResult = ref<QcCompareResult | null>(null)
 
 const activeCompareResult = computed(() => {
   if (props.qcCompare?.dot === props.carrier.dot) {
     return props.qcCompare.result
   }
-  return benchmarkResult.value
+  return null
 })
-
-function openBenchmarkDiff() {
-  benchmarkResult.value = createBenchmarkDiff(props.carrier)
-  showDiffModal.value = true
-}
 
 const verifiedStatus = computed(() => getVerification(props.carrier.dot))
 
@@ -756,14 +750,6 @@ const safetyStats = computed<SafetyStat[]>(() => {
                   >
                     Save key
                   </button>
-                  <button
-                    type="button"
-                    class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold transition flex items-center gap-1 cursor-pointer border border-slate-300"
-                    @click="openBenchmarkDiff"
-                  >
-                    <ShieldCheck class="w-3 h-3 text-emerald-600" />
-                    <span>Demo Diff</span>
-                  </button>
                 </div>
               </div>
               <div v-if="qcSaveError" class="text-rose-700 text-[10.5px] mt-1">{{ qcSaveError }}</div>
@@ -785,14 +771,6 @@ const safetyStats = computed<SafetyStat[]>(() => {
                   @click="emit('forget-qc-key')"
                 >
                   Forget
-                </button>
-                <button
-                  type="button"
-                  class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold transition flex items-center gap-1 cursor-pointer border border-slate-300 ml-auto"
-                  @click="openBenchmarkDiff"
-                >
-                  <ShieldCheck class="w-3 h-3 text-emerald-600" />
-                  <span>Benchmark</span>
                 </button>
               </div>
 

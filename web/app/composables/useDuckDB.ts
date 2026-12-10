@@ -9,6 +9,7 @@ import {
 } from './useCarrierFilters'
 import { remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
 import { HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
+import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause } from './carrierSql'
 
 let db: DuckDB.AsyncDuckDB | null = null
 let conn: DuckDB.AsyncDuckDBConnection | null = null
@@ -122,12 +123,15 @@ export interface CarrierSearchResult {
   cargo_on_file: string | null
   cargo_required: string | null
   allowed_to_operate: string | null
-  mcs150_outdated: string
+  /** Y, N, or null when the carrier has no MCS-150 date (unknown, not not-outdated). */
+  mcs150_outdated: string | null
   oos_date: string | null
   /** False when the artifact has no oos_date column (colExpr aliases it to NULL), so a missing field is not read as "no order". */
   oos_col_present?: boolean
   oos_reason: string | null
   oos_rescinded_date: string | null
+  /** Unrescinded orders whose date does not parse. Null when the artifact predates the column, so absence is not read as zero. */
+  oos_unknown_date_orders: number | null
   auth_revocations: number
   /** Motus c5y8-a4uz form rows for this DOT. Null when that column is not in the snapshot. */
   insurance_filings: number | null
@@ -139,9 +143,10 @@ export interface CarrierSearchResult {
   driver_insp: number
   vehicle_insp: number
   hazmat_insp: number
-  driver_oos_rate: number
-  vehicle_oos_rate: number
-  hazmat_oos_rate: number
+  /** Null when the carrier has no inspections of that kind. Zero is a real rate. */
+  driver_oos_rate: number | null
+  vehicle_oos_rate: number | null
+  hazmat_oos_rate: number | null
   // Null when the artifact does not carry the column. Never a fabricated
   // fallback constant (see mapCarrierRow).
   nat_driver_oos_avg: number | null
@@ -1828,23 +1833,6 @@ export interface SearchFilters {
 }
 
 /** Normalise the state filter to a list of codes, or [] when unfiltered. */
-function stateList(state: string[] | undefined): string[] {
-  if (!state) return []
-  return state
-    .map(s => String(s).trim().toUpperCase())
-    .filter(s => s && s !== 'ALL' && /^[A-Z0-9]{2,4}$/.test(s))
-}
-
-/** Build `col IN ('A','B')` (or a single equality) with escaping. */
-function stateClause(state: string[] | undefined, prefix = ''): string | null {
-  const list = stateList(state)
-  if (list.length === 0) return null
-  const col = `${prefix}st`
-  const singleState = list[0]
-  if (list.length === 1 && singleState !== undefined) return `${col} = '${sqlLiteral(singleState)}'`
-  return `${col} IN (${list.map(s => `'${sqlLiteral(s)}'`).join(', ')})`
-}
-
 export interface CarrierChange {
   change_id: string
   dot: number
@@ -1872,6 +1860,7 @@ export interface ChangeFeedMetadata {
 // hard-coded SELECT list breaks with Binder Errors (e.g. oos_date only lands
 // when the OOS sub-resource is ingested). We resolve the real column surface
 // once per dataset and alias missing columns to NULL.
+
 function parquetSource(src: string): string {
   // If the source is a registered file name (starts with omc_cache_), use it directly;
   // otherwise wrap in read_parquet('url')
@@ -1912,7 +1901,7 @@ const DETAIL_COLUMNS: Array<[string, string?]> = [
   ['bipd_insurance_on_file', 'bipd_on_file'], ['bipd_insurance_required', 'bipd_required'], ['bipd_required_amount'],
   ['bond_insurance_on_file', 'bond_on_file'], ['bond_insurance_required', 'bond_required'],
   ['cargo_insurance_on_file', 'cargo_on_file'], ['cargo_insurance_required', 'cargo_required'],
-  ['allowed_to_operate'], ['mcs150_outdated'], ['oos_date'], ['oos_reason'], ['oos_rescinded_date'], ['auth_revocations'],
+  ['allowed_to_operate'], ['mcs150_outdated'], ['oos_date'], ['oos_reason'], ['oos_rescinded_date'], ['oos_unknown_date_orders'], ['auth_revocations'],
   ['insurance_filings'],
   ['phone_carrier_count'], ['email_carrier_count'], ['address_carrier_count'],
   ['phone_inactive_count'], ['email_inactive_count'], ['address_inactive_count'],
@@ -2287,12 +2276,13 @@ function mapCarrierRow(row: any): CarrierSearchResult {
     // contained guessed Y/N values. Always treat bulk records as unverified (null) so old
     // snapshots cannot show invented statuses. Official Y/N is only set via live QCMobile.
     allowed_to_operate: null,
-    mcs150_outdated: String(row.mcs150_outdated || 'N'),
+    mcs150_outdated: row.mcs150_outdated ? String(row.mcs150_outdated) : null,
     oos_date: row.oos_date ? String(row.oos_date) : null,
     // Absent column is not "no order": colExpr aliases a missing oos_date to NULL.
     oos_col_present: String(row.oos_col_present ?? 'present') !== 'missing',
     oos_reason: row.oos_reason ? String(row.oos_reason) : null,
     oos_rescinded_date: row.oos_rescinded_date ? String(row.oos_rescinded_date) : null,
+    oos_unknown_date_orders: row.oos_unknown_date_orders != null && row.oos_unknown_date_orders !== '' ? Number(row.oos_unknown_date_orders) : null,
     auth_revocations: Number(row.auth_revocations || 0),
     insurance_filings: row.insurance_filings != null && row.insurance_filings !== '' ? Number(row.insurance_filings) : null,
     live_census: row.live_census === true,
@@ -2302,9 +2292,9 @@ function mapCarrierRow(row: any): CarrierSearchResult {
     driver_insp: Number(row.driver_insp || 0),
     vehicle_insp: Number(row.vehicle_insp || 0),
     hazmat_insp: Number(row.hazmat_insp || 0),
-    driver_oos_rate: Number(row.driver_oos_rate || 0),
-    vehicle_oos_rate: Number(row.vehicle_oos_rate || 0),
-    hazmat_oos_rate: Number(row.hazmat_oos_rate || 0),
+    driver_oos_rate: row.driver_oos_rate != null && row.driver_oos_rate !== '' ? Number(row.driver_oos_rate) : null,
+    vehicle_oos_rate: row.vehicle_oos_rate != null && row.vehicle_oos_rate !== '' ? Number(row.vehicle_oos_rate) : null,
+    hazmat_oos_rate: row.hazmat_oos_rate != null && row.hazmat_oos_rate !== '' ? Number(row.hazmat_oos_rate) : null,
     // No silent fallback. These used to read `Number(row.x || 5.51)`, so an
     // artifact that lacked the column made the browser invent the exact same
     // sixteen-year-old constant the pipeline had typed in — and the QCMobile
@@ -2345,136 +2335,6 @@ const MAX_CACHE_ENTRIES = 100
 
 function hasBrowseFilters(filters: SearchFilters): boolean {
   return (filters.predicates?.length ?? 0) > 0
-}
-
-// Queries here are SQL text. A value inside '...' writes an apostrophe as ''.
-// City, name, and address text can contain one (O'FALLON). One quote would end
-// the string and leave the rest as broken SQL. Report numbers, VINs, plates,
-// and file paths go through this same function so the rule lives in one place.
-function sqlLiteral(value: string): string {
-  return value.replace(/'/g, "''")
-}
-
-function qcol(prefix: string, name: string): string {
-  return `${prefix}${name}`
-}
-
-function blankColumn(column: string): string {
-  return `nullif(trim(cast(${column} AS VARCHAR)), '') IS NULL`
-}
-
-function flagYes(column: string): string {
-  return `upper(trim(cast(${column} AS VARCHAR))) IN ('Y', 'X')`
-}
-
-function flagNo(column: string): string {
-  return `upper(trim(cast(${column} AS VARCHAR))) = 'N'`
-}
-
-function flagBlank(column: string): string {
-  return `upper(trim(coalesce(cast(${column} AS VARCHAR), ''))) NOT IN ('Y', 'X', 'N')`
-}
-
-function ymdColumn(column: string): string {
-  return `replace(substr(trim(cast(${column} AS VARCHAR)), 1, 10), '-', '')`
-}
-
-function boundClause(column: string, min?: number, max?: number): string[] {
-  const clauses: string[] = []
-  if (typeof min === 'number' && Number.isFinite(min) && min >= 0) clauses.push(`${column} >= ${Math.trunc(min)}`)
-  if (typeof max === 'number' && Number.isFinite(max) && max >= 0) clauses.push(`${column} <= ${Math.trunc(max)}`)
-  return clauses
-}
-
-function ageClause(column: string, op: 'within' | 'older' | 'none', days?: number): string {
-  const parsed = `try_strptime(nullif(trim(cast(${column} AS VARCHAR)), ''), '%Y%m%d')`
-  if (op === 'none') return `${parsed} IS NULL`
-  const n = Math.trunc(days ?? NaN)
-  if (!Number.isFinite(n) || n < 0) return 'FALSE'
-  if (op === 'within') return `${parsed} >= current_date - INTERVAL ${n} DAY`
-  return `${parsed} < current_date - INTERVAL ${n} DAY`
-}
-
-function censusClauses(predicates: CarrierPredicate[], prefix: string): string[] {
-  const clauses: string[] = []
-  for (const predicate of predicates) {
-    if (predicate.kind === 'states') {
-      const state = stateClause(predicate.values, prefix)
-      if (state) clauses.push(state)
-    } else if (predicate.kind === 'text') {
-      const column = qcol(prefix, predicate.id)
-      const value = sqlLiteral(predicate.value.toUpperCase())
-      if (predicate.id === 'city' || predicate.id === 'business_org_desc') clauses.push(`UPPER(${column}) LIKE '%${value}%'`)
-      else if (predicate.id === 'zip') clauses.push(`UPPER(trim(cast(${column} AS VARCHAR))) LIKE '${sqlLiteral(predicate.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}%'`)
-      else if (predicate.id === 'country') clauses.push(`UPPER(trim(cast(${column} AS VARCHAR))) = '${sqlLiteral(predicate.value.toUpperCase())}'`)
-    } else if (predicate.kind === 'range' && !predicateUsesSafety(predicate)) {
-      clauses.push(...boundClause(qcol(prefix, predicate.field), predicate.min, predicate.max))
-      if (predicate.field === 'mcs150_mileage' && (predicate.yearMin != null || predicate.yearMax != null)) {
-        const year = `try_cast(nullif(trim(cast(${qcol(prefix, 'mcs150_mileage_year')} AS VARCHAR)), '') AS INTEGER)`
-        clauses.push(...boundClause(year, predicate.yearMin, predicate.yearMax))
-      }
-    } else if (predicate.kind === 'op') {
-      const column = qcol(prefix, 'op_type')
-      const letters = predicate.values.filter(value => value !== 'blank').map(value => `'${value}'`)
-      const parts: string[] = []
-      if (letters.length === 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`)
-      else if (letters.length > 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
-      if (predicate.values.includes('blank')) parts.push(blankColumn(column))
-      if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
-    } else if (predicate.kind === 'authority') {
-      const column = qcol(prefix, predicate.field)
-      if (predicate.value === 'blank') clauses.push(blankColumn(column))
-      else clauses.push(`upper(trim(cast(${column} AS VARCHAR))) = '${predicate.value}'`)
-    } else if (predicate.kind === 'anyAuthority') {
-      clauses.push(`(${qcol(prefix, 'common_authority_status')} = 'A' OR ${qcol(prefix, 'contract_authority_status')} = 'A' OR ${qcol(prefix, 'broker_authority_status')} = 'A')`)
-    } else if (predicate.kind === 'flag') {
-      const column = qcol(prefix, predicate.field)
-      if (predicate.value === 'Y') clauses.push(flagYes(column))
-      else if (predicate.value === 'N') clauses.push(flagNo(column))
-      else clauses.push(flagBlank(column))
-    } else if (predicate.kind === 'rating') {
-      const column = qcol(prefix, 'safety_rating')
-      const letters = predicate.values.filter(value => value !== 'unrated').map(value => `'${value}'`)
-      const parts: string[] = []
-      if (letters.length === 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`)
-      else if (letters.length > 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
-      if (predicate.values.includes('unrated')) parts.push(`upper(trim(coalesce(cast(${column} AS VARCHAR), ''))) IN ('', 'NONE')`)
-      if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
-    } else if (predicate.kind === 'status') {
-      const column = qcol(prefix, 'status')
-      const letters = predicate.values.map(value => `'${value}'`)
-      clauses.push(letters.length === 1
-        ? `upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`
-        : `upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
-    } else if (predicate.kind === 'oos') {
-      const column = qcol(prefix, 'oos_date')
-      clauses.push(predicate.value === 'present' ? `NOT (${blankColumn(column)})` : blankColumn(column))
-    } else if (predicate.kind === 'date') {
-      const normalized = ymdColumn(qcol(prefix, predicate.field))
-      const cmp = predicate.op === 'before' ? '<=' : '>='
-      clauses.push(`(regexp_matches(${normalized}, '^[0-9]{8}$') AND ${normalized} ${cmp} '${predicate.day}')`)
-    }
-  }
-  return clauses
-}
-
-function safetyClauses(predicates: CarrierPredicate[], prefix: string): string[] {
-  const clauses: string[] = []
-  for (const predicate of predicates) {
-    if (predicate.kind === 'range' && predicateUsesSafety(predicate)) {
-      clauses.push(...boundClause(qcol(prefix, predicate.field), predicate.min, predicate.max))
-    } else if (predicate.kind === 'age') {
-      clauses.push(ageClause(qcol(prefix, predicate.field), predicate.op, predicate.days))
-    }
-  }
-  return clauses
-}
-
-function assertPredicateColumns(predicates: CarrierPredicate[], census: Set<string>, safety: Set<string>) {
-  const missing = missingPredicateColumns(predicates, census, safety)
-  if (missing.length) {
-    throw new Error(`This snapshot has no ${missing.join(', ')} column, so that filter cannot run.`)
-  }
 }
 
 function censusText(value: unknown): string | null {
@@ -2554,11 +2414,12 @@ async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<C
     cargo_on_file: null,
     cargo_required: null,
     allowed_to_operate: null,
-    mcs150_outdated: 'N',
+    mcs150_outdated: null,
     oos_date: null,
     oos_col_present: false,
     oos_reason: null,
     oos_rescinded_date: null,
+    oos_unknown_date_orders: null,
     auth_revocations: 0,
     insurance_filings: null,
     live_census: true,
@@ -2568,9 +2429,9 @@ async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<C
     driver_insp: 0,
     vehicle_insp: 0,
     hazmat_insp: 0,
-    driver_oos_rate: 0,
-    vehicle_oos_rate: 0,
-    hazmat_oos_rate: 0,
+    driver_oos_rate: null,
+    vehicle_oos_rate: null,
+    hazmat_oos_rate: null,
     nat_driver_oos_avg: null,
     nat_vehicle_oos_avg: null,
     nat_hazmat_oos_avg: null,
@@ -3952,7 +3813,11 @@ async function snapshotStamp(): Promise<string | null> {
     snapshotPromise = fetch(siteUrl('data/meta.json'), { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then((m: any) => (m?.generated_at ? String(m.generated_at) : null))
-      .catch(() => null)
+      .catch(error => {
+        // A failed manifest read is not "no vintage": log it so it is not silent.
+        console.warn('Snapshot vintage unavailable', error)
+        return null
+      })
   }
   return snapshotPromise
 }

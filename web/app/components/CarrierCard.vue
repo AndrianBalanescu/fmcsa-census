@@ -73,7 +73,7 @@ const emit = defineEmits<{
           @click-name="emit('toggle-expand')"
         >
           <template #suffix>
-            <CarrierOosBadge :date="carrier.oos_date" :reason="carrier.oos_reason" :vintage="datasetMeta?.dataset_version" :oos-load-failed="carrier.oos_col_present === false" />
+            <CarrierOosBadge :date="carrier.oos_date" :reason="carrier.oos_reason" :vintage="datasetMeta?.dataset_version" :unknown-date-orders="carrier.oos_unknown_date_orders" :oos-load-failed="carrier.oos_col_present === false" />
           </template>
         </CarrierIdentity>
       </div>

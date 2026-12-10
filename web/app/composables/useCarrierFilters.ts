@@ -153,7 +153,7 @@ export const FILTER_CATALOG: CatalogItem[] = [
   { id: 'general_freight', group: 'Filing', label: 'General freight', hint: 'Cargo box. Yes is Y or X. No is N.', editor: 'flag' },
   { id: 'safety_rating', group: 'Filing', label: 'Safety rating', hint: 'S satisfactory, C conditional, U unsatisfactory. Unrated is a blank or NONE.', editor: 'rating' },
   { id: 'status', group: 'Filing', label: 'Registration', hint: 'A active or P pending. The profile is already those two.', editor: 'status' },
-  { id: 'mcs150_outdated', group: 'Filing', label: 'MCS-150 outdated', hint: 'Yes or No. A missing MCS-150 date is stored as N.', editor: 'flag' },
+  { id: 'mcs150_outdated', group: 'Filing', label: 'MCS-150 outdated', hint: 'Yes or No. A missing MCS-150 date is unknown: No excludes it, Not on filing includes it.', editor: 'flag' },
   { id: 'oos', group: 'Filing', label: 'OOS order date', hint: 'An order date is on the filing, or the date is blank. This is not the OOS status letter.', editor: 'oos' },
   { id: 'add_date', group: 'Filing', label: 'Census add date', hint: 'Day the USDOT was added. Not an authority grant.', editor: 'date' },
   { id: 'mcs150_date', group: 'Filing', label: 'MCS-150 date', hint: 'Filing date on or before, or on or after, the chosen day.', editor: 'date' },

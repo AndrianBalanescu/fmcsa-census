@@ -1368,7 +1368,7 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
       if (v?.allowedToOperate === 'N') return 'Not Allowed (Official)'
       return 'Unverified'
     })(),
-    c.mcs150_outdated || 'N',
+    flagRaw(c.mcs150_outdated),
     `"${(c.op_type || '').replace(/"/g, '""')}"`,
     c.oos_date || '',
     `"${(c.oos_reason || '').replace(/"/g, '""')}"`,

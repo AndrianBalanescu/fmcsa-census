@@ -7,6 +7,7 @@ const props = defineProps<{
   reason?: string | null
   vintage?: string | null
   oosLoadFailed?: boolean
+  unknownDateOrders?: number | null
 }>()
 
 const description = computed(() => [
@@ -15,6 +16,7 @@ const description = computed(() => [
     : 'FMCSA carrier Out of Service order reported in this snapshot',
   props.vintage ? `Snapshot: ${props.vintage}` : 'Snapshot date unavailable',
   props.date ? `Order date: ${props.date}` : '',
+  !props.date && props.unknownDateOrders ? `Unrescinded order with a date this snapshot cannot read: ${props.unknownDateOrders}` : '',
   props.reason || ''
 ].filter(Boolean).join(' · '))
 </script>
@@ -24,9 +26,9 @@ const description = computed(() => [
     <CircleHelp aria-hidden="true" />
     OOS UNKNOWN
   </span>
-  <span v-else-if="date?.trim()" class="carrier-oos-badge" :title="description" :aria-label="`Out of service. ${description}`">
+  <span v-else-if="date?.trim() || (unknownDateOrders ?? 0) > 0" class="carrier-oos-badge" :title="description" :aria-label="`Out of service. ${description}`">
     <OctagonAlert aria-hidden="true" />
-    OUT OF SERVICE
+    {{ date?.trim() ? 'OUT OF SERVICE' : 'OUT OF SERVICE · DATE UNKNOWN' }}
   </span>
 </template>
 

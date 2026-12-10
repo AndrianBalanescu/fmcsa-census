@@ -1,16 +1,17 @@
 <script setup lang="ts">
 /**
- * QcPanel — live FMCSA QCMobile check + 42-field benchmark diff entry point.
+ * QcPanel — live FMCSA QCMobile check + 42-field diff entry point. The diff opens only
+ * for a live QCMobile response; there is no synthetic "official" side.
  *
- * Ports the QC block of the old CarrierDetails (key guide, save/forget, compare,
- * demo diff) plus the QcLiveDiffModal into one self-contained panel so the
+ * Ports the QC block of the old CarrierDetails (key guide, save/forget, compare)
+ * plus the QcLiveDiffModal into one self-contained panel so the
  * dashboard shell carries zero QC state beyond the props contract shared with
  * the page (index.vue / CarrierCard.vue own the key persistence).
  */
 import { ref, computed } from 'vue'
 import { ShieldCheck, ExternalLink } from 'lucide-vue-next'
+import type { QcCompareResult } from '~/composables/useQcMobile'
 import type { CarrierSearchResult } from '~/composables/useDuckDB'
-import { createBenchmarkDiff, type QcCompareResult } from '~/composables/useQcMobile'
 import QcKeyGuide from '~/components/QcKeyGuide.vue'
 import QcLiveDiffModal from '~/components/QcLiveDiffModal.vue'
 
@@ -42,17 +43,10 @@ const emit = defineEmits<{
 }>()
 
 const showDiffModal = ref(false)
-const benchmarkResult = ref<QcCompareResult | null>(null)
-
 const activeCompareResult = computed(() => {
   if (props.qcCompare?.dot === props.carrier.dot) return props.qcCompare.result
-  return benchmarkResult.value
+  return null
 })
-
-function openBenchmarkDiff() {
-  benchmarkResult.value = createBenchmarkDiff(props.carrier)
-  showDiffModal.value = true
-}
 </script>
 
 <template>
@@ -89,14 +83,6 @@ function openBenchmarkDiff() {
           >
             Save key
           </button>
-          <button
-            type="button"
-            class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold transition flex items-center gap-1 cursor-pointer border border-slate-300"
-            @click="openBenchmarkDiff"
-          >
-            <ShieldCheck class="w-3 h-3 text-emerald-600" />
-            <span>Demo Diff</span>
-          </button>
         </div>
       </div>
       <div v-if="qcSaveError" class="text-rose-700 text-[10px] mt-1">{{ qcSaveError }}</div>
@@ -118,14 +104,6 @@ function openBenchmarkDiff() {
           @click="emit('forget-qc-key')"
         >
           Forget
-        </button>
-        <button
-          type="button"
-          class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold transition flex items-center gap-1 cursor-pointer border border-slate-300 ml-auto"
-          @click="openBenchmarkDiff"
-        >
-          <ShieldCheck class="w-3 h-3 text-emerald-600" />
-          <span>Benchmark</span>
         </button>
       </div>
 
