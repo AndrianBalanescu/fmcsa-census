@@ -2,9 +2,9 @@
 
 ## Publication state
 
-Observed 2026-12-03:
+Observed 2026-12-10:
 
-- `https://ohmycarrier.com/data/generation.json` selects `20261203T033138Z-23d004eaa1a9` on `data.ohmycarrier.com`. The VM logged `DONE` for that generation at 03:39:44 UTC after 126 full hashes and seven PAR1 range checks.
+- `https://ohmycarrier.com/data/generation.json` selects `20261210T152120Z-31cfcf8008b5` on `data.ohmycarrier.com`. The VM logged `DONE` for that generation after 136 full hashes and seven PAR1 range checks. All ten source vintages are present, including `authority_history` and `violations`.
 - Publication is the VM timer `fmcsa-census-harvest` (`OnCalendar=*-*-* *:0/5:00 UTC`). Each firing reads source timestamps. The full harvest runs when one changes, or when the fuel file is older than 24 hours. `ingest.yml` is manual dispatch only.
 - `https://data.ohmycarrier.com/data/meta.json` is an older prefix (`dataset_version` 2026-10-28). The live files are under `generations/<id>/`.
 - `/opt/ohmycarrier` on the same VM is a different app. Do not replace its timer.
