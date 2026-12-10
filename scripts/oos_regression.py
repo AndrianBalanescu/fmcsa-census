@@ -19,7 +19,7 @@ CENSUS_HEADER = (
     "dot_number,docket1prefix,docket1,legal_name,dba_name,status_code,"
     "phy_street,phy_city,phy_state,phy_zip,phy_country,phone,email_address,"
     "company_officer_1,company_officer_2,power_units,truck_units,total_drivers,"
-    "total_cdl,total_intrastate_drivers,mcs150_date,add_date,carrier_operation,"
+    "total_cdl,total_intrastate_drivers,mcs150_date,add_date,mcs150_mileage,mcs150_mileage_year,carrier_operation,"
     "safety_rating,safety_rating_date,review_date,review_type,hm_ind,"
     "crgo_genfreight,bus_units,carship,business_org_desc"
 )
