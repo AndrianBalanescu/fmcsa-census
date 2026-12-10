@@ -8,10 +8,6 @@ When the file is published, a number field shows the net and the step count. A t
 
 Contact columns (name, DBA, street, city, state, ZIP, phone, email, officers) were absent on the Nov 26 snapshot used as the baseline. They are compared on the next harvest, not invented for the first wide snapshot.
 
-## Install the 5-minute timer
-
-The checked-in unit reads source timestamps every 5 minutes and runs the full harvest only when a version changes or the fuel file is older than 24 hours. The unit currently running on the publisher is still the previous schedule. Install the checked-in unit and reload the daemon before expecting the new interval.
-
 ## QCMobile sample on the publisher
 
 `scripts/qcmobile_sample.py` runs at the end of a full harvest only when `FMCSA_WEBKEY` is set. The key belongs in the publisher environment file, not in the site. The public pages do not describe this sample. There is no ledger row yet.
@@ -22,7 +18,7 @@ The checked-in unit reads source timestamps every 5 minutes and runs the full ha
 
 ## GitHub ingest
 
-The Actions ingest workflow is manual. The last full run failed with HTTP 410 while downloading census and crashes, so `inspections_history.parquet` was never produced and nothing was uploaded. Leave the schedule off until a manual run finishes a generation.
+The Actions ingest workflow stays manual. The VM timer is the publisher; do not enable a schedule while the VM owns publication.
 
 ## Old R2 prefix
 
