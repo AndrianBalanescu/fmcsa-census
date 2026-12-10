@@ -13,7 +13,7 @@ const props = defineProps<{
 const description = computed(() => [
   props.oosLoadFailed
     ? 'FMCSA carrier OOS state could not be read from this snapshot'
-    : 'FMCSA carrier Out of Service order reported in this snapshot',
+    : 'Out of service: an order on this carrier\'s record, no rescind date on this snapshot. It doesn\'t mean the trucks are parked.',
   props.vintage ? `Snapshot: ${props.vintage}` : 'Snapshot date unavailable',
   props.date ? `Order date: ${props.date}` : '',
   !props.date && props.unknownDateOrders ? `Unrescinded order with a date this snapshot cannot read: ${props.unknownDateOrders}` : '',
@@ -26,7 +26,7 @@ const description = computed(() => [
     <CircleHelp aria-hidden="true" />
     OOS UNKNOWN
   </span>
-  <span v-else-if="date?.trim() || (unknownDateOrders ?? 0) > 0" class="carrier-oos-badge" :title="description" :aria-label="`Out of service. ${description}`">
+  <span v-else-if="date?.trim() || (unknownDateOrders ?? 0) > 0" class="carrier-oos-badge" :title="description" :aria-label="description">
     <OctagonAlert aria-hidden="true" />
     {{ date?.trim() ? 'OUT OF SERVICE' : 'OUT OF SERVICE · DATE UNKNOWN' }}
   </span>
