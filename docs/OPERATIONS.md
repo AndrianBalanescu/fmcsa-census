@@ -228,6 +228,11 @@ Do not change `/opt/ohmycarrier` or its refresh timer. That directory is a diffe
   **both** producers successful closes existing daily alerts.
 - Pages creates/comments on `pages-deployment-failure` for build, deployment or
   verification failures; a successful verified Pages run closes those alerts.
+- Re-running a failed Pages **job** inside the same run uploads a second artifact
+  named `github-pages`, and `actions/deploy-pages` then refuses with "Multiple
+  artifacts named github-pages". Start a new run instead: dispatch `deploy-pages.yml`
+  on the reviewed ref with no inputs, so it resolves the latest verified generation
+  the same way a push does. Observed 2026-12-10.
 - Subscribe to Actions and these issues; issue creation is not an external pager
   or a dead-man monitor for workflows that never start. Check run history for
   missing schedules, cancellation, disabled Actions and issue-permission errors.
