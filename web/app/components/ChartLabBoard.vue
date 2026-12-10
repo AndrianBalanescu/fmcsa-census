@@ -369,7 +369,7 @@ const punchLines = computed(() => {
     ? `⛽ On-highway diesel: ${money(diesel.y2009)} in 2009. Latest week ${money(diesel.latest)} on ${diesel.week}.`
     : null
   const doubledLine = diesel && neighborhood && diesel.latest >= diesel.y2009 * 2
-    ? `⛽ The only thing that doubled is the diesel, ${money(diesel.y2009)} → ${money(diesel.latest)}. The fake-news scare is not in this file.`
+    ? `⛽ The only thing that doubled is the diesel, ${money(diesel.y2009)} → ${money(diesel.latest)}. This file shows no such jump.`
     : null
   return {
     hero: takeLines([

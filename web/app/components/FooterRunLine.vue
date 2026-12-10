@@ -15,7 +15,6 @@ const netTitle = computed(() => `Network bytes transferred for this page since i
       <span>Data runs on <b class="net" :title="netTitle"><WifiGlyph />{{ netLabel }}</b></span>
       <span>Unsleepy Joe runs on coffee.</span>
     </p>
-    <CoffeeAsk />
   </div>
 </template>
 

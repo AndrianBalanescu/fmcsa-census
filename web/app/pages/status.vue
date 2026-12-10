@@ -39,7 +39,7 @@ const INPUTS: SourceInput[] = [
   { key: 'insurance', id: 'c5y8-a4uz', name: 'Motus insurance filings', use: 'Every form row. broker_bonds.parquet keeps BMC-84/85.' },
   { key: 'inspections', id: 'fx4q-ay7w', name: 'Safety inspections', use: 'Roadside inspection events used for history, shipper text, and safety counts.' },
   { key: 'crashes', id: 'aayw-vxb3', name: 'Reported crashes', use: 'Crash summaries and change events.' },
-  { key: 'oos_orders', id: 'p2mt-9ige', name: 'Out-of-service orders', use: 'OOS orders. The open order is the row whose rescind date is blank. STATUS is not the order status.' },
+  { key: 'oos_orders', id: 'p2mt-9ige', name: 'Out-of-service orders', use: 'OOS orders. The open order is the row with no rescind date on this snapshot. STATUS is not the order status.' },
   { key: 'revocations', id: 'wb4f-neki', name: 'Authority suspensions', use: 'Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.' },
   { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.' },
   { key: 'violations', id: '8mt8-2mdr', name: 'FMCSR citations', use: 'One row per citation: code, section text, date, and out-of-service flag.' },
@@ -314,7 +314,7 @@ useHead({
         <h2>What a number on a dossier is</h2>
       </header>
       <ul>
-        <li><b>Profile.</b> Census identity and contact fields, selected authority and insurance columns, the MCS-150 date, and the out-of-service order. An open order is the row with no rescind date. A past rescind is a different field.</li>
+        <li><b>Profile.</b> Census identity and contact fields, selected authority and insurance columns, the MCS-150 date, and the out-of-service order. An open order is a row with no rescind date on this snapshot. A past rescind is a different field.</li>
         <li><b>Shipper names.</b> Text on inspection rows in this snapshot. The count is those rows. It is not a current customer and not a bill of lading.</li>
         <li><b>Broker filing.</b> The BMC-84/85 row: surety or trust, policy number, effective date. The page shows the filing.</li>
         <li><b>Safety.</b> Inspection, violation, out-of-service, and crash counts inside a 731-day window. Raw counts. No rate is shown as a grade.</li>

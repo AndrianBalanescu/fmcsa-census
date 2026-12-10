@@ -7,7 +7,7 @@ import {
   type CarrierPredicate,
   type SortKey
 } from './useCarrierFilters'
-import { remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
+import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
 import { HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
 import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause } from './carrierSql'
 
@@ -234,7 +234,9 @@ export async function getInsuranceFilings(dot: number): Promise<InsuranceFilingR
   if (!Number.isSafeInteger(clean) || clean <= 0) return []
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'insurance_filings.parquet')
-  if (!(await remoteParquetAvailable(url))) throw new Error('This snapshot does not include the insurance filing file.')
+  const state = await probeRemoteParquet(url)
+  if (state === 'absent') throw new Error('This snapshot does not include the insurance filing file.')
+  if (state === 'unreadable') throw new Error('The insurance filing file could not be read from this snapshot\'s host. Check the connection and try again.')
   const source = sqlLiteral(url)
   const res = await conn.query(`
     SELECT docket, form_code, type_code, class_code, company, policy_no, effective_date, max_cov_amount, underl_lim_amount, trans_date
@@ -2475,7 +2477,9 @@ export async function getAuthorityHistory(dot: number): Promise<AuthorityEvent[]
   if (!Number.isSafeInteger(clean) || clean <= 0) return []
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'authority_history.parquet')
-  if (!(await remoteParquetAvailable(url))) throw new Error('This snapshot does not include the authority history file.')
+  const state = await probeRemoteParquet(url)
+  if (state === 'absent') throw new Error('This snapshot does not include the authority history file.')
+  if (state === 'unreadable') throw new Error('The authority history file could not be read from this snapshot\'s host. Check the connection and try again.')
   const source = sqlLiteral(url)
   const res = await conn.query(`
     SELECT docket, authority, action, served, disposition, disposition_served
