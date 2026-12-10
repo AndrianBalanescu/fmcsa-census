@@ -305,7 +305,12 @@ def refresh_sources(force=False):
             )
         current[name] = version
 
-    changed = force or any(previous.get(name) != version for name, version in current.items())
+    # A raw file that disappeared must be fetched again even when the public
+    # version has not moved. Otherwise the caller sees "unchanged", exits before
+    # the download loop, and the build dies on the missing CSV.
+    missing = [name for name in SOURCE_IDS if not os.path.exists(SOURCE_PATHS[name])]
+    changed = force or bool(missing) or any(
+        previous.get(name) != version for name, version in current.items())
     if not changed:
         # A fresh runner restores outputs, not raw CSVs. Let main decide whether
         # any rebuild is needed before paying for multi-gigabyte downloads.
@@ -313,16 +318,55 @@ def refresh_sources(force=False):
         return False, current
 
     # A changed source requires a coherent rebuild of the coupled Parquet outputs.
-    # Reuse cached sources when present; fetch every missing source file on the runner.
+    # Reuse a source file by its own stamp, not by the last successful build:
+    # a run that downloads a 1.8 GB CSV and then fails later must not pay for
+    # the same body again on the next timer tick.
+    if missing:
+        print(f"  [source] Missing cached sources: {', '.join(missing)}")
     for name, dataset_id in SOURCE_IDS.items():
         target = SOURCE_PATHS[name]
-        if not force and previous.get(name) == current[name] and os.path.exists(target):
+        if not force and os.path.exists(target) and _source_is_current(target, name, current[name]):
             continue
         os.makedirs(os.path.dirname(target), exist_ok=True)
         print(f"  [source] Downloading {name} ({current[name]}) ...")
         _download_stream(SOURCES[name], target)
+        _write_source_stamp(target, name, current[name])
 
     return True, current
+
+
+def _source_stamp(target_path):
+    """Version of the body on disk, written only after a completed download."""
+    try:
+        with open(target_path + ".source", "r", encoding="utf-8") as f:
+            stamp = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return stamp if isinstance(stamp, dict) else None
+
+
+def _source_is_current(target_path, name, version):
+    """True when the body on disk is already at the public version.
+
+    The stamp is exact. Without one, a body written after the source's update
+    epoch is at least that version: a download that finished before a later
+    failure is still the current body, so the next run must not fetch it again.
+    """
+    if _source_stamp(target_path) == {"dataset": name, "version": version}:
+        return True
+    try:
+        return os.path.getmtime(target_path) >= float(version)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _write_source_stamp(target_path, name, version):
+    temporary = target_path + ".source.tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
+        json.dump({"dataset": name, "version": version}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, target_path + ".source")
 
 
 def save_source_versions(versions):
