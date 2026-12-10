@@ -28,6 +28,10 @@ try:
     from ingest.carrier_insights import generate_carrier_insights
 except ImportError:
     from carrier_insights import generate_carrier_insights
+try:
+    from ingest.oos_selection import oos_joins
+except ImportError:
+    from oos_selection import oos_joins
 
 DATA_DIR = "data"
 RAW_DIR = os.path.join(DATA_DIR, "raw")
@@ -708,74 +712,6 @@ def _supplementary_schema_stale(con, out_dir):
     return False
 
 
-_OOS_SHAPE_CACHE = {}
-
-
-def assert_oos_source_shape(con, oos_csv):
-    """Detect and quarantine structurally shifted rows in the raw OOS file.
-
-    p2mt-9ige is read with `all_varchar=true, ignore_errors=true` so one bad row
-    can never abort a 2.2M-row ingest. The cost of that tolerance: a row whose
-    fields have SHIFTED (an unescaped quote pushing a status word into
-    RESCIND_DATE) is read as if it were well-formed, and would then be used as
-    ground truth for oos_date.
-
-    Measured on the 2026-10-25 file: 118 of 402,957 rows are shifted this way,
-    all of them INACTIVE. They are dropped by the ACTIVE filter anyway, so
-    nothing wrong shipped — but that was luck, not a guard. One ACTIVE row among
-    them could publish a fabricated oos_date or hide a real one.
-
-    So this does two things:
-      1. Returns a SQL predicate marking a row as `shifted`, which the
-         derivation below uses to EXCLUDE those rows explicitly, rather than
-         relying on a downstream filter catching them by accident.
-      2. Fails the build if any shifted row is ACTIVE, because dropping an
-         actively-effective order would silently hide a real one.
-
-    A shift signature is unambiguous: no legitimate row carries a STATUS value
-    ('ACTIVE'/'INACTIVE') in RESCIND_DATE or a parseable date in OOS_REASON.
-    A non-empty unparseable OOS_DATE is NOT a shift signature: it is an order whose
-    date is unknown. Treating it as a shift dropped unrescinded orders silently, so
-    derivation counts those rows in oos_unknown_date_orders instead.
-    """
-    # Detection must use the same three date formats the derivation below accepts.
-    # Probing only %Y-%m-%d would flag a legitimate YYYYMMDD order date as shifted
-    # (a false ACTIVE shift fails the build) and miss a shifted MM/DD/YYYY reason.
-    parsed_reason_date = """coalesce(
-        try_strptime(trim(coalesce(oos_reason,'')),'%Y-%m-%d'),
-        try_strptime(trim(coalesce(oos_reason,'')),'%m/%d/%Y'),
-        try_strptime(trim(coalesce(oos_reason,'')),'%Y%m%d'))"""
-    shifted_predicate = f"""(
-        upper(trim(coalesce(rescind_date,''))) IN ('ACTIVE','INACTIVE')
-        OR {parsed_reason_date} IS NOT NULL
-    )"""
-    cache_key = (id(con), os.path.abspath(oos_csv), os.path.getmtime(oos_csv))
-    if cache_key in _OOS_SHAPE_CACHE:
-        return _OOS_SHAPE_CACHE[cache_key]
-
-    total, shifted, shifted_active = con.execute(f"""
-        SELECT count(*),
-               count(*) FILTER (WHERE {shifted_predicate}),
-               count(*) FILTER (WHERE {shifted_predicate} AND upper(trim(coalesce(status,''))) = 'ACTIVE')
-        FROM read_csv('{_sql_string(oos_csv)}', header=true, all_varchar=true, ignore_errors=true)
-    """).fetchone()
-
-    if shifted_active:
-        raise RuntimeError(
-            f"OOS source shape moved: {shifted_active} of {shifted} structurally shifted "
-            "rows are ACTIVE. Their fields no longer line up with the header, so oos_date "
-            "cannot be derived from them correctly, and dropping them could hide a live "
-            "order. Refusing to build — inspect the raw CSV before re-running."
-        )
-    if shifted:
-        print(
-            f"  [validate] {shifted:,} of {total:,} raw OOS rows have fields that no longer "
-            f"match the header; they are excluded from derivation."
-        )
-    else:
-        print(f"  [validate] OOS source shape intact ({total:,} rows, 0 shifted)")
-    _OOS_SHAPE_CACHE[cache_key] = shifted_predicate
-    return shifted_predicate
 
 
 def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_snapshot, snapshot_path, out_parquet, previous_versions=None):
@@ -1046,112 +982,14 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
             awh.enterprise_chk,
         """
 
-    # New-entrant OOS orders (Socrata p2mt-9ige). The dataset has NO order-status
-    # field: per FMCSA's OOS Data Dictionary (Rev03, 2025-01-24), STATUS is the
-    # USDOT *registration* status while order state lives only in
-    # OOS_RESCIND_DATE. Authenticated 27-DOT QCMobile comparison on 2026-12-01
-    # (docs/DATA-SEMANTICS.md): the API flag is N iff any unrescinded order
-    # exists, independent of registration status, and QCMobile returns the
-    # EARLIEST unrescinded order date (DOT 1000206: two unrescinded orders =>
-    # 2011-03-01). Derivation therefore filters eligible rows on rescind state
-    # alone and selects the EARLIEST qualifying order. Registration status
-    # filters the carrier population, not individual OOS rows.
-    # Rescind boundary (one rule for both the order and the past-rescind bucket):
-    # a rescind dated on or before today is rescinded; a rescind dated after today,
-    # or no rescind, keeps the order in effect. Unparseable nonempty rescind dates
-    # fail the predicate. Unparseable order dates are not selected: they are
-    # counted in oos_unknown_date_orders, so an unrescinded order is never shown as none.
-    oos_join = ""
-    oos_hist_join = ""
-    oos_unknown_join = ""
-    oos_select = ("NULL AS oos_date, NULL AS oos_reason, NULL AS oos_rescinded_date,"
-                  " CAST(NULL AS UINTEGER) AS oos_unknown_date_orders,")
-    if oos_csv and os.path.exists(oos_csv):
-        # Rows whose fields shifted under an unescaped quote are excluded here
-        # explicitly; this makes that a stated rule instead of a coincidence (see
-        # assert_oos_source_shape).
-        not_shifted = f"""NOT {assert_oos_source_shape(con, oos_csv)}"""
-        oos_join = f"""
-        LEFT JOIN (
-            SELECT dot_num, oos_date, oos_reason FROM (
-                SELECT
-                    try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_num,
-                    strftime(coalesce(
-                        try_strptime(nullif(trim(oos_date),''),'%Y-%m-%d'),
-                        try_strptime(nullif(trim(oos_date),''),'%m/%d/%Y'),
-                        try_strptime(nullif(trim(oos_date),''),'%Y%m%d')),'%Y-%m-%d') AS oos_date,
-                    nullif(trim(oos_reason),'') AS oos_reason,
-                    strftime(coalesce(
-                        try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                        try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                        try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')),'%Y-%m-%d') AS rescind_date,
-                    row_number() OVER (PARTITION BY try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER)
-                        ORDER BY coalesce(
-                            try_strptime(nullif(trim(oos_date),''),'%Y-%m-%d'),
-                            try_strptime(nullif(trim(oos_date),''),'%m/%d/%Y'),
-                            try_strptime(nullif(trim(oos_date),''),'%Y%m%d')) ASC NULLS LAST,
-                            nullif(trim(oos_reason),'') ASC NULLS LAST) rn
-                FROM read_csv('{oos_csv}', header=true, all_varchar=true, ignore_errors=true)
-                WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
-                  AND {not_shifted}
-                  AND (nullif(trim(rescind_date),'') IS NULL
-                       OR coalesce(
-                           try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                           try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                           try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) > current_date)
-            )
-            WHERE rn = 1 AND oos_date IS NOT NULL
-        ) oos ON c.dot = oos.dot_num
-        """
-        parsed_oos_sql = """coalesce(
-            try_strptime(nullif(trim(oos_date),''),'%Y-%m-%d'),
-            try_strptime(nullif(trim(oos_date),''),'%m/%d/%Y'),
-            try_strptime(nullif(trim(oos_date),''),'%Y%m%d'))"""
-        oos_unknown_join = f"""
-        LEFT JOIN (
-            SELECT
-                try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_num,
-                count(*)::UINTEGER AS oos_unknown_date_orders
-            FROM read_csv('{oos_csv}', header=true, all_varchar=true, ignore_errors=true)
-            WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
-              AND {not_shifted}
-              AND {parsed_oos_sql} IS NULL
-              AND (nullif(trim(rescind_date),'') IS NULL
-                   OR coalesce(
-                       try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                       try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                       try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) > current_date)
-            GROUP BY 1
-        ) oosu ON c.dot = oosu.dot_num
-        """
-        oos_hist_join = f"""
-        LEFT JOIN (
-            SELECT dot_num, rescind_date FROM (
-                SELECT
-                    try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot_num,
-                    strftime(coalesce(
-                        try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                        try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                        try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')),'%Y-%m-%d') AS rescind_date,
-                    row_number() OVER (PARTITION BY try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER)
-                        ORDER BY coalesce(
-                            try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                            try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                            try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) DESC NULLS LAST) rn
-                FROM read_csv('{oos_csv}', header=true, all_varchar=true, ignore_errors=true)
-                WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
-                  AND {not_shifted}
-                  AND nullif(trim(rescind_date),'') IS NOT NULL
-                  AND coalesce(
-                      try_strptime(nullif(trim(rescind_date),''),'%Y-%m-%d'),
-                      try_strptime(nullif(trim(rescind_date),''),'%m/%d/%Y'),
-                      try_strptime(nullif(trim(rescind_date),''),'%Y%m%d')) <= current_date
-            )
-            WHERE rn = 1
-        ) oosh ON c.dot = oosh.dot_num
-        """
-        oos_select = ("oos.oos_date, oos.oos_reason, oosh.rescind_date AS oos_rescinded_date,"
-                      " coalesce(oosu.oos_unknown_date_orders, 0) AS oos_unknown_date_orders,")
+    # Out-of-service orders (Socrata p2mt-9ige). The rules live in
+    # ingest/oos_selection.py so this producer and scripts/audit_health.py share
+    # one shift predicate, one rescind boundary (UTC) and one unknown-date count.
+    oos = oos_joins(con, oos_csv)
+    oos_join = oos["oos_join"]
+    oos_unknown_join = oos["oos_unknown_join"]
+    oos_hist_join = oos["oos_hist_join"]
+    oos_select = oos["oos_select"]
 
     # Authority suspension/revocation history (Socrata wb4f-neki, all-with-history).
     rev_join = ""
