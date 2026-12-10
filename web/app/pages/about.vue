@@ -64,7 +64,7 @@ useHead({
     <div class="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-xs sm:text-sm text-amber-900 space-y-2">
       <h2 class="font-bold text-base text-amber-950">Public snapshot. Confirm the load.</h2>
       <p class="leading-relaxed">
-        The page shows the public file on the date printed on it. Out of service is an order on that file with no rescind date. Authority is the common, contract, and broker filing.
+        The page shows the public file on the date printed on it. Out of service is an order on that record with no rescind date on this snapshot. It doesn't mean the trucks are parked. Authority is the common, contract, and broker filing.
       </p>
     </div>
 

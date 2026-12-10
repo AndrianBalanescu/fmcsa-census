@@ -92,37 +92,63 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // without changing the offline plan.
 type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet'
 
-const parquetProbe = new Map<string, Promise<boolean>>()
+const parquetProbe = new Map<string, Promise<ParquetProbe>>()
+
+/**
+ * available: the file is there and starts with the Parquet magic.
+ * absent: the host answered, and it has no such file (404, or the app shell on a same-origin miss).
+ * unreadable: the host could not be reached or answered with an error. This is not "no such file".
+ */
+export type ParquetProbe = 'available' | 'absent' | 'unreadable'
 
 /** A same-origin miss can be the app shell with status 200. DuckDB then reports missing magic bytes. */
-export function remoteParquetAvailable(url: string): Promise<boolean> {
-  if (!/^https?:/i.test(url)) return Promise.resolve(true)
+export function probeRemoteParquet(url: string): Promise<ParquetProbe> {
+  if (!/^https?:/i.test(url)) return Promise.resolve('available')
   const cached = parquetProbe.get(url)
   if (cached) return cached
-  const task = probeParquet(url).then(ok => {
-    if (!ok) parquetProbe.delete(url)
-    return ok
+  const task = probeParquet(url).then(state => {
+    if (state !== 'available') parquetProbe.delete(url)
+    return state
   })
   parquetProbe.set(url, task)
   return task
 }
 
-async function probeParquet(url: string): Promise<boolean> {
+/** True only when the file is there. An unreadable host is false, with the reason logged. */
+export function remoteParquetAvailable(url: string): Promise<boolean> {
+  return probeRemoteParquet(url).then(state => {
+    if (state === 'unreadable') console.warn(`Could not read ${url} to check whether this snapshot includes the file.`)
+    return state === 'available'
+  })
+}
+
+async function probeParquet(url: string): Promise<ParquetProbe> {
+  let head: Response
   try {
-    const head = await fetch(url, { method: 'HEAD' })
-    const type = (head.headers.get('content-type') || '').toLowerCase()
-    if (!head.ok || type.includes('text/html') || type.includes('application/json')) return false
-    const res = await fetch(url, { headers: { Range: 'bytes=0-3' } })
-    if (!res.ok && res.status !== 206) return false
-    const reader = res.body?.getReader()
-    if (!reader) return false
-    const { value } = await reader.read()
-    await reader.cancel()
-    const bytes = value || new Uint8Array()
-    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x41 && bytes[2] === 0x52 && bytes[3] === 0x31
+    head = await fetch(url, { method: 'HEAD' })
   } catch {
-    return false
+    return 'unreadable'
   }
+  const type = (head.headers.get('content-type') || '').toLowerCase()
+  // The app shell answers a same-origin miss with 200 and HTML.
+  if (head.ok && (type.includes('text/html') || type.includes('application/json'))) return 'absent'
+  // A HEAD that is refused or errors does not decide anything: the ranged GET below does.
+  let res: Response
+  try {
+    res = await fetch(url, { headers: { Range: 'bytes=0-3' } })
+  } catch {
+    return 'unreadable'
+  }
+  if (res.status === 404 || res.status === 410) return 'absent'
+  if (!res.ok && res.status !== 206) return 'unreadable'
+  const reader = res.body?.getReader()
+  if (!reader) return 'absent'
+  const { value } = await reader.read()
+  await reader.cancel()
+  const bytes = value || new Uint8Array()
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x41 && bytes[2] === 0x52 && bytes[3] === 0x31
+    ? 'available'
+    : 'absent'
 }
 
 export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
