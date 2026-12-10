@@ -71,21 +71,34 @@ def main():
         return 0
 
     os.makedirs(export, exist_ok=True)
+
+    def save_state():
+        with open(state_path, "w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+
     written = 0
     with open(ledger_path, "a", encoding="utf-8") as ledger:
         for dot, has_order in picked:
             url = ENDPOINT.format(dot=dot, key=key)
             request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"})
             observed = datetime.now(timezone.utc).isoformat()
+            # Every attempt counts against the cap, and the count is saved before the
+            # next attempt. A crash after a call must not reset the day's count.
+            state["calls"] = int(state.get("calls") or 0) + 1
+            save_state()
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     payload = json.loads(response.read().decode())
             except urllib.error.HTTPError as exc:
-                state["calls"] = int(state.get("calls") or 0) + 1
                 if exc.code == 429:
                     print("qcmobile sample stopped: HTTP 429")
                     break
                 print(f"qcmobile sample DOT {dot}: HTTP {exc.code}")
+                time.sleep(PAUSE_SECONDS)
+                continue
+            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+                # Name the error class only. The message or URL may carry the webKey.
+                print(f"qcmobile sample DOT {dot}: transport error {type(exc).__name__}")
                 time.sleep(PAUSE_SECONDS)
                 continue
             content = payload.get("content")
@@ -111,10 +124,8 @@ def main():
             }
             ledger.write(json.dumps(record, separators=(",", ":")) + "\n")
             written += 1
-            state["calls"] = int(state.get("calls") or 0) + 1
             time.sleep(PAUSE_SECONDS)
-    with open(state_path, "w", encoding="utf-8") as handle:
-        json.dump(state, handle)
+    save_state()
     print(f"qcmobile sample: wrote {written} rows, {state['calls']} calls on {today}, cap {DAILY_CAP}")
     return 0
 
