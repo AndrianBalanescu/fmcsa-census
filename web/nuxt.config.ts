@@ -111,6 +111,8 @@ export default defineNuxtConfig({
       '/': { ssr: true },
       '/**': { ssr: false },
       '/about': { ssr: true },
+      '/faq': { ssr: true },
+      '/practice': { ssr: true },
       '/sources': { ssr: true },
       '/verify': { ssr: true },
       '/license': { ssr: true },
@@ -125,6 +127,8 @@ export default defineNuxtConfig({
         '/stats',
         '/teststats',
         '/about',
+        '/faq',
+        '/practice',
         '/sources',
         '/license',
         '/verify'

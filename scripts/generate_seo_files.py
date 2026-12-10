@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 PAGES = [
     ("/", "weekly"),
     ("/about/", "monthly"),
+    ("/faq/", "monthly"),
+    ("/practice/", "monthly"),
     ("/sources/", "monthly"),
     ("/license/", "monthly"),
     ("/verify/", "monthly"),

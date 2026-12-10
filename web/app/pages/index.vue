@@ -2351,7 +2351,7 @@ async function loadMoreCarriers() {
                 autocomplete="off"
                 spellcheck="false"
                 aria-label="Search carriers by anything: DOT, name, phone, VIN, plate, email, MC, officer, or inspection id"
-                :placeholder="searchField === 'officer' ? 'Officer name' : (searchField === 'phone' ? 'Phone' : (searchField === 'email' ? 'Email on the census filing' : (searchField === 'dot' ? 'USDOT number' : (searchField === 'mc' ? 'MC number' : (searchField === 'vehicle' ? 'VIN or plate — experimental' : 'DOT, MC, name, phone, email, VIN, plate')))))"
+                :placeholder="searchField === 'officer' ? 'Officer name' : (searchField === 'phone' ? 'Phone' : (searchField === 'email' ? 'Email on the census filing' : (searchField === 'dot' ? 'USDOT number' : (searchField === 'mc' ? 'MC number' : (searchField === 'vehicle' ? 'VIN or plate — experimental' : 'Paste the USDOT, MC, phone, or email — see who filed it')))))"
                 class="search-query"
                 autofocus
                 @keydown.enter.prevent="handleSearch()"
@@ -2544,7 +2544,7 @@ async function loadMoreCarriers() {
       <p v-if="searchWidenedFrom && activeTab === 'results'" class="text-[12px] text-slate-600" role="status">
         No match in {{ fieldLabel(searchWidenedFrom) }}.
         <template v-if="results.length">Showing all-fields results. The selector is now All Fields.</template>
-        <template v-else>All fields was checked too. Nothing matched.</template>
+        <template v-else>Nothing in this snapshot for that. Try the MC or the phone.</template>
       </p>
 
       <FilingAuthorityModal v-if="filingCarrier" :carrier="filingCarrier" :vintage="datasetMeta?.generated_at || null" @close="filingCarrier = null" />
