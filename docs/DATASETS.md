@@ -8,7 +8,7 @@ In the browser, `siteUrl` resolves the configured data base, `resolveDataSource`
 
 ## Bulk sources
 
-The links below identify Socrata datasets, not fixed daily snapshots. Rows and metadata can change. The VM timer `fmcsa-census-harvest.timer` reads the eight source timestamps every 5 minutes. `refresh_sources` downloads CSVs when the recorded `rowsUpdatedAt`/`dataUpdatedAt` version changes or a source file is missing. The same timer also runs the harvest when the fuel file is older than 24 hours. An unchanged publisher version does not cut a new census snapshot. That timestamp detects a publisher-version change; it does not identify changed rows. The pipeline performs full source downloads for changed inputs, not server-side row deltas.
+The links below identify Socrata datasets, not fixed daily snapshots. Rows and metadata can change. The VM timer `fmcsa-census-harvest.timer` reads the source timestamps for the ten keys in the table below every 5 minutes. `refresh_sources` downloads CSVs when the recorded `rowsUpdatedAt`/`dataUpdatedAt` version changes or a source file is missing. The same timer also runs the harvest when the fuel file is older than 24 hours. An unchanged publisher version does not cut a new census snapshot. That timestamp detects a publisher-version change; it does not identify changed rows. The pipeline performs full source downloads for changed inputs, not server-side row deltas.
 
 | Key | Dataset | Use |
 |---|---|---|
