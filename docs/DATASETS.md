@@ -4,6 +4,8 @@
 
 `ingest/pipeline.py` checks source versions, downloads changed/missing CSVs, builds Parquets, enriches profiles through `carrier_insights.py`, and writes `meta.json`. Publication and recovery are documented in [OPERATIONS.md](OPERATIONS.md).
 
+Source CSVs are downloaded through the paginated SODA resource endpoint (`$order=:id`, 100,000 rows per page) rather than `api/views/<id>/rows.csv?accessType=DOWNLOAD`: that export endpoint is deprecated with a 22 Dec 2026 sunset and ignores `Range`, so a multi-gigabyte source could not be resumed after a dropped connection. A page counts only after its records parse and match the baseline count fetched first; the download resumes at the last complete page and replaces the existing CSV only when every expected record is on disk. Column names are mapped back to the export names from dataset metadata (SODA field names are lowercase, and `authority_history` field `mod_col_1` is exported as `OP_AUTH_TYPE`).
+
 In the browser, `siteUrl` resolves the configured data base, `resolveDataSource` selects remote or eligible OPFS files, and the shared DuckDB worker queries them. `index.vue` owns search/filter/URL/list/export state; `CarrierRecordRow.vue` lazily loads inspection and fleet detail. `useStats.ts` reads `stats/index.json` and the selected jurisdiction file.
 
 ## Bulk sources
