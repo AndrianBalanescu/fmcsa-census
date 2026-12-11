@@ -817,8 +817,14 @@ onMounted(() => {
   // Let deep-link route state mount before the freshness fetch competes for browser resources.
   freshnessTimer = setTimeout(() => startDatasetWatch(), 0)
   getSnapshotOosMarket().then(market => { oosMarket.value = market })
-  getHeavyCountGreens().then(heavy => { heavyGreens.value = heavy })
-  getMeanFilePointTop().then(rows => { filePointTop.value = rows })
+  // Desk boards scan safety.parquet. Defer so an opened carrier's history/violations get the HTTP slots first.
+  const deferDesk = typeof requestIdleCallback === 'function'
+    ? (fn: () => void) => requestIdleCallback(fn, { timeout: 5000 })
+    : (fn: () => void) => setTimeout(fn, 1500)
+  deferDesk(() => {
+    getHeavyCountGreens().then(heavy => { heavyGreens.value = heavy })
+    getMeanFilePointTop().then(rows => { filePointTop.value = rows })
+  })
 
   // Close menus on outside click & escape key
   window.addEventListener('click', (e: MouseEvent) => {
@@ -1700,8 +1706,15 @@ const displayedCarriers = computed(() => {
   })
 })
 
+// Only the open USDOT needs gap cells on the critical path. The rest of the list waits for idle
+// so roadside_units (~145MB pool scan) does not queue behind the docket.
+watch(expandedDot, dot => {
+  if (dot) refreshCategoryHits([dot], { urgent: true })
+}, { immediate: true })
 watch(displayedCarriers, rows => {
-  refreshCategoryHits(rows.map(row => row.dot))
+  const open = expandedDot.value
+  const rest = rows.map(row => row.dot).filter(dot => dot !== open)
+  if (rest.length) refreshCategoryHits(rest)
 }, { immediate: true })
 
 const panelCarrier = computed(() => displayedCarriers.value.find(row => row.dot === expandedDot.value) ?? null)

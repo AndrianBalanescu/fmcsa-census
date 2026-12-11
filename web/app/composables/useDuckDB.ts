@@ -8,7 +8,7 @@ import {
   type SortKey
 } from './useCarrierFilters'
 import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
-import { HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
+import { FILE_POINTS_FLOOR, HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
 import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause } from './carrierSql'
 
 let db: DuckDB.AsyncDuckDB | null = null
@@ -67,6 +67,112 @@ export async function getDuckDB() {
   } finally {
     initialization = null
   }
+}
+
+// ---------------------------------------------------------------------------
+// Harvest-computed desk signals
+//
+// Everything in snapshot_stats.json and carrier_signals.parquet depends only on
+// the snapshot, never on what a visitor searches or sorts. The harvest computes
+// it once (ingest/build_desk_signals.py); the browser reads it instead of
+// rescanning inspections_history, roadside_units and vin_plate_index per page.
+// Each reader keeps its SQL path as a fallback for a snapshot that predates the
+// artifact, so an older generation still renders instead of going blank.
+// ---------------------------------------------------------------------------
+
+export interface SnapshotStats {
+  schema_version: number
+  generated_at: string
+  sources: { roadside: boolean; vin: boolean; history: boolean }
+  pool: SnapshotOosMarket
+  heavy: HeavyCountGreens
+  file_points: {
+    carriers: number
+    top: Array<{ dot: number; points: number; place: number }>
+    board: StreakBoardRow[]
+  }
+  runs: {
+    order: string[]
+    boards: Record<string, StreakBoardRow[]>
+    carriers: Record<string, number>
+  }
+  vin: { minDate: string | null; maxDate: string | null }
+}
+
+let snapshotStatsTask: Promise<SnapshotStats | null> | null = null
+
+/** The harvest's snapshot scalars. Null when this generation does not carry the file. */
+export function loadSnapshotStats(): Promise<SnapshotStats | null> {
+  if (!snapshotStatsTask) {
+    snapshotStatsTask = (async () => {
+      try {
+        const res = await fetch(siteUrl('data/snapshot_stats.json'), { cache: 'no-cache' })
+        if (!res.ok) return null
+        const body = await res.json() as SnapshotStats
+        if (body?.schema_version !== 1 || !body.pool || !body.file_points) return null
+        return body
+      } catch {
+        return null
+      }
+    })()
+  }
+  return snapshotStatsTask
+}
+
+let signalsSourceTask: Promise<string | null> | null = null
+
+/** carrier_signals.parquet, or null when this generation does not carry it. */
+async function signalsSource(): Promise<string | null> {
+  if (!signalsSourceTask) {
+    signalsSourceTask = (async () => {
+      const { db } = await getDuckDB()
+      const url = await resolveDataSource(db, 'carrier_signals.parquet')
+      if (!(await remoteParquetAvailable(url))) {
+        // An older snapshot: run places fall back to a history scan.
+        void ensureHistoryRuns()
+        return null
+      }
+      signalsReady = true
+      fireRunReady()
+      return `'${sqlLiteral(url)}'`
+    })().catch((err) => {
+      signalsSourceTask = null
+      console.warn('Could not resolve carrier_signals.parquet:', err)
+      return null
+    })
+  }
+  return signalsSourceTask
+}
+
+// Run counting needs a reproducible row order. The five keys the browser always
+// used (date, st, lvl, fac, loc) tie on real rows that differ on the outcome, so
+// run lengths depended on scan order. The harvest adds the identifier and
+// measurement columns the file carries; the outcome columns are never a key,
+// because ordering by them would group clean rows together and inflate runs.
+// Keep this list in step with RUN_TIEBREAK_COLUMNS in build_desk_signals.py.
+const RUN_OUTCOME_COLUMNS = new Set(['viol', 'oos', 'd_oos', 'v_oos'])
+const RUN_TIEBREAK_COLUMNS = ['report_no', 'inspection_id', 'gcvw', 'dur_min']
+const runOrderCache = new Map<string, Promise<string>>()
+
+function runOrder(conn: any, historyUrl: string): Promise<string> {
+  let task = runOrderCache.get(historyUrl)
+  if (!task) {
+    task = availableColumns(conn, historyUrl).then((cols) => {
+      const keys = ['date', 'st', 'lvl', 'fac', 'loc']
+      for (const name of RUN_TIEBREAK_COLUMNS) {
+        if (cols.has(name) && !RUN_OUTCOME_COLUMNS.has(name)) keys.push(name)
+      }
+      return keys.join(', ')
+    })
+    runOrderCache.set(historyUrl, task)
+  }
+  return task
+}
+
+/** Exact reverse of runOrder: newest row first, same tie-break direction. */
+async function runOrderNewestFirst(conn: any, historyUrl: string): Promise<string> {
+  const order = await runOrder(conn, historyUrl)
+  return order.split(', ').map(key => `${key} DESC`).join(', ')
 }
 
 // Interfata completa cu TOATE semnalele pentru tabelul dens
@@ -754,7 +860,7 @@ async function queryCarrierInspections(dotNumber: number, limit: number, extraWh
     return res.toArray().map(mapInspectionRow)
   } catch (err) {
     console.warn(`Could not query inspection history for DOT ${cleanDot}:`, err)
-    return []
+    throw err
   }
 }
 
@@ -817,11 +923,13 @@ export async function getHistoryRunLengths(dotNumber: number): Promise<HistoryRu
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const historySource = `'${sqlLiteral(historyUrl)}'`
+  const order = await runOrder(conn, historyUrl)
+  const orderNewest = await runOrderNewestFirst(conn, historyUrl)
   try {
     const sql = `
       WITH ordered AS (
         SELECT date::INTEGER AS date,
-          row_number() OVER (ORDER BY date, st, lvl, fac, loc) AS n,
+          row_number() OVER (ORDER BY ${order}) AS n,
           (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
             AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean,
           (viol IS NOT NULL AND viol > 0) AS marked,
@@ -885,7 +993,7 @@ export async function getHistoryRunLengths(dotNumber: number): Promise<HistoryRu
     const driverOosCount = Number(row?.doos || 0)
     const nowSql = `
       WITH ordered AS (
-        SELECT row_number() OVER (ORDER BY date DESC, st, lvl, fac, loc) AS n,
+        SELECT row_number() OVER (ORDER BY ${orderNewest}) AS n,
           (coalesce(v_oos, 0) > 0) AS vehicle_oos,
           (coalesce(d_oos, 0) > 0) AS driver_oos
         FROM ${historySource}
@@ -925,10 +1033,11 @@ export async function getCurrentCleanStreak(dotNumber: number): Promise<number |
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const historySource = `'${sqlLiteral(historyUrl)}'`
+  const orderNewest = await runOrderNewestFirst(conn, historyUrl)
   try {
     const sql = `
       WITH ordered AS (
-        SELECT row_number() OVER (ORDER BY date DESC, st, lvl, fac, loc) AS n,
+        SELECT row_number() OVER (ORDER BY ${orderNewest}) AS n,
           (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
             AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean
         FROM ${historySource}
@@ -957,10 +1066,11 @@ export async function getBestCleanStreak(dotNumber: number): Promise<number | nu
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const historySource = `'${sqlLiteral(historyUrl)}'`
+  const order = await runOrder(conn, historyUrl)
   try {
     const sql = `
       WITH ordered AS (
-        SELECT row_number() OVER (ORDER BY date, st, lvl, fac, loc) AS n,
+        SELECT row_number() OVER (ORDER BY ${order}) AS n,
           (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
             AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean
         FROM ${historySource}
@@ -1038,6 +1148,8 @@ export function getHeavyCountGreens(): Promise<HeavyCountGreens | null> {
 }
 
 async function loadHeavyCountGreens(): Promise<HeavyCountGreens> {
+  const stats = await loadSnapshotStats()
+  if (stats?.heavy) return stats.heavy
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   const source = `'${sqlLiteral(safetyUrl)}'`
@@ -1084,6 +1196,9 @@ async function loadHeavyCountGreens(): Promise<HeavyCountGreens> {
 }
 
 async function loadSnapshotOosMarket(): Promise<SnapshotOosMarket> {
+  // Harvest-computed first: this is a snapshot scalar, not a per-visitor query.
+  const stats = await loadSnapshotStats()
+  if (stats?.pool) return stats.pool
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   const source = `'${sqlLiteral(safetyUrl)}'`
@@ -1209,18 +1324,43 @@ export function getCategoryPool(): Promise<CategoryStopCounts | null> {
   return categoryPoolTask
 }
 
+let roadsideSourceTask: Promise<string | null> | null = null
+
 async function roadsideSource(): Promise<string | null> {
-  const { db, conn } = await getDuckDB()
-  const url = await resolveDataSource(db, 'roadside_units.parquet')
-  if (!(await remoteParquetAvailable(url))) return null
-  const source = `'${sqlLiteral(url)}'`
-  const described = await conn.query(`DESCRIBE SELECT * FROM ${source}`)
-  const names = new Set(described.toArray().map((row: { column_name?: string }) => String(row.column_name)))
-  if (!names.has('unsafe_viol') || !names.has('report_number')) return null
-  return source
+  if (roadsideSourceTask) return roadsideSourceTask
+  roadsideSourceTask = (async () => {
+    const { db, conn } = await getDuckDB()
+    const url = await resolveDataSource(db, 'roadside_units.parquet')
+    if (!(await remoteParquetAvailable(url))) return null
+    const source = `'${sqlLiteral(url)}'`
+    const described = await conn.query(`DESCRIBE SELECT * FROM ${source}`)
+    const names = new Set(described.toArray().map((row: { column_name?: string }) => String(row.column_name)))
+    if (!names.has('unsafe_viol') || !names.has('report_number')) return null
+    return source
+  })().catch((err) => {
+    roadsideSourceTask = null
+    throw err
+  })
+  return roadsideSourceTask
+}
+
+async function loadCategoryPoolFromJson(): Promise<CategoryStopCounts | null> {
+  try {
+    const res = await fetch(siteUrl('data/category_pool.json'), { cache: 'no-cache' })
+    if (!res.ok) return null
+    const body = await res.json() as Record<string, unknown>
+    const stops = Number(body.stops)
+    if (!Number.isFinite(stops) || stops < 1) return null
+    return mapCategoryStops(body)
+  } catch {
+    return null
+  }
 }
 
 async function loadCategoryPool(): Promise<CategoryStopCounts | null> {
+  // Prefer the tiny published pool. A live scan of roadside_units is ~145MB and blocks the desk.
+  const published = await loadCategoryPoolFromJson()
+  if (published) return published
   const source = await roadsideSource()
   if (!source) return null
   const { conn } = await getDuckDB()
@@ -1233,6 +1373,32 @@ export async function getCategoryHits(dots: number[]): Promise<Map<number, Categ
   const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => dot > 0))]
   const out = new Map<number, CategoryStopCounts>()
   if (!ids.length) return out
+  // Harvest-computed per-DOT stops first. The roadside fallback scans ~145MB.
+  const signals = await signalsSource()
+  if (signals) {
+    const { conn } = await getDuckDB()
+    const res = await conn.query(`
+      SELECT dot, cat_stops, cat_unsafe, cat_hos, cat_maint, cat_drugs, cat_hazmat, cat_fitness
+      FROM ${signals}
+      WHERE dot IN (${ids.join(',')})
+    `)
+    for (const row of res.toArray() as Array<Record<string, unknown>>) {
+      const dot = Number(row.dot)
+      // A row with no stops is a carrier with no roadside row: absent, not zero.
+      if (dot > 0 && row.cat_stops != null) {
+        out.set(dot, mapCategoryStops({
+          stops: row.cat_stops,
+          unsafe: row.cat_unsafe,
+          hos: row.cat_hos,
+          maint: row.cat_maint,
+          drugs: row.cat_drugs,
+          hazmat: row.cat_hazmat,
+          fitness: row.cat_fitness,
+        }))
+      }
+    }
+    return out
+  }
   const source = await roadsideSource()
   if (!source) return out
   const { conn } = await getDuckDB()
@@ -1242,6 +1408,33 @@ export async function getCategoryHits(dots: number[]): Promise<Map<number, Categ
     if (dot > 0) out.set(dot, mapCategoryStops(row))
   }
   return out
+}
+
+/** Distinct 17-character unit VINs per USDOT, harvest-computed.
+ *  Null when this generation carries no signals file; the caller then falls back. */
+export async function getVinSeenCounts(dots: number[]): Promise<Map<number, number> | null> {
+  const signals = await signalsSource()
+  if (!signals) return null
+  const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => dot > 0))]
+  const out = new Map<number, number>()
+  if (!ids.length) return out
+  const { conn } = await getDuckDB()
+  const res = await conn.query(`
+    SELECT dot, vin_seen FROM ${signals} WHERE dot IN (${ids.join(',')})
+  `)
+  for (const row of res.toArray() as Array<Record<string, unknown>>) {
+    const dot = Number(row.dot)
+    if (dot > 0 && row.vin_seen != null) out.set(dot, Number(row.vin_seen))
+  }
+  return out
+}
+
+/** Roadside row date window, e.g. "2024-10-30 through 2026-10-29". Empty when unknown. */
+export async function getRoadsideWindow(): Promise<string> {
+  const stats = await loadSnapshotStats()
+  const min = stats?.vin?.minDate
+  const max = stats?.vin?.maxDate
+  return min && max ? `${min} through ${max}` : ''
 }
 
 export interface StreakBoardRow {
@@ -1254,19 +1447,33 @@ export interface StreakBoardRow {
   st: string
 }
 
-/** One scan of the history file, kept for the session. Kinds are the longest run per USDOT. */
+/** Fallback only: one scan of the history file, kept for the session. Used when this
+ *  generation carries no carrier_signals.parquet. Newer snapshots read the harvest's
+ *  run columns instead and never build this table. */
 let runTableTask: Promise<boolean> | null = null
 let runTableReady = false
+let signalsReady = false
 const runReadyListeners = new Set<() => void>()
 
-export function historyRunsReady(): boolean {
-  return runTableReady
+function fireRunReady() {
+  for (const fn of runReadyListeners) fn()
+  runReadyListeners.clear()
 }
 
-/** Fires immediately when the run table is already built, otherwise when that scan finishes. */
+/** True when run places can be answered: harvest signals, or the fallback table. */
+export function historyRunsReady(): boolean {
+  // Start the probe on first ask; the answer arrives through whenHistoryRunsReady.
+  if (!signalsReady && !runTableReady) void signalsSource()
+  return signalsReady || runTableReady
+}
+
+/** Fires immediately when run places are answerable, otherwise when they become answerable. */
 export function whenHistoryRunsReady(fn: () => void): () => void {
-  if (runTableReady) fn()
-  else runReadyListeners.add(fn)
+  if (historyRunsReady()) {
+    fn()
+    return () => {}
+  }
+  runReadyListeners.add(fn)
   return () => { runReadyListeners.delete(fn) }
 }
 
@@ -1274,11 +1481,12 @@ async function buildRunTable(): Promise<boolean> {
   const { db, conn } = await getDuckDB()
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const history = `'${sqlLiteral(historyUrl)}'`
+  const order = await runOrder(conn, historyUrl)
   await conn.query(`
     CREATE OR REPLACE TEMP TABLE run_best AS
     WITH ordered AS (
       SELECT dot,
-        row_number() OVER (PARTITION BY dot ORDER BY date, st, lvl, fac, loc) AS n,
+        row_number() OVER (PARTITION BY dot ORDER BY ${order}) AS n,
         (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
           AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean,
         (viol IS NOT NULL AND viol > 0) AS has_viol,
@@ -1300,12 +1508,11 @@ async function buildRunTable(): Promise<boolean> {
     ) GROUP BY dot, kind
   `)
   runTableReady = true
-  for (const fn of runReadyListeners) fn()
-  runReadyListeners.clear()
+  fireRunReady()
   return true
 }
 
-/** Builds the per-USDOT run table once. Later place lookups read that table. */
+/** Fallback only. Builds the per-USDOT run table once for a snapshot without signals. */
 export function ensureHistoryRuns(): Promise<boolean> {
   if (!runTableTask) {
     runTableTask = buildRunTable().catch((err) => {
@@ -1324,10 +1531,28 @@ export interface RunPlace {
 }
 
 /** Place of this USDOT's longest clear run. Place 1 is the longest run in the history file.
- *  Null means the table is not ready, the query failed, or this USDOT has no such run. */
+ *  Null means the run data is not available, the query failed, or this USDOT has no such run. */
 export async function getClearRunPlace(dotNumber: number, kind: 'vclear' | 'dclear'): Promise<RunPlace | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
+  const column = kind === 'vclear' ? 'run_vclear' : 'run_dclear'
+  const signals = await signalsSource()
+  if (signals) {
+    const { conn } = await getDuckDB()
+    try {
+      const row = (await conn.query(`
+        SELECT
+          (SELECT count(*)::INTEGER FROM ${signals} WHERE ${column} > coalesce((SELECT ${column} FROM ${signals} WHERE dot = ${dot}), -1)) + 1 AS place,
+          (SELECT count(*)::INTEGER FROM ${signals} WHERE ${column} IS NOT NULL) AS carriers,
+          (SELECT ${column} FROM ${signals} WHERE dot = ${dot}) AS streak
+      `)).toArray()[0] as { place?: number; carriers?: number; streak?: number } | undefined
+      if (!row || row.streak == null) return null
+      return { place: Number(row.place), carriers: Number(row.carriers) }
+    } catch (err) {
+      console.warn(`Could not place the ${kind} run for DOT ${dot}:`, err)
+      return null
+    }
+  }
   if (!await ensureHistoryRuns()) return null
   const { conn } = await getDuckDB()
   try {
@@ -1350,95 +1575,6 @@ const RUN_LABEL: Record<string, string> = {
   violation: 'inspections with a violation in a row',
   vclear: 'history rows in a row without vehicle OOS',
   dclear: 'history rows in a row without driver OOS',
-}
-
-/** Filings the size boards leave off. Same predicate as carrier_insights.get_left_off:
- *  a declared count of 100+ whose distinct 17-character VINs are under 1% of it
- *  and whose vehicle inspections are under 10% of it. Ranked by the largest
- *  declared count that tripped. Null means the query failed. */
-export async function getLeftOffBoard(scopeState: string | null = null): Promise<StreakBoardRow[] | null> {
-  const { db, conn } = await getDuckDB()
-  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-  const safetyUrl = await resolveDataSource(db, 'safety.parquet')
-  const vinUrl = await resolveDataSource(db, 'vin_plate_index.parquet')
-  const q = (url: string) => `'${sqlLiteral(url)}'`
-  const state = scopeState && scopeState !== 'ALL' ? sqlLiteral(scopeState) : ''
-  const stateSql = state ? `AND c.st = '${state}'` : ''
-  const gate = (field: string) =>
-    `(c.${field} >= 100 AND coalesce(v.vin_seen, 0)::BIGINT * 100 < c.${field}::BIGINT AND coalesce(s.vehicle_insp, 0)::BIGINT * 10 < c.${field}::BIGINT)`
-  const tripped = (field: string) => `CASE WHEN ${gate(field)} THEN c.${field} ELSE 0 END`
-  const sql = `
-    WITH canonical AS (
-      SELECT * EXCLUDE (rn) FROM (
-        SELECT dot, name, city, st, power_units, truck_units, drivers, total_cdl,
-          row_number() OVER (
-            PARTITION BY dot
-            ORDER BY mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC
-          ) AS rn
-        FROM ${q(detailsUrl)}
-        WHERE status = 'A'
-      ) WHERE rn = 1
-    ),
-    vins AS (
-      SELECT dot, count(DISTINCT vin_norm)::UINTEGER AS vin_seen
-      FROM ${q(vinUrl)}
-      WHERE length(vin_norm) = 17
-      GROUP BY dot
-    )
-    SELECT c.dot, c.name, c.city, c.st,
-      coalesce(c.power_units, 0)::BIGINT AS power_units,
-      coalesce(c.truck_units, 0)::BIGINT AS truck_units,
-      coalesce(c.drivers, 0)::BIGINT AS drivers,
-      coalesce(c.total_cdl, 0)::BIGINT AS total_cdl,
-      coalesce(v.vin_seen, 0)::BIGINT AS vin_seen,
-      coalesce(s.vehicle_insp, 0)::BIGINT AS vehicle_insp
-    FROM canonical c
-    LEFT JOIN vins v ON v.dot = c.dot
-    LEFT JOIN ${q(safetyUrl)} s ON s.dot_number = c.dot
-    WHERE ${gate('power_units')} OR ${gate('truck_units')} OR ${gate('drivers')} OR ${gate('total_cdl')}
-      ${stateSql}
-    ORDER BY greatest(${tripped('power_units')}, ${tripped('truck_units')}, ${tripped('drivers')}, ${tripped('total_cdl')}) DESC, c.dot ASC
-    LIMIT 100
-  `
-  try {
-    const res = await conn.query(sql)
-    const labels: Array<[string, 'power_units' | 'truck_units' | 'drivers' | 'total_cdl']> = [
-      ['power units', 'power_units'],
-      ['straight trucks', 'truck_units'],
-      ['drivers', 'drivers'],
-      ['CDL', 'total_cdl'],
-    ]
-    const rows: StreakBoardRow[] = []
-    for (const row of res.toArray() as Array<Record<string, unknown>>) {
-      const declared = (key: string) => Number(row[key] || 0)
-      const vins = declared('vin_seen')
-      const vehicle = declared('vehicle_insp')
-      const hit = labels
-        .map(([label, key]) => [label, declared(key)] as const)
-        .filter(([, n]) => n >= 100 && vins * 100 < n && vehicle * 10 < n)
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      const top = hit[0]
-      if (!top) continue
-      const dot = Number(row.dot || 0)
-      const city = String(row.city || '')
-      const st = String(row.st || '')
-      const loc = [city, st].filter(Boolean).join(', ')
-      const filed = hit.map(([label, n]) => `${label} ${n.toLocaleString('en-US')}`).join(' · ')
-      rows.push({
-        rank: rows.length + 1,
-        dot,
-        name: String(row.name || '(NAME NOT ON FILE)'),
-        subtext: `USDOT ${dot}${loc ? ` · ${loc}` : ''} · ${filed} · ${vins.toLocaleString('en-US')} VINs · ${vehicle.toLocaleString('en-US')} vehicle inspections`,
-        value: top[1],
-        metricLabel: 'Filed count left off the size boards',
-        st,
-      })
-    }
-    return rows
-  } catch (err) {
-    console.warn('Could not list filings left off the size boards:', err)
-    return null
-  }
 }
 
 /** Top 100 by MCS-150 miles. Status A, one row per DOT, miles above 0.
@@ -1540,6 +1676,17 @@ export async function getStreakBoards(): Promise<{
   vehicleClear: StreakBoardRow[]
   driverClear: StreakBoardRow[]
 } | null> {
+  // Harvest-computed boards first: names included, no history scan, no details join.
+  const stats = await loadSnapshotStats()
+  if (stats?.runs?.boards) {
+    const boards = stats.runs.boards
+    return {
+      clean: boards.clean ?? [],
+      violation: boards.violation ?? [],
+      vehicleClear: boards.vclear ?? [],
+      driverClear: boards.dclear ?? [],
+    }
+  }
   if (!await ensureHistoryRuns()) return null
   const { db, conn } = await getDuckDB()
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
@@ -1595,6 +1742,8 @@ export async function getStreakBoards(): Promise<{
 let meanFilePointsBoardCache: { url: string; rows: StreakBoardRow[] } | null = null
 
 export async function getMeanFilePointsBoard(): Promise<StreakBoardRow[] | null> {
+  const stats = await loadSnapshotStats()
+  if (stats?.file_points?.board) return stats.file_points.board
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   if (meanFilePointsBoardCache?.url === safetyUrl) return meanFilePointsBoardCache.rows
@@ -1655,6 +1804,18 @@ export interface MeanFilePointPlace {
 let meanFilePointTopCache: { url: string; rows: Map<number, MeanFilePointPlace> } | null = null
 
 export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPlace> | null> {
+  // Harvest-computed ranking head first: 1000 rows of JSON instead of a full safety scan.
+  const stats = await loadSnapshotStats()
+  if (stats?.file_points?.top) {
+    const rows = new Map<number, MeanFilePointPlace>()
+    for (const row of stats.file_points.top) {
+      const dot = Number(row.dot)
+      const place = Number(row.place)
+      if (!dot || !place) continue
+      rows.set(dot, { place, carriers: Number(stats.file_points.carriers || 0), points: Number(row.points || 0) })
+    }
+    return rows
+  }
   const { db, conn } = await getDuckDB()
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   if (meanFilePointTopCache?.url === safetyUrl) return meanFilePointTopCache.rows
@@ -1882,12 +2043,13 @@ async function availableColumns(conn: any, url: string): Promise<Set<string>> {
 function colExpr(prefix: string, cols: Set<string>, name: string, alias?: string): string {
   const as = alias ?? name
   if (!cols.has(name)) return `NULL AS ${as}`
+  const qual = prefix ? `${prefix}.` : ''
   // DuckDB-WASM 1.5.4 throws "PlainSkip not implemented" when a filter skips
   // rows of bipd_insurance_required. That column is INT32 PLAIN. Adding zero
   // makes the scan materialize the page. NULL + 0 is still NULL, and a stored
   // integer (older generations put cargo_req here) is unchanged.
-  if (name === 'bipd_insurance_required') return `(${prefix}.${name} + 0) AS ${as}`
-  return `${prefix}.${name}${alias ? ` AS ${alias}` : ''}`
+  if (name === 'bipd_insurance_required') return `(${qual}${name} + 0) AS ${as}`
+  return alias ? `${qual}${name} AS ${alias}` : `${qual}${name}`
 }
 
 const DETAIL_COLUMNS: Array<[string, string?]> = [
@@ -1936,7 +2098,7 @@ export interface SortSpec {
 function filePointSql(oos: string, insp: string, rate: string, pooled: string): string {
   return `CASE
     WHEN ${insp} IS NULL OR ${insp} < 1 OR ${pooled} IS NULL THEN NULL
-    WHEN ${insp} < 5 THEN round(${pooled} - (100.0 * (coalesce(${oos}, 0) + 10.0 * (${pooled} / 100.0)) / (${insp} + 10.0)), 1)
+    WHEN ${insp} < ${FILE_POINTS_FLOOR} THEN round(${pooled} - (100.0 * (coalesce(${oos}, 0) + (${FILE_POINTS_FLOOR}.0 - ${insp}) * (${pooled} / 100.0)) / ${FILE_POINTS_FLOOR}.0), 1)
     ELSE round(${pooled} - ${rate}, 1)
   END`
 }

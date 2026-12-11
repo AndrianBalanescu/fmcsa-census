@@ -73,13 +73,13 @@ async function loadExtras(dot: number) {
   violationsError.value = ''
   try {
     const dates = props.inspections.map(i => String(i.date))
+    // Citations first (docket chips). Roadside units share the connection pool with
+    // inspections_history — do not open both large companions at once.
     const v = await fetchCarrierViolations(dot)
     violations.value = v
     const reportsOnFile = props.inspections.some(i => i.report)
-    const [t, reports] = await Promise.all([
-      fetchTractorsForDates(dot, dates),
-      reportsOnFile ? Promise.resolve([]) : fetchInspectionReports(dot, dates)
-    ])
+    const t = await fetchTractorsForDates(dot, dates)
+    const reports = reportsOnFile ? [] : await fetchInspectionReports(dot, dates)
     docketTractors.value = t
     docketReports.value = reports
     extraCache.set(dot, { violations: v, tractors: t, reports })
@@ -91,8 +91,12 @@ async function loadExtras(dot: number) {
 }
 
 onMounted(() => {
-  void loadGroups(props.carrier.dot)
-  if (props.inspections.length) void loadExtras(props.carrier.dot)
+  // Docket chips before the group chart. Both read violations.parquet.
+  if (props.inspections.length) {
+    void loadExtras(props.carrier.dot).then(() => { void loadGroups(props.carrier.dot) })
+  } else {
+    void loadGroups(props.carrier.dot)
+  }
 })
 
 // If the card expanded before its lazy inspections landed, fetch extras then.

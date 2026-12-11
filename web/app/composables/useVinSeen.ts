@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { getDuckDB } from './useDuckDB'
+import { getDuckDB, getRoadsideWindow, getVinSeenCounts } from './useDuckDB'
 import { resolveDataSource } from './useDatasetCache'
 
 /** Distinct 17-character VINs on roadside unit rows, keyed by USDOT.
@@ -64,20 +64,29 @@ async function flush() {
   queue.clear()
   if (!dots.length) return
   try {
-    const conn = await ensureIndex()
-    const res = await conn.query(`
-      SELECT dot, vins FROM vin_seen_17 WHERE dot IN (${dots.join(',')})
-    `)
-    const found = new Set<number>()
-    for (const row of res.toArray() as Array<{ dot?: number; vins?: number }>) {
-      const dot = Number(row.dot)
-      if (!dot) continue
-      byDot[String(dot)] = Number(row.vins || 0)
-      found.add(dot)
+    // Harvest-computed counts first: one narrow read instead of a 140MB scan.
+    const published = await getVinSeenCounts(dots)
+    if (published) {
+      const window = await getRoadsideWindow()
+      if (window) windowTick.text = window
+      for (const dot of dots) byDot[String(dot)] = published.get(dot) ?? 0
+    } else {
+      const conn = await ensureIndex()
+      const res = await conn.query(`
+        SELECT dot, vins FROM vin_seen_17 WHERE dot IN (${dots.join(',')})
+      `)
+      const found = new Set<number>()
+      for (const row of res.toArray() as Array<{ dot?: number; vins?: number }>) {
+        const dot = Number(row.dot)
+        if (!dot) continue
+        byDot[String(dot)] = Number(row.vins || 0)
+        found.add(dot)
+      }
+      for (const dot of dots) {
+        if (!found.has(dot)) byDot[String(dot)] = 0
+      }
     }
-    for (const dot of dots) {
-      if (!found.has(dot)) byDot[String(dot)] = 0
-    }
+    const { conn } = await getDuckDB()
     await attachTrailers(conn, dots)
   } catch (err) {
     console.warn('Could not count distinct VINs:', err)

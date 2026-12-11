@@ -2,8 +2,11 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import { X } from 'lucide-vue-next'
 import StatColumnKey from '~/components/StatColumnKey.vue'
-import { FILE_POINTS_FLOOR, FILE_POINTS_PRIOR, HOLY_COW_POINTS, filePoints } from '~/composables/useFilePoints'
+import { FILE_POINTS_FLOOR, HOLY_COW_POINTS, filePoints } from '~/composables/useFilePoints'
 import type { SnapshotOosMarket, HeavyCountGreens } from '~/composables/useDuckDB'
+import { useLoadBudget } from '~/composables/useLoadBudget'
+
+const { openSheet: openLoadBudget } = useLoadBudget()
 
 const props = defineProps<{
   generatedAt?: string | null
@@ -63,6 +66,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           <p>The driver comes first. Eighty tons of steel, and a human being behind the wheel. That is the skin in the game. Next is the owner who put their name on that equipment. Then the person who does the paperwork straight: a phone that is theirs, an email that is theirs, a name that answers. A blank stays blank.</p>
           <p>Eight gigabytes of government records, packed into 400 megabytes of Parquet. A dozen searches on this page stay under a megabyte. We print the published snapshot, and the date on it.</p>
           <p v-if="generatedAt">File dated {{ generatedAt }} UTC.</p>
+          <p>
+            <button type="button" class="dex-budget" @click="openLoadBudget">Load budget</button>
+            — which file this tab started, and the widget → file → MB gate before another desk widget.
+          </p>
         </section>
 
         <section class="dex-key" inert>
@@ -84,7 +91,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
             <p v-if="rateText(market.driverRate)">Driver inspections are a separate count. The snapshot has {{ market.driverInsp.toLocaleString('en-US') }}. {{ rateText(market.driverRate) }}% were put out of service. Same subtraction.</p>
           </template>
           <p v-else>The snapshot's inspection count is not loaded, so there is no example yet.</p>
-          <p>At {{ FILE_POINTS_FLOOR }} or more inspections, the number is this file's pooled share minus the company's share. From 1 to {{ FILE_POINTS_FLOOR - 1 }}, we add {{ FILE_POINTS_PRIOR }} inspections at the snapshot's share first, so one inspection cannot read as 0 or 100. Zero inspections, we leave it blank.</p>
+          <p>At {{ FILE_POINTS_FLOOR }} or more inspections, the number is this file's pooled share minus the company's share. From 1 to {{ FILE_POINTS_FLOOR - 1 }}, we add enough inspections at the snapshot's share to reach {{ FILE_POINTS_FLOOR }}, so one inspection cannot read as 0 or 100. Zero inspections, we leave it blank.</p>
           <p>The truck mark is the vehicle row. The driver mark is the driver row. Green and red sit on the signed number.</p>
           <ul>
             <li><span class="swatch clean">+</span> Under this file's pooled share.</li>
@@ -162,6 +169,19 @@ p + p, p + ul, ul + p { margin-top: 8px; }
 ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 li { display: flex; align-items: flex-start; gap: 8px; }
 .person { color: var(--omc-num-drivers); }
+.dex-budget {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0f766e;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .dex-key {
   display: flex;
   justify-content: center;

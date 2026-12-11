@@ -100,6 +100,11 @@ COMPANION_FILES = (
     "inactive_census.parquet",
     "violation_codes.json",
     "trailer_seen.parquet",
+    # Snapshot-invariant desk signals: one row per USDOT plus the snapshot
+    # scalars. The browser reads these instead of rescanning the history,
+    # roadside and VIN files on every page.
+    "carrier_signals.parquet",
+    "snapshot_stats.json",
 )
 
 
@@ -1249,6 +1254,24 @@ def build_vin_plate_index(con, rbkj_csv, out_parquet):
     print(f"  wrote {rows:,} VIN/plate rows in {time.time() - t0:.1f}s")
 
 
+def build_desk_signals(out_dir):
+    """Snapshot-invariant desk signals, computed once here instead of per browser.
+
+    Reads the artifacts this run already wrote; no raw CSV, so it can also run
+    after a derived-artifact rebuild. See ingest/build_desk_signals.py.
+    """
+    print("\n--- Building carrier_signals.parquet + snapshot_stats.json ---")
+    try:
+        from ingest.build_desk_signals import build
+    except ImportError:
+        from build_desk_signals import build
+    build(
+        out_dir,
+        os.path.join(out_dir, "carrier_signals.parquet"),
+        os.path.join(out_dir, "snapshot_stats.json"),
+    )
+
+
 def build_trailer_seen(con, rbkj_csv, out_parquet):
     """Distinct trailer VINs seen on a USDOT, and how many of those VINs also appear on another USDOT.
 
@@ -1476,6 +1499,11 @@ def main():
             needs_insights_rebuild = False
             if not os.path.exists(details_path) or not os.path.exists(os.path.join(OUT_DIR, "stats", "index.json")) or not os.path.exists(os.path.join(OUT_DIR, "stats-scopes.tar.gz")):
                 needs_insights_rebuild = True
+            elif not os.path.exists(os.path.join(OUT_DIR, "carrier_signals.parquet")) or not os.path.exists(os.path.join(OUT_DIR, "snapshot_stats.json")):
+                # A snapshot published before the desk signals existed. Rebuild
+                # the derived artifacts so the browser is not left reading a
+                # generation whose card figures come from the old scans.
+                needs_insights_rebuild = True
             elif os.path.exists(details_path):
                 try:
                     chk_con = duckdb.connect()
@@ -1541,6 +1569,7 @@ def main():
                 print("  [freshness] FMCSA source metadata unchanged, but derived carrier insights/stats/schema missing; rebuilding derived artifacts...")
                 _restore_missing_sources(('inspections', 'crashes'))
                 generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR)
+                build_desk_signals(OUT_DIR)
                 write_dataset_meta(OUT_DIR, source_versions)
                 publish_market_pulse(OUT_DIR)
                 github_output = os.environ.get("GITHUB_OUTPUT")
@@ -1607,6 +1636,7 @@ def main():
     build_authority_history(con, SOURCE_PATHS["authority_history"], os.path.join(OUT_DIR, "authority_history.parquet"))
 
     generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR, con=con)
+    build_desk_signals(OUT_DIR)
 
     try:
         build_change_ledger(

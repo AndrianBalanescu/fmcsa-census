@@ -16,7 +16,7 @@ REQUIRED_JSON = (
     "processed/truck_analytics.json",
 )
 # Present after market_pulse runs. Absent on a fallback to an older release.
-OPTIONAL_JSON = ("market_weeks.json", "market_snapshots.json", "violation_codes.json")
+OPTIONAL_JSON = ("market_weeks.json", "market_snapshots.json", "violation_codes.json", "snapshot_stats.json")
 # Written when the source CSV is present. Absent on a generation built before it.
 OPTIONAL_PARQUETS = (
     "inactive_contacts",
@@ -26,6 +26,7 @@ OPTIONAL_PARQUETS = (
     "insurance_filings",
     "inactive_census",
     "trailer_seen",
+    "carrier_signals",
 )
 
 def digest(path):

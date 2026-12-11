@@ -10,7 +10,7 @@ import LastInspPill from '~/components/LastInspPill.vue'
 import InspectionPulse from '~/components/InspectionPulse.vue'
 import HazmatMark from '~/components/HazmatMark.vue'
 import { carrierHeadline, formatDate, formatFitCount, formatInsurance, highlightMatch } from '~/composables/useCarrierPresentation'
-import { FILE_POINTS_FLOOR, FILE_POINTS_PRIOR, filePoints } from '~/composables/useFilePoints'
+import { FILE_POINTS_FLOOR, filePoints, shrunkShare } from '~/composables/useFilePoints'
 import { categoryCells } from '~/composables/useCategoryGaps'
 import { flagLabel } from '~/composables/useFieldLabels'
 import { ChevronDown, ExternalLink, User } from 'lucide-vue-next'
@@ -144,9 +144,7 @@ function marketDelta(kind: 'vehicle' | 'driver'): { text: string; tone: 'clean' 
   const oosField = kind === 'driver' ? props.carrier.driver_oos : props.carrier.vehicle_oos
   const oosCount = oosField == null ? (Number(rate) / 100) * n : Number(oosField)
   const small = n < FILE_POINTS_FLOOR
-  const share = small
-    ? (100 * (oosCount + FILE_POINTS_PRIOR * (marketRate / 100))) / (n + FILE_POINTS_PRIOR)
-    : Number(rate)
+  const share = small ? shrunkShare(n, oosCount, marketRate) : Number(rate)
   const cleanPoints = filePoints(n, oosCount, rate, marketRate)
   if (cleanPoints == null) {
     return { text: '—', tone: 'none', title: 'File points need a pooled share and a finite recorded share.' }
@@ -161,7 +159,7 @@ function marketDelta(kind: 'vehicle' | 'driver'): { text: string; tone: 'clean' 
       ? `Fewer of ${who} were clean of ${cleanOf} than the file in this 24-month window.`
       : `About the same share of ${who} were clean of ${cleanOf} as the file in this window.`
   const method = small
-    ? `Fewer than ${FILE_POINTS_FLOOR} inspections, so ${FILE_POINTS_PRIOR} inspections at this file's pooled share are included before comparing. The adjusted share is ${share.toFixed(1)}%.`
+    ? `Fewer than ${FILE_POINTS_FLOOR} inspections, so ${FILE_POINTS_FLOOR - n} ${FILE_POINTS_FLOOR - n === 1 ? 'inspection' : 'inspections'} at this file's pooled share are included and the denominator is ${FILE_POINTS_FLOOR}. The adjusted share is ${share.toFixed(1)}%.`
     : `The recorded share is ${Number(rate).toFixed(1)}%.`
   return {
     text,
@@ -312,20 +310,14 @@ const censusUrl = computed(() =>
       <button v-if="shared(carrier.address_carrier_count, carrier.insight_address_key)" type="button" class="more" :aria-label="`${carrier.address_carrier_count} carriers list this address`" :title="`${carrier.address_carrier_count} active carriers list this address. A shared address is not affiliation.`" @click="emit('open-group', { type: 'address', key: carrier.insight_address_key! })">×{{ carrier.address_carrier_count }}<template v-if="showInactiveFilings && carrier.address_inactive_count != null"> · {{ carrier.address_inactive_count }} inactive</template></button>
     </span>
     <span class="omc-counts" @click.stop>
-      <button v-if="topLabel" type="button" class="omc-trophy" :title="topTitle" :aria-label="`${topLabel}, ${avgLabel}, open the top 50`" @click="emit('open-top')"><SkeuoTrophy />{{ topLabel }}<span class="omc-avg">{{ avgLabel }}</span></button>
       <span class="omc-n omc-n-trucks"><span v-if="caps" class="omc-cap"><StatGlyph kind="truck" />Fleet</span><span class="omc-fleet"><VinSeenChip v-if="vinMark" :mark="vinMark" /><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(count(carrier.power_units))" :title="`Fleet. Power units on the MCS-150 filing, including tractors, straight trucks, and buses. ${exactCount(carrier.power_units)}`">{{ count(carrier.power_units) }}</span></span></span></span>
       <span class="omc-n omc-n-drivers" :title="`Total drivers on the MCS-150 filing. ${exactCount(carrier.drivers)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="driver" />Drivers</span><span class="omc-pair"><StatGlyph kind="driver" /><span class="omc-fig" :style="figChars(count(carrier.drivers))">{{ count(carrier.drivers) }}</span></span></span>
       <span class="omc-n omc-n-cdl" :title="`CDL holders on the MCS-150 filing. ${exactCount(carrier.total_cdl)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="cdl" />CDL</span><span class="omc-pair"><StatGlyph kind="cdl" /><span class="omc-fig" :style="figChars(count(carrier.total_cdl))">{{ count(carrier.total_cdl) }}</span></span></span>
       <span class="omc-n omc-n-trl" :title="trailerMark?.title"><span v-if="trailerMark" class="omc-pair"><StatGlyph kind="trailer" /><span class="omc-fig">{{ trailerMark.text }}</span></span></span>
       <span class="omc-n omc-n-vinsp" :title="`Vehicle inspections (levels 1, 2, 5, 6): ${exactCount(carrier.vehicle_insp)}. Vehicle out-of-service results: ${exactCount(carrier.vehicle_oos)}.`"><span v-if="caps" class="omc-cap"><StatGlyph kind="insp" />Insp</span><span class="omc-pair"><StatGlyph kind="insp" /><span class="omc-fig" :style="figChars(count(carrier.vehicle_insp))">{{ count(carrier.vehicle_insp) }}</span></span></span>
       <span class="omc-n omc-n-dinsp" :title="`Driver inspections (levels 1, 2, 3, 6): ${exactCount(carrier.driver_insp)}. Driver out-of-service results: ${exactCount(carrier.driver_oos)}.`"><span v-if="caps" class="omc-cap"><StatGlyph kind="insp" />Insp</span><span class="omc-pair"><StatGlyph kind="insp" /><span class="omc-fig" :style="figChars(count(carrier.driver_insp))">{{ count(carrier.driver_insp) }}</span></span></span>
-      <span class="omc-n omc-n-vmkt" :class="marketDelta('vehicle').tone" :title="marketDelta('vehicle').title"><span v-if="caps" class="omc-cap"><StatGlyph kind="truck" /></span><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(marketDelta('vehicle').text)">{{ marketDelta('vehicle').text }}</span></span></span>
-      <span class="omc-n omc-n-dmkt" :class="marketDelta('driver').tone" :title="marketDelta('driver').title"><span v-if="caps" class="omc-cap"><StatGlyph kind="driver" /></span><span class="omc-pair"><StatGlyph kind="driver" /><span class="omc-fig" :style="figChars(marketDelta('driver').text)">{{ marketDelta('driver').text }}</span></span></span>
       <span class="omc-n omc-n-crash" :title="`Reported crash involvements. No fault determination. ${exactCount(carrier.crash_total)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="crash" />Crash</span><span class="omc-pair"><StatGlyph kind="crash" /><span class="omc-fig" :style="figChars(count(carrier.crash_total))">{{ count(carrier.crash_total) }}</span></span></span>
       <span class="omc-n omc-n-viol" :title="`All violation counts in the 24-month inspection file. One inspection can carry several violations. ${exactCount(carrier.viol_total)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="viol" />Viol</span><span class="omc-pair"><StatGlyph kind="viol" /><span class="omc-fig" :style="figChars(count(carrier.viol_total))">{{ count(carrier.viol_total) }}</span></span></span>
-      <span class="omc-basics" aria-label="Category gaps versus the pool">
-        <span v-for="gap in gaps" :key="gap.n" class="omc-basic" :class="gap.tone" :title="gap.title"><b>{{ gap.n }}</b><span>{{ gap.text }}</span></span>
-      </span>
       <span class="omc-expand-wrap">
         <button type="button" class="omc-expand" :aria-expanded="open" :aria-label="open ? 'Collapse this carrier record' : 'Open this carrier record'" @click="emit('toggle')">
           <span>{{ open ? 'Collapse' : 'Expand' }}</span>
@@ -335,6 +327,16 @@ const censusUrl = computed(() =>
       </span>
     </span>
     <span ref="pulseHost" class="row-pulse" @click.stop>
+      <div v-if="wide" class="pulse-scores">
+        <div class="pulse-market">
+          <button v-if="topLabel" type="button" class="omc-trophy pulse-trophy" :title="topTitle" :aria-label="`${topLabel}, ${avgLabel}, open the top 50`" @click="emit('open-top')"><SkeuoTrophy />{{ topLabel }}<span class="omc-avg">{{ avgLabel }}</span></button>
+          <span class="omc-n omc-n-vmkt" :class="marketDelta('vehicle').tone" :title="marketDelta('vehicle').title"><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(marketDelta('vehicle').text)">{{ marketDelta('vehicle').text }}</span></span></span>
+          <span class="omc-n omc-n-dmkt" :class="marketDelta('driver').tone" :title="marketDelta('driver').title"><span class="omc-pair"><StatGlyph kind="driver" /><span class="omc-fig" :style="figChars(marketDelta('driver').text)">{{ marketDelta('driver').text }}</span></span></span>
+        </div>
+        <span class="omc-basics" aria-label="Category gaps versus the pool">
+          <span v-for="gap in gaps" :key="gap.n" class="omc-basic" :class="gap.tone" :title="gap.title"><span class="omc-basic-top"><UnsafeDrivingMark v-if="gap.n === 1" /><StatGlyph v-else-if="gap.n === 2" kind="crash" /><HoursOfServiceMark v-else-if="gap.n === 3" /><VehicleMaintenanceMark v-else-if="gap.n === 4" /><DrugsMark v-else-if="gap.n === 5" /><HazmatGapMark v-else-if="gap.n === 6" /><DriverFitnessMark v-else-if="gap.n === 7" /><b>{{ gap.n }}</b></span><span>{{ gap.text }}</span></span>
+        </span>
+      </div>
       <InspectionPulse v-if="wide && pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" />
     </span>
     <div class="row-tools" @click.stop>
@@ -521,14 +523,66 @@ const censusUrl = computed(() =>
 .pill.scope.inter { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 .pill.broker { background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe; }
 .pill.ins { background: #f8fafc; color: #334155; border-color: #e2e8f0; font-variant-numeric: tabular-nums; }
-.omc-trophy { position: absolute; z-index: 2; top: 0; right: 0; transform: translateY(calc(-100% - 1px)); display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px 0 3px; border-radius: 999px; background: #d4e06a; color: #24300a; font-size: 9px; font-weight: 750; letter-spacing: 0.04em; line-height: 16px; white-space: nowrap; }
+.omc-trophy { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px 0 3px; border: 0; border-radius: 999px; background: #d4e06a; color: #24300a; font-size: 9px; font-weight: 750; letter-spacing: 0.04em; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.pulse-trophy { flex: none; }
 .omc-avg { letter-spacing: 0.02em; }
 .omc-trophy :deep(svg) { width: 14px; height: 14px; flex: none; }
 .who :deep(.carrier-oos-badge) { padding: 1px 5px; border-radius: 999px; font-size: 10px; gap: 3px; }
 .who :deep(.carrier-oos-badge svg) { width: 11px; height: 11px; }
 .who :deep(.last-insp) { max-width: none; }
-.row-pulse { min-width: 0; min-height: 70px; }
+.row-pulse { min-width: 0; min-height: 70px; display: flex; flex-direction: column; gap: 4px; }
 .row-pulse :deep(.inspection-pulse) { border-top: 0; background: transparent; padding: 0; }
+.pulse-scores { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pulse-market {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.pulse-market .omc-n {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 16px;
+  padding: 0 3px;
+  border-radius: 4px;
+}
+.pulse-market .omc-n.clean { color: #14532d; background: #cfe6b8; }
+.pulse-market .omc-n.marked { color: #9f1239; background: #f6e4e6; }
+.pulse-market .omc-n.same { color: #334155; background: #e2e8f0; }
+.pulse-market .omc-n.none { color: #64748b; background: transparent; }
+.pulse-market .omc-pair { display: inline-flex; align-items: center; gap: 2px; }
+.pulse-market .omc-fig { font-variant-numeric: tabular-nums; }
+.row-pulse .omc-basics {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+.row-pulse .omc-basic {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+  font-size: 9px;
+  color: #334155;
+  background: #e2e8f0;
+  border-radius: 2px;
+  padding: 1px 0;
+}
+.row-pulse .omc-basic b { font-weight: 650; font-size: 8px; }
+.row-pulse .omc-basic-top { display: flex; align-items: center; gap: 1px; }
+.row-pulse .omc-basic-top :deep(svg),
+.row-pulse .omc-basic-top :deep(.stat-glyph) { width: 14px; height: 14px; flex: none; }
+.row-pulse .omc-basic.clean { color: #14532d; background: #cfe6b8; }
+.row-pulse .omc-basic.marked { color: #9f1239; background: #f6e4e6; }
+.row-pulse .omc-basic.same { color: #334155; background: #e2e8f0; }
+.row-pulse .omc-basic.none { color: #64748b; background: transparent; }
 .stack { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; min-width: 0; }
 .cell { overflow: hidden; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .cell :deep(.ec-addr-text) {

@@ -299,8 +299,11 @@ watch(focusScrollKey, async (key) => {
   scrolledKey.value = key
 })
 
+/** How many citation chips stay on the closed row. The rest open under Expand. */
+const CHIP_PREVIEW = 5
+
 function needsExpand(insp: InspectionRecord): boolean {
-  return violationsFor(insp).length > 5 || insp.viol > 5
+  return violationsFor(insp).length > CHIP_PREVIEW || insp.viol > CHIP_PREVIEW
 }
 
 function unitLine(insp: InspectionRecord): string {
@@ -430,8 +433,43 @@ function chipText(v: CarrierViolationRecord): string {
   return (v.sectionDesc || v.basicDesc || v.groupDesc || '').trim()
 }
 
-function shownViolations(insp: InspectionRecord): CarrierViolationRecord[] {
+function chipLabel(v: CarrierViolationRecord): string {
+  const text = chipText(v)
+  if (!text) return v.violCode
+  return text.length > 48 ? `${text.slice(0, 45)}…` : text
+}
+
+function violationChipTitle(insp: InspectionRecord): string {
+  const n = `${insp.viol} violation${insp.viol === 1 ? '' : 's'} on this inspection row.`
+  if (props.loadingViolations) return n
+  if (!violationsFor(insp).length) return `${n} Section text is not in the violation file.`
+  return n
+}
+
+function allViolations(insp: InspectionRecord): CarrierViolationRecord[] {
   return violationsFor(insp)
+}
+
+function isInspOpen(insp: InspectionRecord, idx: number): boolean {
+  return expandedInspections.value.has(inspectionKey(insp, idx))
+}
+
+function shownViolations(insp: InspectionRecord, idx: number): CarrierViolationRecord[] {
+  const all = allViolations(insp)
+  if (isInspOpen(insp, idx)) return all
+  return all.slice(0, CHIP_PREVIEW)
+}
+
+function hiddenViolationCount(insp: InspectionRecord, idx: number): number {
+  const all = allViolations(insp)
+  if (isInspOpen(insp, idx)) return 0
+  return Math.max(0, all.length - CHIP_PREVIEW)
+}
+
+function missingCitationCount(insp: InspectionRecord): number {
+  if (props.loadingViolations) return 0
+  if (allViolations(insp).length) return 0
+  return insp.viol > 0 ? insp.viol : 0
 }
 
 function prevalenceLabel(code: string): string {
@@ -631,6 +669,15 @@ defineExpose({ resetLocal })
             </template>
             </div>
             <span class="docket-facts">
+              <span v-if="insp.oos > 0" class="docket-pill docket-pill--oos" :title="`${insp.oos} out-of-service result${insp.oos === 1 ? '' : 's'} on this inspection row.`">{{ insp.oos }} OOS</span>
+              <button
+                v-else-if="insp.viol > 0"
+                type="button"
+                class="docket-pill docket-pill--viol"
+                :title="violationChipTitle(insp)"
+                @click.stop="toggleInspectionExpand(inspectionKey(insp, idx))"
+              >{{ insp.viol }}</button>
+              <span v-else class="docket-pill docket-pill--clean" title="No violations and no out-of-service result on this inspection row.">Clean</span>
               <span class="docket-fact" :title="getLevelLabel(insp.lvl)">
                 <svg class="docket-glyph" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M2.75 20.25h18.5M7 17.25V13m5 4.25V9m5 8.25V4.75"/></svg>
                 L{{ insp.lvl }}
@@ -657,26 +704,58 @@ defineExpose({ resetLocal })
           </div>
           </div>
         </div>
-        <div v-if="insp.viol > 0 || violationsFor(insp).length || hitBadge(insp)" class="docket-chips">
-          <span v-if="insp.oos > 0" class="docket-pill docket-pill--oos">{{ insp.oos }} OOS</span>
-          <span v-else-if="insp.viol > 0" class="docket-pill docket-pill--viol">{{ insp.viol }}</span>
+        <div
+          v-if="shownViolations(insp, idx).length || missingCitationCount(insp) || hitBadge(insp) || hiddenViolationCount(insp, idx)"
+          class="docket-chips"
+        >
           <span v-if="hitBadge(insp)" class="docket-hit">{{ hitBadge(insp) }}</span>
           <button
-            v-for="(v, vidx) in shownViolations(insp)"
+            v-for="(v, vidx) in shownViolations(insp, idx)"
             :key="`${v.uniqueId}-${v.violCode}-${vidx}`"
             type="button"
             class="docket-vchip"
             :class="{ 'is-oos': v.oos, 'is-on': activeCode === v.violCode.toUpperCase() }"
-            :title="chipText(v)"
+            :title="chipText(v) || v.violCode"
             @click.stop="toggleCode(v.violCode)"
           >
             <b>{{ v.violCode }}</b>
-            <span v-if="chipText(v)">{{ chipText(v) }}</span>
+            <span>{{ chipLabel(v) }}</span>
           </button>
-          <span v-if="!violationsError && !loadingViolations && insp.viol > 0 && !violationsFor(insp).length" class="docket-cite-missing">Section text is not in the violation file.</span>
+          <span
+            v-if="missingCitationCount(insp)"
+            class="docket-vchip docket-vchip--missing"
+            :title="violationChipTitle(insp)"
+          >
+            <b>{{ missingCitationCount(insp) }}</b>
+            <span>citations · section text not in the violation file</span>
+          </span>
+          <button
+            v-if="hiddenViolationCount(insp, idx) || (isInspOpen(insp, idx) && allViolations(insp).length > CHIP_PREVIEW)"
+            type="button"
+            class="docket-vchip docket-vchip--more"
+            :title="isInspOpen(insp, idx) ? 'Show fewer citations on this row.' : `Show ${hiddenViolationCount(insp, idx)} more citations on this row.`"
+            @click.stop="toggleInspectionExpand(inspectionKey(insp, idx))"
+          >
+            <template v-if="isInspOpen(insp, idx)">Show fewer</template>
+            <template v-else>+{{ hiddenViolationCount(insp, idx) }} more</template>
+          </button>
         </div>
-        <div v-else class="docket-chips">
-          <span class="docket-pill docket-pill--clean">Clean</span>
+        <div v-if="isInspOpen(insp, idx) && allViolations(insp).length" class="docket-cites docket-cites--row">
+          <div
+            v-for="(v, vidx) in allViolations(insp)"
+            :key="`open-${v.uniqueId}-${v.violCode}-${vidx}`"
+            class="docket-cite"
+          >
+            <div class="min-w-0">
+              <div class="docket-cite-top">
+                <span class="docket-code">{{ v.violCode }}</span>
+                <span>{{ v.basicDesc }}</span>
+                <span v-if="v.oos" class="docket-pill docket-pill--oos">OOS</span>
+              </div>
+              <p>{{ v.sectionDesc || 'Section text is not on this citation row.' }}</p>
+            </div>
+            <div class="docket-sev">Severity <strong>{{ v.severityWeight }}</strong></div>
+          </div>
         </div>
       </article>
 
@@ -924,6 +1003,7 @@ defineExpose({ resetLocal })
   .docket-place { grid-column: 2; grid-row: 3; }
 }
 .docket-unit-body { min-width: 0; display: flex; flex-direction: column; }
+.docket-facts .docket-pill { align-self: flex-start; }
 .docket-facts {
   display: flex;
   flex-direction: column;
@@ -954,15 +1034,16 @@ defineExpose({ resetLocal })
 .docket-measure { font: 11px/1.15 ui-monospace, SFMono-Regular, Menlo, monospace; color: #334155; font-variant-numeric: tabular-nums; align-items: flex-start; text-align: left; }
 .docket-chips {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
   min-width: 0;
-  padding: 2px 8px 4px;
+  padding: 0 8px 4px;
 }
 .docket-vchip {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   max-width: 100%;
   height: auto;
@@ -980,14 +1061,22 @@ defineExpose({ resetLocal })
   white-space: normal;
   text-align: left;
   cursor: pointer;
-  width: 100%;
+  width: auto;
 }
 .docket-vchip b { flex: none; font: 650 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; color: #0f172a; }
-.docket-vchip span { white-space: normal; overflow: visible; text-overflow: unset; max-width: none; }
+.docket-vchip span { flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; text-overflow: unset; max-width: 28rem; }
 .docket-vchip i { font-style: normal; color: #64748b; }
 .docket-vchip.is-oos { border-color: #fecdd3; background: #fff1f2; }
 .docket-vchip.is-on { border-color: #0f766e; background: #ecfdf5; }
-.docket-vchip--more { color: #0f766e; }
+.docket-vchip--more { color: #0f766e; font-weight: 650; }
+.docket-vchip--missing { cursor: default; color: #92400e; background: #fffbeb; border-color: #fcd34d; }
+.docket-cites--row {
+  margin: 0 0 6px;
+  padding: 0 0 0 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .docket-market { margin: 4px 0; color: #475569; font-size: 11px; line-height: 1.35; }
 .docket-market p { margin: 0 0 3px; }
 .docket-peers { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
@@ -1013,7 +1102,7 @@ defineExpose({ resetLocal })
   font-size: 11px;
   line-height: 1.2;
 }
-.docket-hit { color: #065f46; font-weight: 650; }
+.docket-hit { display: inline-flex; width: auto; color: #065f46; font-weight: 650; }
 .docket-reason { color: #9f1239; }
 .docket-json {
   font-size: 9px;
@@ -1086,7 +1175,14 @@ defineExpose({ resetLocal })
   white-space: nowrap;
 }
 .docket-pill--oos { background: #fff1f2; color: #be123c; cursor: pointer; }
-.docket-pill--viol { background: #fffbeb; color: #b45309; cursor: pointer; }
+.docket-pill--viol {
+  border: 0;
+  background: #fffbeb;
+  color: #b45309;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
 .docket-pill--clean { background: #ecfdf5; color: #047857; }
 .docket-detail {
   padding: 2px 0 4px 18px;

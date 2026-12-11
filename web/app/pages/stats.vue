@@ -12,7 +12,6 @@ import {
   getTopShippersLeaderboard,
   getStreakBoards,
   fetchInspectionLevelMonths,
-  getLeftOffBoard,
   getMeanFilePointsBoard,
   getReportedMilesBoards,
   type InspectionLevelMonth,
@@ -189,11 +188,6 @@ const categories = computed(() => {
   return next
 })
 const active = computed(() => [...INSIGHT_CATEGORIES, ...STREAK_CATEGORIES].find(c => c.id === activeCategory.value))
-const leftOff = ref<StreakBoardRow[] | null>(null)
-const leftOffLoading = ref(false)
-const leftOffError = ref('')
-const leftOffState = ref('')
-let leftOffInflight = ''
 const milesWindow = ref<'recent' | 'any'>('recent')
 const milesBoards = ref<{ recent: StreakBoardRow[]; any: StreakBoardRow[] } | null>(null)
 const milesLoading = ref(false)
@@ -230,34 +224,10 @@ function loadReportedMiles() {
     }
   })
 }
-function loadLeftOff() {
-  const state = selectedState.value
-  if (leftOff.value && leftOffState.value === state) return
-  if (leftOffInflight === state) return
-  leftOffInflight = state
-  if (leftOffState.value !== state) leftOff.value = null
-  leftOffLoading.value = true
-  leftOffError.value = ''
-  void getLeftOffBoard(state === 'ALL' ? null : state).then(rows => {
-    if (leftOffInflight !== state) return
-    if (!rows) leftOffError.value = 'The filed-count query failed.'
-    else {
-      leftOff.value = rows
-      leftOffState.value = state
-    }
-  }).catch((err: unknown) => {
-    if (leftOffInflight !== state) return
-    leftOffError.value = err instanceof Error ? err.message : String(err)
-  }).finally(() => {
-    if (leftOffInflight === state) {
-      leftOffInflight = ''
-      leftOffLoading.value = false
-    }
-  })
-}
 const entries = (id: string) => {
   if (id === 'file_points') return filePointsBoard.value || []
-  if (id === 'left_off') return leftOff.value || []
+  // left_off ships in the compiled scope file (carrier_insights.get_left_off).
+  if (id === 'left_off') return scoped.value.left_off || []
   if (id === 'reported_miles') {
     const boards = milesBoards.value
     if (!boards) return []
@@ -567,7 +537,6 @@ function selectState(value: string) {
   showStateMenu.value = false
   void loadSelectedScope(value)
   if (primaryTab.value === 'leaderboards') {
-    loadLeftOff()
     loadReportedMiles()
   }
 }
@@ -644,7 +613,6 @@ function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderb
   if (tab === 'leaderboards') {
     void loadStreakBoards()
     void loadFilePointsBoard()
-    loadLeftOff()
     loadReportedMiles()
   }
   const query: Record<string, string | string[]> = {}
@@ -1490,8 +1458,6 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           </ol>
           <p v-else-if="category.id === 'reported_miles' && milesLoading" class="insights-empty">Reading MCS-150 miles and the year they were filed for…</p>
           <p v-else-if="category.id === 'reported_miles' && milesError" class="insights-empty" role="alert">{{ milesError }}</p>
-          <p v-else-if="category.id === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
-          <p v-else-if="category.id === 'left_off' && leftOffError" class="insights-empty" role="alert">{{ leftOffError }}</p>
           <p v-else-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging the vehicle row and the driver row on the safety file…</p>
           <p v-else-if="category.id === 'file_points' && filePointsError" class="insights-empty" role="alert">{{ filePointsError }}</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakLoading" class="insights-empty">Counting runs in the inspection history…</p>
@@ -1565,8 +1531,6 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
         </table>
         <p v-if="activeCategory === 'reported_miles' && milesLoading" class="insights-empty">Reading MCS-150 miles and the year they were filed for…</p>
         <p v-else-if="activeCategory === 'reported_miles' && milesError" class="insights-empty" role="alert">{{ milesError }}</p>
-        <p v-else-if="activeCategory === 'left_off' && leftOffLoading" class="insights-empty">Reading filed counts against the VIN index and the safety file…</p>
-        <p v-else-if="activeCategory === 'left_off' && leftOffError" class="insights-empty" role="alert">{{ leftOffError }}</p>
         <p v-else-if="!entries(activeCategory).length" class="insights-empty">No eligible records.</p>
       </div>
       <footer>
