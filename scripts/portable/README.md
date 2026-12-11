@@ -11,6 +11,7 @@ its root two levels above `scripts/portable`, independent of caller cwd.
   no raw downloads, rebuilds or filesystem writes. Network/metadata errors fail.
 - `watch`: the same timestamp read. Exit immediately when nothing changed and the
   fuel file is under 24 hours old. Otherwise continue as `run`.
+- `rebuild`: the pipeline without the Socrata freshness read, so the artifacts are rebuilt from the raw CSVs already on disk, then the same staging, receipt, audit and (in `run`) publication. Use it when a source export endpoint is down, sunset or refusing Range. The generation records the saved source versions, which are the ones those CSVs were downloaded at.
 - `harvest`: freshness-aware pipeline once, truck analytics, all seven Parquets,
   plus `inactive_contacts.parquet` when the census CSV is present,
   scoped stats, footer, fresh EIA snapshot/history, complete receipt and integrity
