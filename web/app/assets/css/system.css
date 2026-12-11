@@ -211,9 +211,7 @@ mark.omc-hit {
 .record-panel .omc-n-vinsp .omc-cap { grid-area: 1 / 2; }
 .record-panel .omc-n-dinsp .omc-cap { grid-area: 2 / 2; }
 .record-panel .omc-n-crash .omc-cap { grid-area: 3 / 2; }
-.record-panel .omc-n-vmkt .omc-cap { grid-area: 1 / 3; }
-.record-panel .omc-n-dmkt .omc-cap { grid-area: 2 / 3; }
-.record-panel .omc-n-viol .omc-cap { grid-area: 3 / 3; }
+.record-panel .omc-n-viol .omc-cap { grid-area: 1 / 3; }
 .record-panel .omc-n-trucks .omc-pair,
 .record-panel .omc-n-trucks .omc-fleet { grid-area: 4 / 1; margin-top: 3px; }
 .record-panel .omc-n-drivers .omc-pair { grid-area: 5 / 1; }
@@ -221,34 +219,8 @@ mark.omc-hit {
 .record-panel .omc-n-vinsp .omc-pair { grid-area: 4 / 2; margin-top: 3px; }
 .record-panel .omc-n-dinsp .omc-pair { grid-area: 5 / 2; }
 .record-panel .omc-n-crash .omc-pair { grid-area: 6 / 2; }
-.record-panel .omc-n-vmkt .omc-pair { grid-area: 4 / 3; margin-top: 3px; }
-.record-panel .omc-n-dmkt .omc-pair { grid-area: 5 / 3; }
-.record-panel .omc-n-viol .omc-pair { grid-area: 6 / 3; }
-.record-panel .omc-n-vmkt .omc-cap,
-.record-panel .omc-n-vmkt .omc-pair,
-.record-panel .omc-n-dmkt .omc-cap,
-.record-panel .omc-n-dmkt .omc-pair {
-  justify-self: end;
-  width: max-content;
-  margin-left: auto;
-  padding: 0 3px;
-  border-radius: 4px;
-}
-.record-panel .omc-n-vmkt .omc-pair,
-.record-panel .omc-n-dmkt .omc-pair { font-weight: 750; }
-.record-panel .omc-n-vmkt.clean .omc-cap,
-.record-panel .omc-n-vmkt.clean .omc-pair,
-.record-panel .omc-n-dmkt.clean .omc-cap,
-.record-panel .omc-n-dmkt.clean .omc-pair { color: #14532d; background: #cfe6b8; }
-.record-panel .omc-n-vmkt.marked .omc-cap,
-.record-panel .omc-n-vmkt.marked .omc-pair,
-.record-panel .omc-n-dmkt.marked .omc-cap,
-.record-panel .omc-n-dmkt.marked .omc-pair { color: #9f1239; background: #f6e4e6; }
-.record-panel .omc-n-vmkt.same .omc-cap,
-.record-panel .omc-n-vmkt.same .omc-pair,
-.record-panel .omc-n-dmkt.same .omc-cap,
-.record-panel .omc-n-dmkt.same .omc-pair { color: #334155; background: #e2e8f0; }
-.record-panel .row-pulse { min-height: 108px; }
+.record-panel .omc-n-viol .omc-pair { grid-area: 4 / 3; margin-top: 3px; }
+.record-panel .row-pulse { min-height: 132px; }
 .omc-counts .omc-n {
   min-width: 0;
   overflow: hidden;
@@ -283,59 +255,7 @@ mark.omc-hit {
 .omc-counts .omc-n-vinsp { grid-area: 1 / 2; }
 .omc-counts .omc-n-dinsp { grid-area: 2 / 2; color: var(--omc-num-drivers); }
 .omc-counts .omc-n-crash { grid-area: 3 / 2; color: var(--omc-num-crash); }
-.omc-counts .omc-n-vmkt { grid-area: 1 / 3; padding: 0 3px; box-sizing: border-box; }
-.omc-counts .omc-n-dmkt { grid-area: 2 / 3; padding: 0 3px; box-sizing: border-box; }
-.omc-counts button.omc-n-vmkt,
-.omc-counts button.omc-n-dmkt { justify-self: stretch; }
-.omc-counts .omc-n-vmkt.clean,
-.omc-counts .omc-n-vmkt.marked,
-.omc-counts .omc-n-vmkt.same,
-.omc-counts .omc-n-dmkt.clean,
-.omc-counts .omc-n-dmkt.marked,
-.omc-counts .omc-n-dmkt.same {
-  justify-self: end;
-  width: max-content;
-  max-width: 100%;
-  margin-left: auto;
-  padding: 0 3px;
-  box-sizing: border-box;
-  border-radius: 4px;
-  font-weight: 750;
-}
-.omc-counts .omc-n-vmkt.clean,
-.omc-counts .omc-n-dmkt.clean { color: #14532d; background: #cfe6b8; }
-.omc-counts .omc-n-vmkt.marked,
-.omc-counts .omc-n-dmkt.marked { color: #9f1239; background: #f6e4e6; }
-.omc-counts .omc-n-vmkt.same,
-.omc-counts .omc-n-dmkt.same { color: #334155; background: #e2e8f0; }
-.omc-counts .omc-n-viol { grid-area: 3 / 3; color: var(--omc-num); padding: 0 3px; box-sizing: border-box; }
-.omc-counts .omc-basics {
-  grid-column: 1 / -1;
-  grid-row: 4;
-  display: flex;
-  gap: 2px;
-  width: 100%;
-  margin-top: 2px;
-}
-.omc-counts .omc-basic {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.05;
-  font-size: 9px;
-  color: #334155;
-  background: #e2e8f0;
-  border-radius: 2px;
-  padding: 1px 0;
-}
-.omc-counts .omc-basic b { font-weight: 650; font-size: 8px; }
-.omc-counts .omc-basic.clean { color: #14532d; background: #cfe6b8; }
-.omc-counts .omc-basic.marked { color: #9f1239; background: #f6e4e6; }
-.omc-counts .omc-basic.same { color: #334155; background: #e2e8f0; }
-.omc-counts .omc-basic.none { color: #64748b; background: transparent; }
-.record-panel .omc-counts .omc-basics { grid-row: 9; }
+.omc-counts .omc-n-viol { grid-area: 1 / 3; color: var(--omc-num); padding: 0 3px; box-sizing: border-box; }
 .carrier-workspace .omc-counts .omc-expand-wrap {
   grid-column: 1 / -1;
   grid-row: 4;

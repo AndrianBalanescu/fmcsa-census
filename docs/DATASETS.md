@@ -45,9 +45,14 @@ Companion Parquets are written in the same harvest and copied to R2 when the fil
 | `violation_codes.json` | Built with that file | Code, citation count, and carrier count for this generation |
 | `authority_history.parquet` | New download, `9mw4-x3tu` | Newest 40 served dates for one USDOT |
 | `roadside_units.parquet` | The roadside CSV already downloaded for the VIN index | Make, VIN, plate, trailer, and stop counts, newest 5,000 in the last three calendar years |
+| `category_pool.json` | Built with that file | National stop counts for the six category-gap cells. The desk reads this instead of scanning the roadside parquet for the pool. |
 | `insurance_filings.parquet` | The insurance CSV already downloaded | Every form row for one USDOT, newest 200 |
 | `inactive_census.parquet` | The census CSV already downloaded | One status I row when an exact DOT or MC is absent from the active and pending file |
 | `trailer_seen.parquet` | The roadside CSV already downloaded for the VIN index | One row per USDOT: distinct 17-character trailer VINs, and how many of those VINs also appear on another USDOT |
+| `carrier_signals.parquet` | `ingest/build_desk_signals.py`, from the Parquets this harvest already wrote | One row per USDOT: file points, AVG place, the seven roadside category-stop counts, distinct 17-character VINs, and the four longest inspection runs |
+| `snapshot_stats.json` | Built with that file | Snapshot scalars: pooled out-of-service rates, heavy-count greens, the AVG top-1000 and top-100 board, the four run boards, and the roadside date window |
+
+`carrier_signals.parquet` and `snapshot_stats.json` exist so a browser does not recompute snapshot-invariant figures. They are written after the main build, they read no raw CSV, and a generation without them still renders through the older scans.
 
 `meta.json` supplies version, generation time, file hashes, byte sizes and row counts. Read a release's actual schema for its columns/types; the manifest's `derived_fields` is only a subset. Other outputs include change-feed metadata, scoped stats, inspection analytics, the weekly outcome file `market_weeks.json` (history weeks plus optional `crash_weeks` and `tractor_weeks` when raw crash / roadside unit CSVs are present), the snapshot ledger `market_snapshots.json`, truck analytics and fuel/footer JSONs; see the publication inventory in OPERATIONS.
 

@@ -90,7 +90,7 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // vin_plate_index.parquet is fetched on demand for VIN/plate search but is not
 // part of DATASET_FILES (the offline bulk download set) — accept it here
 // without changing the offline plan.
-type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet'
+type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet'
 
 const parquetProbe = new Map<string, Promise<ParquetProbe>>()
 
@@ -154,6 +154,12 @@ async function probeParquet(url: string): Promise<ParquetProbe> {
 export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
   const remote = siteUrl(`data/${filename}`)
   const files = registrations(db)
+  try {
+    const { markDatasetResolve } = await import('./useLoadBudget')
+    markDatasetResolve(filename)
+  } catch {
+    /* load budget is optional UI; never block a query */
+  }
   try {
     const isCustomScheme = remote.startsWith('tauri://') || remote.startsWith('file://') || remote.startsWith('app://')
     if (isCustomScheme) {

@@ -75,6 +75,9 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)""")
         rows = con.execute(f"SELECT count(*) FROM read_parquet('{part}')").fetchone()[0]
         os.replace(temporary, out_parquet)
+        # Tiny national pool for category gaps. The browser must not scan the 145MB file for this.
+        pool_path = os.path.join(os.path.dirname(out_parquet) or ".", "category_pool.json")
+        write_category_pool(con, out_parquet, pool_path)
     except Exception:
         if os.path.exists(temporary):
             os.remove(temporary)
@@ -82,6 +85,58 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
     print(f"roadside_units rows={rows:,} bytes={os.path.getsize(out_parquet):,} in {time.time() - t0:.1f}s")
     if own:
         con.close()
+
+
+def write_category_pool(con, parquet_path: str, out_json: str) -> None:
+    """One stop = report_state|report_number|insp_date. A category hits when any unit on that stop has a positive count."""
+    import json
+    src = _sql_string(parquet_path)
+    row = con.execute(f"""
+        WITH units AS (
+            SELECT
+                coalesce(report_state, '') || '|' || coalesce(report_number, '') || '|' || coalesce(insp_date, '') AS stop_key,
+                coalesce(unsafe_viol, 0) AS unsafe_viol,
+                coalesce(fatigued_viol, 0) AS fatigued_viol,
+                coalesce(vh_maint_viol, 0) AS vh_maint_viol,
+                coalesce(subt_alcohol_viol, 0) AS subt_alcohol_viol,
+                coalesce(hm_viol, 0) AS hm_viol,
+                coalesce(dr_fitness_viol, 0) AS dr_fitness_viol
+            FROM read_parquet('{src}')
+            WHERE dot > 0
+        ),
+        stops AS (
+            SELECT stop_key,
+                max(CASE WHEN unsafe_viol > 0 THEN 1 ELSE 0 END) AS unsafe,
+                max(CASE WHEN fatigued_viol > 0 THEN 1 ELSE 0 END) AS hos,
+                max(CASE WHEN vh_maint_viol > 0 THEN 1 ELSE 0 END) AS maint,
+                max(CASE WHEN subt_alcohol_viol > 0 THEN 1 ELSE 0 END) AS drugs,
+                max(CASE WHEN hm_viol > 0 THEN 1 ELSE 0 END) AS hazmat,
+                max(CASE WHEN dr_fitness_viol > 0 THEN 1 ELSE 0 END) AS fitness
+            FROM units
+            GROUP BY 1
+        )
+        SELECT
+            count(*)::INTEGER AS stops,
+            sum(unsafe)::INTEGER AS unsafe,
+            sum(hos)::INTEGER AS hos,
+            sum(maint)::INTEGER AS maint,
+            sum(drugs)::INTEGER AS drugs,
+            sum(hazmat)::INTEGER AS hazmat,
+            sum(fitness)::INTEGER AS fitness
+        FROM stops
+    """).fetchone()
+    payload = {
+        "stops": int(row[0] or 0),
+        "unsafe": int(row[1] or 0),
+        "hos": int(row[2] or 0),
+        "maint": int(row[3] or 0),
+        "drugs": int(row[4] or 0),
+        "hazmat": int(row[5] or 0),
+        "fitness": int(row[6] or 0),
+    }
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(payload, f, separators=(",", ":"))
+    print(f"category_pool stops={payload['stops']:,} → {out_json}")
 
 
 def main() -> None:

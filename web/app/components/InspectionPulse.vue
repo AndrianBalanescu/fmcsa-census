@@ -290,18 +290,23 @@ async function load() {
   mode.value = 'all'
   picked.value = null
   activeDay.value = null
-  const pulse = getCarrierInspectionPulse(props.dot).then(v => { days.value = v }).catch(e => { error.value = e instanceof Error ? e.message : String(e) })
-  const streak = getHistoryRunLengths(props.dot).then(v => {
-    vehicleClear.value = v?.vehicleClear ?? emptyRun()
-    vehicleOos.value = v?.vehicleOos ?? emptyRun()
-    driverClear.value = v?.driverClear ?? emptyRun()
-    driverOos.value = v?.driverOos ?? emptyRun()
-    vehicleNow.value = v?.vehicleClearNow ?? 0
-    driverNow.value = v?.driverClearNow ?? 0
+  // Candles first. Streak queries share the same history file and must not hold the chart.
+  try {
+    days.value = await getCarrierInspectionPulse(props.dot)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+  loading.value = false
+  void getHistoryRunLengths(props.dot).then(v => {
+    if (!v) return
+    vehicleClear.value = v.vehicleClear
+    vehicleOos.value = v.vehicleOos
+    driverClear.value = v.driverClear
+    driverOos.value = v.driverOos
+    vehicleNow.value = v.vehicleClearNow
+    driverNow.value = v.driverClearNow
   })
   if (!props.compact || historyRunsReady()) void loadPlaces()
-  await Promise.all([pulse, streak])
-  loading.value = false
 }
 async function loadPlaces() {
   if (!historyRunsReady()) return

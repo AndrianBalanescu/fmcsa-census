@@ -21,7 +21,7 @@ import EntityChip from '~/components/EntityChip.vue'
 import CarrierDashboard from '~/components/CarrierDashboard.vue'
 import CarrierOosBadge from '~/components/CarrierOosBadge.vue'
 import LastInspPill from '~/components/LastInspPill.vue'
-import { getCarrierShippers, searchCarrierShippers, getCarrierChanges, lookupCarrierNames, getSharedEquipment, getHistoryMix, getOosRatePlaces, getTopShipperShare, ensureHistoryRuns, type CarrierShipperRecord, type CarrierChange, type SharedEquipmentHit, type HistoryMix, type OosRatePlace, type ShipperShare } from '~/composables/useDuckDB'
+import { getCarrierShippers, searchCarrierShippers, getCarrierChanges, lookupCarrierNames, getSharedEquipment, getHistoryMix, getOosRatePlaces, getTopShipperShare, type CarrierShipperRecord, type CarrierChange, type SharedEquipmentHit, type HistoryMix, type OosRatePlace, type ShipperShare } from '~/composables/useDuckDB'
 import { fetchTopCitedSection, type CitedSection } from '~/composables/useCarrierViolations'
 import SideListDrawer from '~/components/lab/SideListDrawer.vue'
 import {
@@ -203,7 +203,6 @@ function loadRecordFacts(dot: number) {
   void getOosRatePlaces(dot).then(v => { if (props.carrier.dot === dot) ratePlaces.value = v })
   void getTopShipperShare(dot).then(v => { if (props.carrier.dot === dot) shipperShare.value = v })
   void fetchTopCitedSection(dot).then(v => { if (props.carrier.dot === dot) citedSection.value = v })
-  void ensureHistoryRuns()
 }
 onMounted(async () => {
   void loadFilingDiffs(props.carrier.dot)

@@ -75,7 +75,7 @@ jobs:
       - name: Require every FMCSA generation output
         run: |
           set -euo pipefail
-          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json; do
+          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json carrier_signals.parquet snapshot_stats.json; do
             test -s "data/export/$file" || { echo "::error::Required FMCSA output missing: $file"; exit 1; }
           done
           test -s data/export/stats/index.json
@@ -218,6 +218,22 @@ jobs:
         run: |
           set -euo pipefail
           gh release download data-latest --repo "$GITHUB_REPOSITORY" --dir data/export --clobber
+          # A fallback publication is only possible from a COMPLETE release. Check
+          # here, with the missing names, instead of an hour later inside
+          # verify_publication.py. data-latest was written by an older workflow
+          # revision and carries only part of a generation, so this path fails
+          # until one successful producer run replaces it.
+          incomplete=0
+          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet; do
+            if [ ! -s "data/export/$file" ]; then
+              echo "::error::Previous release data-latest is incomplete: $file is missing"
+              incomplete=1
+            fi
+          done
+          if [ "$incomplete" -ne 0 ]; then
+            echo '::error::Cannot fall back to the previous release. The FMCSA producer must succeed once to publish a complete release.'
+            exit 1
+          fi
           if [ -s data/export/truck_analytics.json ]; then
             mkdir -p data/export/processed
             mv data/export/truck_analytics.json data/export/processed/truck_analytics.json

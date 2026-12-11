@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatBytes, useTabMeters } from '~/composables/useTabMeters'
+import { useLoadBudget } from '~/composables/useLoadBudget'
 
 const { netBytes, netResponses } = useTabMeters()
+const { openSheet } = useLoadBudget()
 
 const netLabel = computed(() => formatBytes(netBytes.value))
-const netTitle = computed(() => `Network bytes transferred for this page since it loaded (${netResponses.value.toLocaleString()} responses). Cached and OPFS reads count as zero.`)
+const netTitle = computed(() => `Network bytes transferred for this page since it loaded (${netResponses.value.toLocaleString()} responses). Cached and OPFS reads count as zero. Click for the load budget: which file started, and the widget → file gate.`)
 </script>
 
 <template>
   <div class="run-line">
     <p>
       <span>Trucks run on diesel <i class="up" title="The diesel chart is just above.">↑</i></span>
-      <span>Data runs on <b class="net" :title="netTitle"><WifiGlyph />{{ netLabel }}</b></span>
+      <span>Data runs on
+        <button type="button" class="net" :title="netTitle" @click="openSheet">
+          <WifiGlyph />{{ netLabel }}
+        </button>
+      </span>
       <span>Unsleepy Joe runs on coffee.</span>
     </p>
   </div>
@@ -47,11 +53,23 @@ const netTitle = computed(() => `Network bytes transferred for this page since i
   cursor: help;
 }
 
-.run-line b.net {
+.run-line button.net {
   display: inline-flex;
   align-items: center;
   gap: 0.28em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #172b3a;
+  font: inherit;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
+.run-line button.net:hover { color: #0f766e; }
 
 .up {
   color: #008938;
