@@ -16,7 +16,7 @@ export STATE_DIR PROJECT_DIR
 PYTHON="${PYTHON:-python3}"
 log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 trap 'rc=$?; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; exit "$rc"' ERR
-case "$MODE" in run|harvest|check|watch|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|check|watch|verify]' >&2; exit 64;; esac
+case "$MODE" in run|harvest|rebuild|check|watch|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|rebuild|check|watch|verify]' >&2; exit 64;; esac
 cd "$PROJECT_DIR"
 export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
@@ -162,12 +162,23 @@ if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/roadsi
     log "Building roadside_units from the roadside CSV already on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_roadside_units.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/roadside_units.parquet"
 fi
-FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
-trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
-GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness
-changed="$(sed -n 's/^changed=//p' "$FRESHNESS_OUTPUT")"
-case "$changed" in true|false) ;; *) log 'Missing/invalid pipeline changed output'; exit 1;; esac
-log "FMCSA changed=$changed"
+if [[ "$MODE" == "rebuild" ]]; then
+    # Rebuild from the raw sources already on disk. Socrata is not read, so a
+    # source whose export endpoint is down, sunset or refusing Range cannot
+    # block a publication. The pipeline records the saved source versions,
+    # which are the ones these CSVs were actually downloaded at.
+    log "Rebuilding from the raw sources already on disk; Socrata is not read"
+    "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py"
+    changed=true
+    log "FMCSA changed=true (rebuild)"
+else
+    FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
+    trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
+    GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness
+    changed="$(sed -n 's/^changed=//p' "$FRESHNESS_OUTPUT")"
+    case "$changed" in true|false) ;; *) log 'Missing/invalid pipeline changed output'; exit 1;; esac
+    log "FMCSA changed=$changed"
+fi
 if [[ "$changed" == true || ! -s data/export/processed/truck_analytics.json ]]; then
     "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed"
 fi
