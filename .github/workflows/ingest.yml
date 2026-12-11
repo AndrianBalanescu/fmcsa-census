@@ -48,6 +48,8 @@ jobs:
 
       - name: Check FMCSA freshness and rebuild only when needed
         id: freshness
+        env:
+          SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
         run: python ingest/pipeline.py --check-freshness
 
       - name: Generate truck analytics for changed or missing source generation

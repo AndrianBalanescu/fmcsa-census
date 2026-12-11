@@ -13,12 +13,17 @@ hardcoded 2009-2010 literals, not current national benchmarks.
 """
 
 import argparse
+import csv
 import gzip
 import hashlib
+import http.client
+import io
 import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -36,28 +41,6 @@ except ImportError:
 DATA_DIR = "data"
 RAW_DIR = os.path.join(DATA_DIR, "raw")
 OUT_DIR = os.path.join(DATA_DIR, "export")
-
-SOURCES = {
-    "census": "https://data.transportation.gov/api/views/az4n-8mr2/rows.csv?accessType=DOWNLOAD",
-    "crashes": "https://data.transportation.gov/api/views/aayw-vxb3/rows.csv?accessType=DOWNLOAD",
-    "inspections": "https://data.transportation.gov/api/views/fx4q-ay7w/rows.csv?accessType=DOWNLOAD",
-    "carrier_awh": "https://data.transportation.gov/api/views/6eyk-hxee/rows.csv?accessType=DOWNLOAD",
-    "oos_orders": "https://data.transportation.gov/api/views/p2mt-9ige/rows.csv?accessType=DOWNLOAD",
-    # NOTE: wb4f-neki is "Motus RevokeSuspend – All With History" — operating-authority
-    # suspension orders (~34k rows: involuntary/voluntary suspension notices), NOT the
-    # sa6p-acbp "Revocation - All With History" dataset (1.5M rows) referenced by
-    # registry/rulebook/v1.yaml rule no_involuntary_revocation. Distinct FMCSA
-    # datasets; auth_revocations below counts suspension orders from wb4f-neki.
-    "revocations": "https://data.transportation.gov/api/views/wb4f-neki/rows.csv?accessType=DOWNLOAD",
-    # Roadside unit records (tractor VIN, plate, report number) for the VIN/plate index.
-    "roadside_units": "https://data.transportation.gov/api/views/rbkj-cgst/rows.csv?accessType=DOWNLOAD",
-    # Motus active/pending insurance policies, not the retired pre-Motus Insur file.
-    "insurance": "https://data.transportation.gov/api/views/c5y8-a4uz/rows.csv?accessType=DOWNLOAD",
-    # SMS citation text. One row per FMCSR citation. Not one of the seven search files.
-    "violations": "https://data.transportation.gov/api/views/8mt8-2mdr/rows.csv?accessType=DOWNLOAD",
-    # AuthHist. The profile keeps one authority row; this file keeps the served-date history.
-    "authority_history": "https://data.transportation.gov/api/views/9mw4-x3tu/rows.csv?accessType=DOWNLOAD",
-}
 
 SOURCE_IDS = {
     "census": "az4n-8mr2",
@@ -108,159 +91,252 @@ COMPANION_FILES = (
 )
 
 
-def _download_stream(url, target_path, max_retries=5):
-    """Download a large source, retaining only validator-bound identity partials.
+_SODA_BASE_URL = "https://data.transportation.gov/resource"
+_SODA_PAGE_SIZE = 100_000
+_SODA_USER_AGENT = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"
+_SODA_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
-    HTTP range offsets refer to representation bytes. Therefore only identity
-    encoded bodies with a durable source validator may be resumed; compressed
-    responses are decoded from zero and discarded on interruption.
+
+def _soda_url(path, params=None):
+    query = dict(params or {})
+    token = os.environ.get("SOCRATA_APP_TOKEN", "").strip()
+    if token:
+        query["$$app_token"] = token
+    suffix = f"?{urllib.parse.urlencode(query, quote_via=urllib.parse.quote)}" if query else ""
+    return f"{_SODA_BASE_URL}/{path}{suffix}"
+
+
+def _soda_request(url, timeout=300, max_retries=5):
+    """GET a SODA resource body, retrying transient failures for the same URL."""
+    last_error = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            request = urllib.request.Request(
+                url,
+                headers={"User-Agent": _SODA_USER_AGENT, "Accept-Encoding": "identity"},
+            )
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if error.code not in _SODA_RETRYABLE_STATUS or attempt >= max_retries:
+                raise
+            delay = min(120, 5 * (2 ** (attempt - 1)))
+            retry_after = error.headers.get("Retry-After") if error.headers else None
+            if retry_after and str(retry_after).strip().isdigit():
+                delay = min(300, int(str(retry_after).strip()))
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError) as error:
+            last_error = error
+            if attempt >= max_retries:
+                raise
+            delay = min(120, 5 * (2 ** (attempt - 1)))
+        print(f"    [soda] attempt {attempt}/{max_retries} failed ({type(last_error).__name__}: {str(last_error)[:120]}); retrying in {delay}s")
+        time.sleep(delay)
+    raise RuntimeError(f"SODA request exhausted retries: {url}") from last_error
+
+
+def _soda_total_rows(dataset_id):
+    body = _soda_request(_soda_url(f"{dataset_id}.json", {"$select": "count(*)"}), timeout=120)
+    try:
+        payload = json.loads(body.decode("utf-8"))
+        total = int(payload[0]["count"])
+    except (ValueError, TypeError, KeyError, IndexError, UnicodeDecodeError) as error:
+        raise RuntimeError(f"Socrata count for {dataset_id} is unreadable: {error}") from error
+    if total < 0:
+        raise RuntimeError(f"Socrata count for {dataset_id} is negative: {total}")
+    return total
+
+
+def _soda_export_names(dataset_id, api_names):
+    """Map SODA field names back to the column names the export endpoint used.
+
+    The builders read the CSV headers the export endpoint wrote. SODA JSON CSV
+    uses field names (lowercase), and one dataset renames a field for display:
+    authority_history fieldName ``mod_col_1`` is exported as OP_AUTH_TYPE.
+    Metadata ``name`` is that display name, so it is the correct mapping source.
     """
-    temporary = target_path + ".part"
-    checkpoint = temporary + ".json"
+    mapping = {"mod_col_1": "OP_AUTH_TYPE"}
+    try:
+        metadata_url = f"https://data.transportation.gov/api/views/{dataset_id}.json"
+        metadata = json.loads(_soda_request(metadata_url, timeout=60).decode("utf-8"))
+    except Exception:
+        metadata = {}
+    columns = metadata.get("columns") if isinstance(metadata, dict) else None
+    if isinstance(columns, list):
+        for column in columns:
+            if not isinstance(column, dict) or column.get("fieldType") != "data":
+                continue
+            field = str(column.get("fieldName") or "").strip()
+            name = str(column.get("name") or "").strip()
+            if field and name:
+                mapping[field.lower()] = name
+    return [mapping.get(str(name).strip().lower(), str(name).strip().upper()) for name in api_names]
 
-    def discard_partial():
-        for path in (temporary, checkpoint, checkpoint + ".tmp"):
+
+def _split_csv_header(body):
+    separator = body.find(b"\n")
+    if separator < 0:
+        raise ValueError("SODA CSV page has no header line")
+    header = body[:separator].rstrip(b"\r").decode("utf-8-sig")
+    names = next(csv.reader(io.StringIO(header)), [])
+    if not names:
+        raise ValueError("SODA CSV page has an empty header")
+    return names, body[separator + 1:]
+
+
+def _count_csv_page(body):
+    """Record count for one page. Parsing matters: fields can contain newlines."""
+    reader = csv.reader(io.StringIO(body.decode("utf-8")))
+    records = 0
+    width = None
+    for row in reader:
+        if width is None:
+            width = len(row)
+        elif len(row) != width:
+            raise ValueError(f"SODA CSV row has {len(row)} fields; header has {width}")
+        records += 1
+    if width is None:
+        return 0, 0
+    return records - 1, width
+
+
+def _fetch_soda_page(name, dataset_id, offset, limit, expected_records):
+    url = _soda_url(
+        f"{dataset_id}.csv",
+        {"$limit": str(limit), "$offset": str(offset), "$order": ":id"},
+    )
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            body = _soda_request(url, timeout=300, max_retries=3)
+            names, payload = _split_csv_header(body)
+            records, _width = _count_csv_page(body)
+            if records != expected_records:
+                raise ValueError(
+                    f"SODA page at offset {offset} returned {records} records; expected {expected_records}"
+                )
+            return names, payload
+        except Exception as error:
+            last_error = error
+            if attempt >= 3:
+                break
+            print(f"    [soda] incomplete page for {name} at offset {offset} (attempt {attempt}/3): {error}")
+            time.sleep(15 * attempt)
+    raise RuntimeError(
+        f"could not download a complete SODA page for {name} at offset {offset}: {last_error}"
+    ) from last_error
+
+
+def _read_soda_state(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _write_soda_state(path, state):
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
+    """Download a Socrata dataset through the paginated SODA API.
+
+    The old export endpoint is deprecated with a 22 Dec 2026 sunset and answers
+    Range requests with a full 200 chunked body, so byte resume is impossible.
+    SODA pagination is therefore explicit: stable ``:id`` order, a baseline row
+    count, one complete page at a time, and a fsynced state file after each
+    page. A failed source keeps its pages and resumes at the next whole page;
+    the existing target is replaced only after every expected record is on disk.
+    """
+    if page_size < 1:
+        raise ValueError("SODA page size must be positive")
+    os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+    temporary = target_path + ".part"
+    state_path = temporary + ".soda.json"
+    total = _soda_total_rows(dataset_id)
+
+    records = 0
+    header_names = None
+    bytes_written = 0
+    state = _read_soda_state(state_path)
+    resumable = (
+        isinstance(state, dict)
+        and state.get("dataset_id") == dataset_id
+        and state.get("total") == total
+        and state.get("page_size") == page_size
+        and isinstance(state.get("records"), int)
+        and 0 <= state["records"] <= total
+        and isinstance(state.get("bytes"), int)
+        and state["bytes"] >= 0
+        and isinstance(state.get("header_names"), list)
+        and bool(state["header_names"])
+        and os.path.isfile(temporary)
+        and os.path.getsize(temporary) >= state["bytes"]
+    )
+    if resumable:
+        # A crash can tear the final write; pages only count once fsynced+stated.
+        with open(temporary, "r+b") as handle:
+            handle.truncate(state["bytes"])
+        records = state["records"]
+        header_names = [str(value) for value in state["header_names"]]
+        bytes_written = state["bytes"]
+        print(f"    [soda] resuming {name} at record {records:,}/{total:,}")
+    else:
+        for path in (temporary, state_path, state_path + ".tmp"):
             try:
                 os.remove(path)
             except FileNotFoundError:
                 pass
 
-    def content_length(response):
-        value = response.headers.get("Content-Length")
-        if value is None:
-            return None
-        if not value.isascii() or not value.isdecimal():
-            raise ValueError("invalid Content-Length")
-        return int(value)
+    with open(temporary, "ab") as output:
+        if total == 0 and header_names is None:
+            names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0)
+            header_names = _soda_export_names(dataset_id, names)
+            output.write((",".join(header_names) + "\n").encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+            bytes_written = output.tell()
+            _write_soda_state(state_path, {
+                "dataset_id": dataset_id, "total": total, "page_size": page_size,
+                "records": 0, "bytes": bytes_written, "header_names": header_names,
+            })
 
-    for attempt in range(1, max_retries + 1):
-        keep_partial = False
+        while records < total:
+            expected = min(page_size, total - records)
+            names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected)
+            if header_names is None:
+                header_names = _soda_export_names(dataset_id, names)
+                output.write((",".join(header_names) + "\n").encode("utf-8"))
+            if payload:
+                output.write(payload)
+                if not payload.endswith(b"\n"):
+                    output.write(b"\n")
+            output.flush()
+            os.fsync(output.fileno())
+            records += expected
+            bytes_written = output.tell()
+            _write_soda_state(state_path, {
+                "dataset_id": dataset_id, "total": total, "page_size": page_size,
+                "records": records, "bytes": bytes_written, "header_names": header_names,
+            })
+            print(f"    [soda] {name}: {records:,}/{total:,} records")
+
+    if records != total:
+        raise RuntimeError(f"SODA download for {name} stopped at {records} of {total} records")
+    os.replace(temporary, target_path)
+    for path in (state_path, state_path + ".tmp"):
         try:
-            saved = None
-            resume_from = 0
-            try:
-                with open(checkpoint, encoding="utf-8") as state_file:
-                    candidate = json.load(state_file)
-                if (isinstance(candidate, dict) and candidate.get("url") == url
-                        and candidate.get("encoding") == "identity"
-                        and candidate.get("validator_header") in ("ETag", "Last-Modified")
-                        and isinstance(candidate.get("validator"), str)
-                        and candidate["validator"] and candidate.get("response_url")
-                        and (candidate.get("total") is None
-                             or type(candidate["total"]) is int and candidate["total"] > 0)):
-                    saved = candidate
-                    resume_from = os.path.getsize(temporary)
-            except (FileNotFoundError, ValueError):
-                pass
-            if not resume_from:
-                discard_partial()
-                saved = None
-
-            headers = {"User-Agent": "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)", "Accept-Encoding": "identity"}
-            if resume_from:
-                headers["Range"] = f"bytes={resume_from}-"
-                headers["If-Range"] = saved["validator"]
-                print(f"    [download] requesting resume at byte {resume_from:,}: {os.path.basename(target_path)}")
-            keep_partial = saved is not None
-            request = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(request, timeout=180) as response:
-                keep_partial = False
-                encoding = (response.headers.get("Content-Encoding") or "identity").strip().lower()
-                length = content_length(response)
-                total = length
-                if response.status == 200:
-                    # Range ignored or If-Range changed: use this full body from zero.
-                    if resume_from:
-                        print("    [download] source returned HTTP 200; restarting full body from byte zero")
-                    discard_partial()
-                    resume_from = 0
-                    saved = None
-                    if response.headers.get("Content-Range"):
-                        raise ValueError("unexpected Content-Range on full response")
-                elif response.status == 206 and saved:
-                    if encoding != "identity":
-                        raise ValueError("compressed range cannot resume decoded CSV bytes")
-                    if (response.geturl() != saved["response_url"]
-                            or response.headers.get(saved["validator_header"]) != saved["validator"]):
-                        raise ValueError("range source identity or validator changed")
-                    unit, byte_range = response.headers.get("Content-Range", "").split(" ", 1)
-                    bounds, total_value = byte_range.split("/", 1)
-                    start_value, end_value = bounds.split("-", 1)
-                    values = (start_value, end_value, total_value)
-                    if unit != "bytes" or not all(v.isascii() and v.isdecimal() for v in values):
-                        raise ValueError("invalid Content-Range syntax")
-                    start, end, total = map(int, values)
-                    if (start != resume_from or not start <= end < total or end != total - 1
-                            or saved["total"] is not None and total != saved["total"]):
-                        raise ValueError("Content-Range does not match requested suffix/source length")
-                    expected = end - start + 1
-                    if length is not None and length != expected:
-                        raise ValueError("Content-Length disagrees with Content-Range")
-                    length = expected
-                else:
-                    raise ValueError(f"unexpected HTTP status {response.status}")
-
-                decompressor = None
-                if encoding == "gzip":
-                    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                elif encoding == "deflate":
-                    decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
-                elif encoding != "identity":
-                    raise ValueError(f"unsupported Content-Encoding {encoding!r}")
-
-                etag = response.headers.get("ETag", "")
-                strong_etag = etag.startswith('"') and etag.endswith('"') and len(etag) > 1
-                modified = response.headers.get("Last-Modified")
-                validator_header = "ETag" if strong_etag else "Last-Modified"
-                validator = etag if strong_etag else modified
-                with open(temporary, "ab" if resume_from else "wb") as output:
-                    if encoding == "identity" and validator:
-                        state = {"url": url, "response_url": response.geturl(),
-                                 "encoding": encoding, "validator_header": validator_header,
-                                 "validator": validator, "total": total}
-                        with open(checkpoint + ".tmp", "w", encoding="utf-8") as state_file:
-                            json.dump(state, state_file)
-                            state_file.flush()
-                            os.fsync(state_file.fileno())
-                        os.replace(checkpoint + ".tmp", checkpoint)
-                        keep_partial = True
-                    received = 0
-                    while True:
-                        chunk = response.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        received += len(chunk)
-                        if length is not None and received > length:
-                            keep_partial = False
-                            raise ValueError("response exceeded declared length")
-                        output.write(decompressor.decompress(chunk) if decompressor else chunk)
-                    if length is not None and received != length:
-                        raise ValueError(f"incomplete response: received {received}, expected {length}")
-                    if decompressor:
-                        output.write(decompressor.flush())
-                        if not decompressor.eof or decompressor.unused_data:
-                            raise ValueError("incomplete or trailing compressed stream")
-                    output.flush()
-                    os.fsync(output.fileno())
-                if encoding == "identity" and total is not None and os.path.getsize(temporary) != total:
-                    keep_partial = False
-                    raise ValueError("completed identity body length does not match source total")
-            os.replace(temporary, target_path)
-            discard_partial()
-            return True
-        except Exception as error:
-            if isinstance(error, urllib.error.HTTPError) and error.code == 416:
-                keep_partial = False
-                print("    [download] source rejected resume (HTTP 416); restarting from byte zero")
-            if not keep_partial:
-                discard_partial()
-            detail = (f"kept {os.path.getsize(temporary):,} identity bytes with source checkpoint"
-                      if keep_partial and os.path.exists(temporary) else "partial discarded; retry from zero")
-            print(f"    [download] attempt {attempt}/{max_retries}: {type(error).__name__}: {str(error)[:120]}; {detail}")
-            if attempt >= max_retries:
-                raise
-            time.sleep(15 * attempt)
-    raise RuntimeError(f"_download_stream exhausted retries for {url}")
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+    return True
 
 
 def refresh_sources(force=False):
@@ -338,7 +414,7 @@ def refresh_sources(force=False):
             continue
         os.makedirs(os.path.dirname(target), exist_ok=True)
         print(f"  [source] Downloading {name} ({current[name]}) ...")
-        _download_stream(SOURCES[name], target)
+        _download_soda(name, dataset_id, target)
         _write_source_stamp(target, name, current[name])
 
     return True, current
@@ -397,7 +473,7 @@ def _restore_missing_sources(names):
         if not os.path.exists(target):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             print(f"  [source] Restoring {name} ({SOURCE_IDS[name]}) ...")
-            _download_stream(SOURCES[name], target)
+            _download_soda(name, SOURCE_IDS[name], target)
 
 
 def _copy_supplementary(con, query, path):
