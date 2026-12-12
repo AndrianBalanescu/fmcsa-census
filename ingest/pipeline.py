@@ -132,7 +132,26 @@ def _soda_request(url, timeout=300, max_retries=5):
             delay = min(120, 5 * (2 ** (attempt - 1)))
         print(f"    [soda] attempt {attempt}/{max_retries} failed ({type(last_error).__name__}: {str(last_error)[:120]}); retrying in {delay}s")
         time.sleep(delay)
-    raise RuntimeError(f"SODA request exhausted retries: {url}") from last_error
+    # Not the URL: it carries $$app_token, and this message reaches the journal
+    # and the GitHub Actions log.
+    raise RuntimeError(f"SODA request exhausted retries: {type(last_error).__name__}: {str(last_error)[:200]}") from last_error
+
+
+def _soda_source_version(dataset_id):
+    """rowsUpdatedAt for a dataset, or None when the metadata cannot be read.
+
+    The resume state is pinned to this. A source that is edited without changing
+    its row count would otherwise splice two vintages into one CSV.
+    """
+    try:
+        metadata = json.loads(_soda_request(
+            f"https://data.transportation.gov/api/views/{dataset_id}.json", timeout=60).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(metadata, dict):
+        return None
+    version = metadata.get("rowsUpdatedAt") or metadata.get("dataUpdatedAt")
+    return version if isinstance(version, int) and version > 0 else None
 
 
 def _soda_total_rows(dataset_id):
@@ -261,15 +280,21 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
     temporary = target_path + ".part"
     state_path = temporary + ".soda.json"
     total = _soda_total_rows(dataset_id)
+    version = _soda_source_version(dataset_id)
 
     records = 0
     header_names = None
+    state_names = None
     bytes_written = 0
     state = _read_soda_state(state_path)
     resumable = (
         isinstance(state, dict)
         and state.get("dataset_id") == dataset_id
         and state.get("total") == total
+        # A resume across a source edit would append pages of a different vintage
+        # to the ones already on disk, under one stamped version. Unknown metadata
+        # (None) never matches a recorded version, so it restarts instead.
+        and state.get("source_version") == version
         and state.get("page_size") == page_size
         and isinstance(state.get("records"), int)
         and 0 <= state["records"] <= total
@@ -286,6 +311,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
             handle.truncate(state["bytes"])
         records = state["records"]
         header_names = [str(value) for value in state["header_names"]]
+        state_names = [str(value) for value in state.get("api_names") or []]
         bytes_written = state["bytes"]
         print(f"    [soda] resuming {name} at record {records:,}/{total:,}")
     else:
@@ -299,12 +325,14 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
         if total == 0 and header_names is None:
             names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0)
             header_names = _soda_export_names(dataset_id, names)
+            state_names = names
             output.write((",".join(header_names) + "\n").encode("utf-8"))
             output.flush()
             os.fsync(output.fileno())
             bytes_written = output.tell()
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": page_size,
+                "source_version": version, "api_names": names,
                 "records": 0, "bytes": bytes_written, "header_names": header_names,
             })
 
@@ -313,7 +341,13 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
             names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected)
             if header_names is None:
                 header_names = _soda_export_names(dataset_id, names)
+                state_names = names
                 output.write((",".join(header_names) + "\n").encode("utf-8"))
+            elif names != state_names:
+                # A page is only a continuation of the file if its columns are the
+                # same. A mid-download schema change would otherwise be appended and
+                # later read by the builders with ignore_errors, dropping rows.
+                raise RuntimeError(f"SODA columns changed mid-download for {name} at offset {records}: {names} != {state_names}")
             if payload:
                 output.write(payload)
                 if not payload.endswith(b"\n"):
@@ -324,12 +358,20 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
             bytes_written = output.tell()
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": page_size,
+                "source_version": version, "api_names": names,
                 "records": records, "bytes": bytes_written, "header_names": header_names,
             })
             print(f"    [soda] {name}: {records:,}/{total:,} records")
 
-    if records != total:
-        raise RuntimeError(f"SODA download for {name} stopped at {records} of {total} records")
+    # The loop counter cannot fail: it advances by `expected`. This re-reads what
+    # is actually on disk, so a short file is caught before it replaces the target.
+    with open(temporary, "rb") as written:
+        on_disk = _count_csv_page(written.read())[0]
+    if on_disk != total:
+        raise RuntimeError(f"SODA download for {name} has {on_disk} records on disk, expected {total}")
+    later_version = _soda_source_version(dataset_id)
+    if version is not None and later_version != version:
+        raise RuntimeError(f"SODA source {name} changed during the download ({version} -> {later_version}); the file is not one vintage")
     os.replace(temporary, target_path)
     for path in (state_path, state_path + ".tmp"):
         try:
