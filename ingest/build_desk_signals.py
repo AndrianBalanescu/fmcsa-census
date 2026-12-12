@@ -77,8 +77,18 @@ def _readable(con: duckdb.DuckDBPyConnection, source: str) -> bool:
     try:
         con.execute(f"SELECT count(*) FROM parquet_metadata('{_sql_string(source)}')").fetchone()
         return True
-    except Exception:
-        return False
+    except Exception as error:
+        # Absent file or URL (HTTP 404) is a real absence, which the caller
+        # handles. That is checked first because DuckDB also reports it as an
+        # IOException.
+        if "404" in str(error) or "No files found" in str(error) or "does not exist" in str(error):
+            return False
+        if isinstance(error, duckdb.IOException):
+            # The footer cannot be read: a truncated file, or a host that answered
+            # with an error. Publishing the signals without this source would turn
+            # "unknown" into "absent", so the build stops instead.
+            raise RuntimeError(f"Required source is unreadable, not absent: {source}: {error}") from error
+        raise RuntimeError(f"Required source is unreadable, not absent: {source}: {error}") from error
 
 
 def _file_points(oos: str, insp: str, rate: str, pooled: str) -> str:
