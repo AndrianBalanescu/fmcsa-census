@@ -225,8 +225,11 @@ jobs:
           # verify_publication.py. data-latest was written by an older workflow
           # revision and carries only part of a generation, so this path fails
           # until one successful producer run replaces it.
+          # The same list the producer requires (line "Require every FMCSA
+          # generation output") and the same set verify_publication.py checks, so
+          # a release that passes here cannot fail one step later.
           incomplete=0
-          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet; do
+          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json carrier_signals.parquet snapshot_stats.json fuel_latest.json fuel_history.json footer_stats.json processed/truck_analytics.json stats-scopes.tar.gz generation.json publication-manifest.json; do
             if [ ! -s "data/export/$file" ]; then
               echo "::error::Previous release data-latest is incomplete: $file is missing"
               incomplete=1
@@ -411,6 +414,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: data-latest
+          # The list is the one the fallback restore checks. An asset that is
+          # dropped here makes the release incomplete for the next run, and
+          # action-gh-release never removes an asset it no longer uploads, so a
+          # stale name would survive. trailer_seen and inactive_contacts are
+          # companions: present when the harvest wrote them.
           files: |
             data/export/carriers_details.parquet
             data/export/safety.parquet
@@ -425,6 +433,12 @@ jobs:
             data/export/roadside_units.parquet
             data/export/insurance_filings.parquet
             data/export/inactive_census.parquet
+            data/export/trailer_seen.parquet
+            data/export/inactive_contacts.parquet
+            data/export/market_weeks.json
+            data/export/market_snapshots.json
+            data/export/carrier_signals.parquet
+            data/export/snapshot_stats.json
             data/export/source_versions.json
             data/export/change-feed-meta.json
             data/export/meta.json
