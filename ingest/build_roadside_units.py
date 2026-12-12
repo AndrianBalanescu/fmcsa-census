@@ -47,7 +47,14 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
     csv = _sql_string(csv_path)
     part = _sql_string(temporary)
     try:
-        con.execute(f"""COPY (
+        # A parallel Parquet writer does not preserve the sorted row order. Measured
+        # 2026-12-12 on the unchanged roadside CSV: four threads wrote a different file
+        # on every run, so the published SHA-256 could not be reproduced by anyone.
+        # One thread costs about 19 s on 5.8M rows and is byte-exact.
+        previous_threads = con.execute("SELECT current_setting('threads')").fetchone()[0]
+        con.execute("SET threads=1")
+        try:
+            con.execute(f"""COPY (
             SELECT
                 try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
                 nullif(trim(unit_make), '') unit_make,
@@ -71,8 +78,18 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
                 try_cast(nullif(trim(hm_viol), '') AS INTEGER) hm_viol
             FROM read_csv('{csv}', header=true, all_varchar=true)
             WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
-            ORDER BY dot, ymd DESC, report_number, vin
+            -- The leading keys are the ones a browser range-reads, so they stay first.
+            -- The rest of the selected columns follow so the order is total: with only
+            -- the four leading keys, rows that tie on them were ordered by the parallel
+            -- plan, and the same CSV produced a different file on every run.
+            ORDER BY dot, ymd DESC, report_number, vin,
+                     unit_make, unit_license, unit_license_state, report_state, insp_date,
+                     unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol,
+                     unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol,
+                     vh_maint_viol, hm_viol
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)""")
+        finally:
+            con.execute(f"SET threads={previous_threads}")
         rows = con.execute(f"SELECT count(*) FROM read_parquet('{part}')").fetchone()[0]
         os.replace(temporary, out_parquet)
         # Tiny national pool for category gaps. The browser must not scan the 145MB file for this.

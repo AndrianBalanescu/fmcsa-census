@@ -1324,6 +1324,10 @@ def build_vin_plate_index(con, rbkj_csv, out_parquet):
             FROM read_csv('{_sql_string(rbkj_csv)}', all_varchar=true, header=true)
             WHERE nullif(upper(regexp_replace(coalesce(vin, ''), '\\s', '', 'g')), '') IS NOT NULL
                OR nullif(upper(regexp_replace(coalesce(unit_license, ''), '\\s', '', 'g')), '') IS NOT NULL
+            -- Every selected column is a key. DISTINCT alone leaves the row order to the
+            -- parallel plan, so the same CSV produced a different file on every run and
+            -- the published SHA-256 could not be reproduced by anyone.
+            ORDER BY vin_norm, plate_norm, dot, lic_state, report_number, report_state, insp_date
         ) TO '{_sql_string(out_parquet)}' (FORMAT PARQUET, COMPRESSION ZSTD)
     """)
     rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]

@@ -47,6 +47,8 @@ Companion Parquets are written in the same harvest and copied to R2 when the fil
 | `violation_codes.json` | Built with that file | Code, citation count, and carrier count for this generation |
 | `authority_history.parquet` | New download, `9mw4-x3tu` | Newest 40 served dates for one USDOT |
 | `roadside_units.parquet` | The roadside CSV already downloaded for the VIN index | Make, VIN, plate, trailer, and stop counts, newest 5,000 in the last three calendar years |
+
+Both `vin_plate_index.parquet` and `roadside_units.parquet` are written with a total row order, so the same source CSV produces the same bytes and the published SHA-256 can be reproduced. `vin_plate_index` orders by every selected column. `roadside_units` keeps `dot, ymd DESC, report_number, vin` first because a browser range-reads those, then adds the remaining selected columns, and writes on one thread: measured 2026-12-12 on the unchanged roadside CSV, the parallel Parquet writer reordered rows that were already sorted, so four threads produced a different file on every run. One thread costs about 19 s on 5.8M rows.
 | `category_pool.json` | Built with that file | National stop counts for the six category-gap cells. The desk reads this instead of scanning the roadside parquet for the pool. |
 | `insurance_filings.parquet` | The insurance CSV already downloaded | Every form row for one USDOT, newest 200 |
 | `inactive_census.parquet` | The census CSV already downloaded | One status I row when an exact DOT or MC is absent from the active and pending file |
