@@ -67,6 +67,31 @@ PY
         exit 0
     fi
     if [[ "$fuel_due" == 1 ]]; then log "Fuel snapshot missing or older than 24h"; fi
+    # The eight sources move at different hours and none moves more than about once
+    # an hour, so a five-minute poll rebuilt and re-uploaded a whole generation for
+    # every single source change. Defer an FMCSA change until the minimum interval
+    # has passed; the next tick picks it up and nothing is lost. A fuel-only trigger
+    # is not deferred. FMCSA_MIN_PUBLISH_INTERVAL_SECONDS=0 disables the gate.
+    if [[ "$changed" == true && "${FMCSA_MIN_PUBLISH_INTERVAL_SECONDS:-21600}" != 0 ]]; then
+        if ! FMCSA_MIN_PUBLISH_INTERVAL_SECONDS="${FMCSA_MIN_PUBLISH_INTERVAL_SECONDS:-21600}" "$PYTHON" - <<'GATE_PY'
+import datetime, json, os, pathlib
+limit = int(os.environ["FMCSA_MIN_PUBLISH_INTERVAL_SECONDS"])
+path = pathlib.Path(os.environ["STATE_DIR"]) / "portable-published" / "generation.json"
+if not path.exists():
+    raise SystemExit(0)
+stamp = str(json.loads(path.read_text()).get("generation", "")).split("-")[0]
+try:
+    published = datetime.datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+except ValueError:
+    raise SystemExit(0)
+if (datetime.datetime.now(datetime.timezone.utc) - published).total_seconds() < limit:
+    raise SystemExit(1)
+GATE_PY
+        then
+            log "FMCSA changed=true but the last publication is inside the minimum interval; deferring to a later tick"
+            exit 0
+        fi
+    fi
     MODE=run
     log "Continuing as run"
 fi
@@ -237,13 +262,38 @@ selection = {'generation': os.environ['GENERATION'], 'data_base_url': os.environ
 receipt = json.loads((root / 'publication-manifest.json').read_text())
 s3 = boto3.client('s3', endpoint_url='https://' + os.environ['CLOUDFLARE_ACCOUNT_ID'] + '.r2.cloudflarestorage.com', region_name='auto', aws_access_key_id=os.environ['CLOUDFLARE_R2_ACCESS_KEY_ID'], aws_secret_access_key=os.environ['CLOUDFLARE_R2_SECRET_ACCESS_KEY'], aws_session_token=os.environ.get('CLOUDFLARE_R2_SESSION_TOKEN') or None, config=Config(connect_timeout=30, read_timeout=300, retries={'max_attempts': 3}))
 prefix = 'generations/' + os.environ['GENERATION'] + '/data/'
+# Most of a generation is byte-identical to the previous one. Re-uploading those
+# objects costs the same bytes twice, so an unchanged file is copied server-side
+# from the previous generation instead. The generation still holds every object
+# under its own immutable prefix, and verify_public re-reads all of them from the
+# public URL afterwards, so a copy that silently differed would fail the run.
+previous_generation = None
+previous_files = {}
+try:
+    published = root.parent / 'portable-published'
+    previous_generation = json.loads((published / 'generation.json').read_text())['generation']
+    previous_files = json.loads((published / 'publication-manifest.json').read_text())['files']
+except (OSError, ValueError, KeyError):
+    previous_generation = None
+bucket = os.environ['R2_BUCKET']
+uploaded = copied = 0
 for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     rel = pathlib.PurePosixPath(name)
     src = root / rel
     if rel.is_absolute() or '..' in rel.parts or str(rel) != name or not src.resolve().is_relative_to(root) or not src.is_file():
         raise ValueError('Unsafe or missing publication path')
-    s3.upload_file(str(src), os.environ['R2_BUCKET'], prefix + name, ExtraArgs={'ContentType': mimetypes.guess_type(name)[0] or 'application/octet-stream'})
-print(f'Uploaded {len(receipt["files"]) + 2} receipt-scoped objects')
+    content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+    entry, prior = receipt['files'].get(name), previous_files.get(name)
+    if previous_generation and entry and prior and prior.get('sha256') == entry['sha256'] and prior.get('bytes') == entry['bytes']:
+        try:
+            s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, ContentType=content_type, MetadataDirective='REPLACE')
+            copied += 1
+            continue
+        except Exception as error:
+            print(f'Copy of unchanged {name} failed, uploading instead: {type(error).__name__}')
+    s3.upload_file(str(src), bucket, prefix + name, ExtraArgs={'ContentType': content_type})
+    uploaded += 1
+print(f'Uploaded {uploaded} objects, server-side copied {copied} unchanged objects')
 PY
 verify_public
 mkdir -p "$STATE_DIR/portable-published"
