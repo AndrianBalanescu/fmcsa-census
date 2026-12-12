@@ -41,7 +41,10 @@ function ensureCategoryPool() {
   poolScheduled = true
   // Full roadside_units scan (~145MB). Never start it on the critical open path.
   whenIdle(() => {
-    void getCategoryPool().then(pool => { categoryPool.value = pool })
+    void getCategoryPool().then(pool => { categoryPool.value = pool }).catch(err => {
+      console.warn('Category pool read failed:', err)
+      poolScheduled = false
+    })
   }, 4000)
 }
 
@@ -57,6 +60,9 @@ export function refreshCategoryHits(dots: number[], opts?: { urgent?: boolean })
       const next = new Map(categoryHits.value)
       for (const [dot, counts] of map) next.set(dot, counts)
       categoryHits.value = next
+    }).catch(err => {
+      // A failed query is not "no records": leave the cells as they were.
+      console.warn('Category hits read failed:', err)
     })
   }
   if (opts?.urgent) run()

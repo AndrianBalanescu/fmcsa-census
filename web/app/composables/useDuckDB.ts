@@ -114,7 +114,12 @@ export function loadSnapshotStats(): Promise<SnapshotStats | null> {
       } catch {
         return null
       }
-    })()
+    })().then((value) => {
+      // A transient failure must not downgrade the whole session to full-table
+      // scans. Keep a good value; forget a null so the next caller retries.
+      if (value === null) snapshotStatsTask = null
+      return value
+    })
   }
   return snapshotStatsTask
 }
@@ -125,10 +130,23 @@ let signalsSourceTask: Promise<string | null> | null = null
 async function signalsSource(): Promise<string | null> {
   if (!signalsSourceTask) {
     signalsSourceTask = (async () => {
-      const { db } = await getDuckDB()
+      const { db, conn } = await getDuckDB()
       const url = await resolveDataSource(db, 'carrier_signals.parquet')
       if (!(await remoteParquetAvailable(url))) {
         // An older snapshot: run places fall back to a history scan.
+        void ensureHistoryRuns()
+        return null
+      }
+      // PAR1 magic is not a readable file. A truncated upload or an older column
+      // set would pass the probe, flip signalsReady, and then every reader would
+      // fail without ever reaching its SQL fallback.
+      try {
+        const columns = await availableColumns(conn, url)
+        for (const required of ['dot', 'cat_stops', 'vin_seen', 'run_vclear', 'run_dclear']) {
+          if (!columns.has(required)) throw new Error(`carrier_signals.parquet is missing ${required}`)
+        }
+      } catch (err) {
+        console.warn('carrier_signals.parquet is present but unreadable; using the SQL path:', err)
         void ensureHistoryRuns()
         return null
       }
