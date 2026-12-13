@@ -294,6 +294,11 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     s3.upload_file(str(src), bucket, prefix + name, ExtraArgs={'ContentType': content_type})
     uploaded += 1
 print(f'Uploaded {uploaded} objects, server-side copied {copied} unchanged objects')
+# The one mutable object: a constant pointer that any consumer can read
+# without knowing a generation id, a repository variable or a release asset.
+# It is overwritten at every publication; the generation it names is immutable.
+s3.put_object(Bucket=bucket, Key='data/generation.json', Body=(root / 'generation.json').read_bytes(), ContentType='application/json')
+print('Wrote the constant pointer data/generation.json')
 PY
 verify_public
 mkdir -p "$STATE_DIR/portable-published"
@@ -319,25 +324,15 @@ if len(repo.split('/')) != 2 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGH
     raise ValueError('GH_REPO must be configured as owner/repository')
 payload = {'ref': os.environ['GH_REF'], 'inputs': {'generation': os.environ['GENERATION'], 'data_base_url': os.environ['R2_PUBLIC_BASE_URL'].rstrip('/') + '/generations/' + os.environ['GENERATION']}}
 headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
-# Repository selection vars advance only after complete public verification.
-# They do not pretend to create a complete rolling recovery release.
-for name, value in [('PUBLISHED_DATA_BASE_URL', payload['inputs']['data_base_url']), ('PUBLISHED_GENERATION', os.environ['GENERATION'])]:
-    endpoint = f'https://api.github.com/repos/{repo}/actions/variables/{name}'
-    body = json.dumps({'name': name, 'value': value}).encode()
-    try:
-        with urllib.request.urlopen(urllib.request.Request(endpoint, data=body, headers=headers, method='PATCH'), timeout=60) as response:
-            if response.status != 204: raise ValueError('Repository variable update failed')
-    except urllib.error.HTTPError as exc:
-        if exc.code != 404: raise
-        with urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/variables', data=body, headers=headers, method='POST'), timeout=60) as response:
-            if response.status != 201: raise ValueError('Repository variable creation failed')
+# No repository variable is written. The constant R2 pointer data/generation.json
+# already names this generation, and it is written before this dispatch.
 if os.environ['DISPATCH_OK'] != '1':
     request = urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/workflows/deploy-pages.yml/dispatches', data=json.dumps(payload).encode(), headers=headers)
     with urllib.request.urlopen(request, timeout=60) as response:
         if response.status != 204: raise ValueError('Pages dispatch failed')
     print('Pages dispatch accepted; deployment completion must be checked separately')
 else:
-    print('Selection variables verified/updated; Pages dispatch already accepted for this generation')
+    print('Pages dispatch already accepted for this generation')
 PY
     printf '%s\n' "$GENERATION" > data/portable-published/pages-dispatched.part
     mv data/portable-published/pages-dispatched.part data/portable-published/pages-dispatched

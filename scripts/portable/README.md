@@ -90,12 +90,14 @@ before starting; there is no automatic cache deletion. Failed downloads preserve
 partial files according to the pipeline's resume contract. Journal failures stay
 visible; no fictitious notification hook or suppressed exit code.
 
-After complete public verification, the wrapper updates configured repository
-variables `PUBLISHED_DATA_BASE_URL` and `PUBLISHED_GENERATION`, then dispatches
-Pages explicitly. Those variables are selection state, **not** a complete
-`data-latest` recovery release. Repository-variable writes are sequential; Pages
-must validate a matched generation/base pair and public receipt, failing closed
-while values are inconsistent. The checked-in Actions schedule remains unchanged;
+After complete public verification, the wrapper writes one constant pointer,
+`data/generation.json` at the R2 public root, then dispatches Pages explicitly.
+No repository variable and no release asset is consulted: Pages resolves the
+pointer only when it is dispatched without inputs, pins that generation, and
+re-checks it against the immutable receipt, so a publication racing a build
+fails closed instead of mixing two generations. The pointer is the one mutable
+object; the generation it names is immutable. The checked-in Actions schedule
+remains unchanged;
 avoid competing publishers operationally before claiming the VM has replaced
 Actions/homelab scheduling. Verify browser CORS and Pages completion separately;
 server-side checks do not prove browser health.

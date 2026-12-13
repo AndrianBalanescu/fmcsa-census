@@ -8,7 +8,7 @@ on:
         required: false
         type: string
       generation:
-        description: Immutable dataset generation identifier (resolved from latest verified release when omitted)
+        description: Immutable dataset generation identifier (resolved from the published R2 pointer when omitted)
         required: false
         type: string
       force_publish:
@@ -63,22 +63,24 @@ jobs:
           INPUT_DATA_BASE_URL: ${{ inputs.data_base_url }}
           INPUT_GENERATION: ${{ inputs.generation }}
           EVENT_NAME: ${{ github.event_name }}
-          PUBLISHED_DATA_BASE_URL: ${{ vars.PUBLISHED_DATA_BASE_URL }}
-          PUBLISHED_GENERATION: ${{ vars.PUBLISHED_GENERATION }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = workflow_dispatch ] && [ -n "$INPUT_DATA_BASE_URL" ] && [ -n "$INPUT_GENERATION" ]; then
             base="$INPUT_DATA_BASE_URL"; generation="$INPUT_GENERATION"
-          elif [ -n "$PUBLISHED_DATA_BASE_URL" ] && [ -n "$PUBLISHED_GENERATION" ]; then
-            base="$PUBLISHED_DATA_BASE_URL"; generation="$PUBLISHED_GENERATION"
           else
-            mkdir -p "$RUNNER_TEMP/generation"
-            gh release download data-latest --repo "$GITHUB_REPOSITORY" --pattern generation.json --dir "$RUNNER_TEMP/generation" --clobber
-            python3 - "$RUNNER_TEMP/generation/generation.json" >> "$GITHUB_OUTPUT" <<'PY'
+            # One constant pointer, written by the publisher at every
+            # publication: R2 data/generation.json. No repository variable and
+            # no release asset is consulted. The selection is pinned below and
+            # re-checked against the immutable receipt, so a publication racing
+            # this build fails closed instead of mixing two generations.
+            test -n "$R2_PUBLIC_BASE_URL"
+            curl --fail --silent --show-error --retry 3 --retry-delay 2 "${R2_PUBLIC_BASE_URL%/}/data/generation.json" -o "$RUNNER_TEMP/pointer.json"
+            python3 - "$RUNNER_TEMP/pointer.json" >> "$GITHUB_OUTPUT" <<'PY'
           import json, sys
           d=json.load(open(sys.argv[1], encoding='utf-8'))
           if not d.get('generation') or not d.get('data_base_url') or not d.get('publication_manifest_sha256'):
-              raise SystemExit('data-latest generation.json is incomplete')
+              raise SystemExit('Published generation pointer is incomplete')
           print(f"generation={d['generation']}")
           print(f"data_base_url={d['data_base_url']}")
           PY
