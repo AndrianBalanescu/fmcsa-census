@@ -124,9 +124,11 @@ def _run_order(con: duckdb.DuckDBPyConnection, history: str) -> str:
     return ", ".join(keys)
 
 
-def _board_row(rank: int, dot: int, name, city, st, value, label: str) -> dict:
+def _board_row(rank: int, dot: int, name, city, st, value, label: str, tied: int | None = None) -> dict:
     location = ", ".join(part for part in [str(city or "").strip(), str(st or "").strip()] if part)
     subtext = f"USDOT {dot}" + (f" · {location}" if location else "")
+    if tied and tied > 1:
+        subtext += f" · {tied:,} share this {label}"
     return {
         "rank": rank,
         "dot": int(dot),
@@ -162,6 +164,17 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
 
     safety = _sql_string(_source(export_dir, "safety.parquet"))
     details = _sql_string(_source(export_dir, "carriers_details.parquet"))
+    # carriers_details is not one row per DOT. Every board joins it for a name,
+    # so it is deduplicated once, with the same rule the browser uses.
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE details_canonical AS
+        SELECT dot, name, city, st FROM (
+            SELECT dot, name, city, st,
+                row_number() OVER (PARTITION BY dot ORDER BY mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC) AS rn
+            FROM read_parquet('{details}')
+            WHERE status = 'A'
+        ) WHERE rn = 1
+    """)
 
     # ---- snapshot pool -----------------------------------------------------
     pool_row = con.execute(f"""
@@ -206,16 +219,16 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         ), scored AS (
             SELECT s.dot_number AS dot, {vehicle_fp} AS fp_vehicle, {driver_fp} AS fp_driver
             FROM read_parquet('{safety}') s CROSS JOIN pool
-        ), ranked AS (
+        ), averaged AS (
             SELECT dot, fp_vehicle, fp_driver,
-                CASE WHEN fp_vehicle IS NULL OR fp_driver IS NULL THEN NULL ELSE round((fp_vehicle + fp_driver) / 2, 1) END AS fp_avg,
-                CASE WHEN fp_vehicle IS NULL OR fp_driver IS NULL THEN NULL
-                     ELSE row_number() OVER (
-                        ORDER BY (CASE WHEN fp_vehicle IS NULL OR fp_driver IS NULL THEN NULL ELSE round((fp_vehicle + fp_driver) / 2, 1) END) DESC NULLS LAST, dot ASC
-                     ) END AS fp_place
+                CASE WHEN fp_vehicle IS NULL OR fp_driver IS NULL THEN NULL ELSE round((fp_vehicle + fp_driver) / 2, 1) END AS fp_avg
             FROM scored
         )
-        SELECT * FROM ranked
+        SELECT dot, fp_vehicle, fp_driver, fp_avg,
+            -- Shared rank, not a row number: 12,147 carriers tie at the top AVG,
+            -- and numbering them 1..12,147 invented an order the data does not have.
+            CASE WHEN fp_avg IS NULL THEN NULL ELSE rank() OVER (ORDER BY fp_avg DESC NULLS LAST) END AS fp_place
+        FROM averaged
     """)
     fp_carriers = con.execute("SELECT count(*) FROM fp WHERE fp_avg IS NOT NULL").fetchone()[0]
 
@@ -254,21 +267,27 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
 
     # ---- AVG ranking head + board, with names ------------------------------
     top_rows = con.execute(f"""
-        SELECT f.dot, f.fp_avg, f.fp_place
+        SELECT f.dot, f.fp_avg, f.fp_place, count(*) OVER (PARTITION BY f.fp_avg) AS tied
         FROM fp f WHERE f.fp_place IS NOT NULL AND f.fp_place <= {TOP_PLACES}
-        ORDER BY f.fp_place
+        ORDER BY f.fp_avg DESC, f.dot ASC
     """).fetchall()
-    file_points_top = [{"dot": int(r[0]), "points": float(r[1]), "place": int(r[2])} for r in top_rows]
+    file_points_top = [{"dot": int(r[0]), "points": float(r[1]), "place": int(r[2]), "tied": int(r[3])} for r in top_rows]
 
     avg_board_rows = con.execute(f"""
-        SELECT f.dot, f.fp_avg, c.name, c.city, c.st
-        FROM fp f LEFT JOIN read_parquet('{details}') c ON c.dot = f.dot
-        WHERE f.fp_avg IS NOT NULL
-        ORDER BY f.fp_avg DESC, f.dot ASC
-        LIMIT {BOARD_SIZE}
+        WITH heads AS (
+            SELECT fp_avg, min(dot) AS dot, count(*) AS tied
+            FROM fp WHERE fp_avg IS NOT NULL
+            GROUP BY fp_avg
+            ORDER BY fp_avg DESC
+            LIMIT {BOARD_SIZE}
+        )
+        SELECT h.dot, h.fp_avg, c.name, c.city, c.st, h.tied,
+               dense_rank() OVER (ORDER BY h.fp_avg DESC) AS rk
+        FROM heads h LEFT JOIN details_canonical c ON c.dot = h.dot
+        ORDER BY h.fp_avg DESC
     """).fetchall()
     file_points_board = [
-        _board_row(i, r[0], r[2], r[3], r[4], float(r[1]), "AVG") for i, r in enumerate(avg_board_rows, 1)
+        _board_row(int(r[6]), r[0], r[2], r[3], r[4], float(r[1]), "AVG", tied=int(r[5])) for r in avg_board_rows
     ]
 
     # ---- roadside category stops, per DOT ----------------------------------
@@ -371,13 +390,19 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         """)
         for kind, column in [("clean", "run_clean"), ("violation", "run_violation"), ("vclear", "run_vclear"), ("dclear", "run_dclear")]:
             rows = con.execute(f"""
-                SELECT r.dot, r.{column}, c.name, c.city, c.st
-                FROM runs r LEFT JOIN read_parquet('{details}') c ON c.dot = r.dot
-                WHERE r.{column} IS NOT NULL
-                ORDER BY r.{column} DESC, r.dot ASC
-                LIMIT {BOARD_SIZE}
+                WITH heads AS (
+                    SELECT {column} AS value, min(dot) AS dot, count(*) AS tied
+                    FROM runs WHERE {column} IS NOT NULL
+                    GROUP BY {column}
+                    ORDER BY {column} DESC
+                    LIMIT {BOARD_SIZE}
+                )
+                SELECT h.dot, h.value, c.name, c.city, c.st, h.tied,
+                       dense_rank() OVER (ORDER BY h.value DESC) AS rk
+                FROM heads h LEFT JOIN details_canonical c ON c.dot = h.dot
+                ORDER BY h.value DESC
             """).fetchall()
-            run_boards[kind] = [_board_row(i, r[0], r[2], r[3], r[4], int(r[1]), RUN_LABEL[kind]) for i, r in enumerate(rows, 1)]
+            run_boards[kind] = [_board_row(int(r[6]), r[0], r[2], r[3], r[4], int(r[1]), RUN_LABEL[kind], tied=int(r[5])) for r in rows]
             run_carriers[kind] = con.execute(f"SELECT count(*) FROM runs WHERE {column} IS NOT NULL").fetchone()[0]
     else:
         con.execute("CREATE OR REPLACE TEMP TABLE runs (dot UINTEGER, run_clean UINTEGER, run_violation UINTEGER, run_vclear UINTEGER, run_dclear UINTEGER)")
@@ -397,6 +422,9 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
             FULL OUTER JOIN cat c ON c.dot = f.dot
             FULL OUTER JOIN vin_seen v ON v.dot = coalesce(f.dot, c.dot)
             FULL OUTER JOIN runs r ON r.dot = coalesce(f.dot, c.dot, v.dot)
+            -- vin_plate_index has no dot filter, so its group can hold a NULL or 0
+            -- key. A row with no USDOT is not a carrier row.
+            WHERE coalesce(f.dot, c.dot, v.dot, r.dot) IS NOT NULL
             ORDER BY dot
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)
     """)

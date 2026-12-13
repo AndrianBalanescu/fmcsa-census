@@ -2,9 +2,9 @@
 
 ## Publication state
 
-Observed 2026-12-10:
+Read the live pointer instead of a generation id written here; it changes daily:
 
-- `https://ohmycarrier.com/data/generation.json` selects `20261210T152120Z-31cfcf8008b5` on `data.ohmycarrier.com`. The VM logged `DONE` for that generation after 136 full hashes and seven PAR1 range checks. All ten source vintages are present, including `authority_history` and `violations`.
+- `https://data.ohmycarrier.com/data/generation.json` is the constant pointer the publisher overwrites at every publication, and `https://ohmycarrier.com/data/generation.json` is the copy Pages builds from it. Both must name the same generation as `data/portable-published/generation.json` on the VM. The VM logs `DONE` for a generation only after every public file was re-read and hashed and the seven PAR1 range probes passed.
 - Publication is the VM timer `fmcsa-census-harvest` (`OnCalendar=*-*-* *:0/5:00 UTC`). Each firing reads source timestamps. The full harvest runs when one changes, or when the fuel file is older than 24 hours. `ingest.yml` is manual dispatch only.
 - `https://data.ohmycarrier.com/data/meta.json` is an older prefix (`dataset_version` 2026-10-28). The live files are under `generations/<id>/`.
 - `/opt/ohmycarrier` on the same VM is a different app. Do not replace its timer.

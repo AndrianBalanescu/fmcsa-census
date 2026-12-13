@@ -13,7 +13,6 @@ import {
   getStreakBoards,
   fetchInspectionLevelMonths,
   getMeanFilePointsBoard,
-  getReportedMilesBoards,
   type InspectionLevelMonth,
   type StreakBoardRow,
   type TopShipperLeaderboardItem
@@ -189,55 +188,37 @@ const categories = computed(() => {
 })
 const active = computed(() => [...INSIGHT_CATEGORIES, ...STREAK_CATEGORIES].find(c => c.id === activeCategory.value))
 const milesWindow = ref<'recent' | 'any'>('recent')
-const milesBoards = ref<{ recent: StreakBoardRow[]; any: StreakBoardRow[] } | null>(null)
-const milesLoading = ref(false)
-const milesError = ref('')
-const milesState = ref('')
-let milesInflight = ''
-const milesYears = computed((): [number, number] => {
+const milesYearLabel = computed(() => {
   const current = new Date().getFullYear()
-  return [current - 1, current]
+  return `${current - 1}–${current}`
 })
-const milesYearLabel = computed(() => `${milesYears.value[0]}–${milesYears.value[1]}`)
-function loadReportedMiles() {
-  const state = selectedState.value
-  if (milesBoards.value && milesState.value === state) return
-  if (milesInflight === state) return
-  milesInflight = state
-  if (milesState.value !== state) milesBoards.value = null
-  milesLoading.value = true
-  milesError.value = ''
-  void getReportedMilesBoards(state === 'ALL' ? null : state, milesYears.value).then(boards => {
-    if (milesInflight !== state) return
-    if (!boards) milesError.value = 'The reported-miles ranking failed.'
-    else {
-      milesBoards.value = boards
-      milesState.value = state
-    }
-  }).catch((err: unknown) => {
-    if (milesInflight !== state) return
-    milesError.value = err instanceof Error ? err.message : String(err)
-  }).finally(() => {
-    if (milesInflight === state) {
-      milesInflight = ''
-      milesLoading.value = false
-    }
-  })
-}
 const entries = (id: string) => {
   if (id === 'file_points') return filePointsBoard.value || []
   // left_off ships in the compiled scope file (carrier_insights.get_left_off).
   if (id === 'left_off') return scoped.value.left_off || []
+  // Both mileage boards ship in the compiled scope file too
+  // (carrier_insights.get_reported_miles), so the page never scans
+  // carriers_details for them.
   if (id === 'reported_miles') {
-    const boards = milesBoards.value
-    if (!boards) return []
-    return milesWindow.value === 'recent' ? boards.recent : boards.any
+    return (milesWindow.value === 'recent' ? scoped.value.reported_miles : scoped.value.reported_miles_any) || []
   }
   if (id === 'clean_run') return streakBoards.value?.clean || []
   if (id === 'viol_run') return streakBoards.value?.violation || []
   if (id === 'vclear_run') return streakBoards.value?.vehicleClear || []
   if (id === 'dclear_run') return streakBoards.value?.driverClear || []
   return scoped.value[id] || []
+}
+// An empty table is not one thing. A scope-backed board can be absent from a
+// generation, still loading, or failed to read, and each must say so instead of
+// claiming no records.
+function emptyText(id: string): string {
+  if (id === 'left_off' || id === 'reported_miles') {
+    if (loading.value) return 'Reading this state file…'
+    if (error.value) return error.value
+    const key = id === 'reported_miles' ? (milesWindow.value === 'recent' ? 'reported_miles' : 'reported_miles_any') : id
+    if (!(key in scoped.value)) return 'Not in this generation.'
+  }
+  return 'No eligible records.'
 }
 const METER_CATS = new Set(['phones', 'emails', 'cities', 'states'])
 const meterCategory = (id: string) => METER_CATS.has(id)
@@ -537,7 +518,6 @@ function selectState(value: string) {
   showStateMenu.value = false
   void loadSelectedScope(value)
   if (primaryTab.value === 'leaderboards') {
-    loadReportedMiles()
   }
 }
 async function loadSelectedScope(scope: string) {
@@ -613,7 +593,6 @@ function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderb
   if (tab === 'leaderboards') {
     void loadStreakBoards()
     void loadFilePointsBoard()
-    loadReportedMiles()
   }
   const query: Record<string, string | string[]> = {}
   for (const [name, value] of Object.entries(route.query)) {
@@ -635,7 +614,6 @@ function jumpToCategory() {
   const params = new URLSearchParams(window.location.search)
   const category = params.get('category')
   if (params.get('state') && report.value?.scopes[params.get('state')!]) selectedState.value = params.get('state')!
-  if (category === 'reported_miles') loadReportedMiles()
   if (category && INSIGHT_CATEGORIES.some(c => c.id === category)) void open(category)
 }
 const workspaceEl = ref<HTMLElement | null>(null)
@@ -1456,9 +1434,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
               <strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
             </li>
           </ol>
-          <p v-else-if="category.id === 'reported_miles' && milesLoading" class="insights-empty">Reading MCS-150 miles and the year they were filed for…</p>
-          <p v-else-if="category.id === 'reported_miles' && milesError" class="insights-empty" role="alert">{{ milesError }}</p>
-          <p v-else-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging the vehicle row and the driver row on the safety file…</p>
+          <p v-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging the vehicle row and the driver row on the safety file…</p>
           <p v-else-if="category.id === 'file_points' && filePointsError" class="insights-empty" role="alert">{{ filePointsError }}</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakLoading" class="insights-empty">Counting runs in the inspection history…</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakError" class="insights-empty" role="alert">{{ streakError }}</p>
@@ -1529,9 +1505,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </tr>
           </tbody>
         </table>
-        <p v-if="activeCategory === 'reported_miles' && milesLoading" class="insights-empty">Reading MCS-150 miles and the year they were filed for…</p>
-        <p v-else-if="activeCategory === 'reported_miles' && milesError" class="insights-empty" role="alert">{{ milesError }}</p>
-        <p v-else-if="!entries(activeCategory).length" class="insights-empty">No eligible records.</p>
+        <p v-if="!entries(activeCategory).length" class="insights-empty">{{ emptyText(activeCategory) }}</p>
       </div>
       <footer>
         <span v-if="activeCategory === 'reported_miles'">Up to 100 · {{ milesWindow === 'recent' ? `mileage year ${milesYearLabel}` : 'any mileage year on file' }} · miles above 0 · active registrations · {{ stamp }}</span>

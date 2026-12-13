@@ -7,7 +7,7 @@ its root two levels above `scripts/portable`, independent of caller cwd.
 
 ## Modes
 
-- `check`: read all eight Socrata metadata timestamps, print changed/source JSON;
+- `check`: read all ten Socrata metadata timestamps, print changed/source JSON;
   no raw downloads, rebuilds or filesystem writes. Network/metadata errors fail.
 - `watch`: the same timestamp read. Exit immediately when nothing changed and the
   fuel file is under 24 hours old. Otherwise continue as `run`.

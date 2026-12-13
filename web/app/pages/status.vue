@@ -190,7 +190,7 @@ onMounted(fetchStatus)
 
 useHead({
   title: 'Status & Sources — OhMyCarrier',
-  meta: [{ name: 'description', content: 'The published FMCSA snapshot: eight source URLs, Socrata rowsUpdatedAt, input and output SHA-256, and row counts.' }]
+  meta: [{ name: 'description', content: 'The published FMCSA snapshot: ten source URLs, Socrata rowsUpdatedAt, input and output SHA-256, and row counts.' }]
 })
 </script>
 
@@ -235,7 +235,7 @@ useHead({
     <section class="status-block">
       <header>
         <h2>Federal inputs</h2>
-        <p>Eight public datasets. The link is the dataset page. The hourly check reads that dataset’s current metadata and, when <code>rowsUpdatedAt</code> changes, downloads the current export. The export path is not a file we pin.</p>
+        <p>Ten public datasets. The link is the dataset page. The five-minute check reads that dataset’s current metadata and, when <code>rowsUpdatedAt</code> changes, downloads the current source through the paginated SODA API. The source is not a file we pin.</p>
       </header>
       <div class="source-grid">
         <article v-for="source in INPUTS" :key="source.key">

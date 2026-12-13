@@ -1233,6 +1233,52 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
         def field_left_off(declared, vins, vehicle_insp):
             return declared >= 100 and vins * 100 < declared and vehicle_insp * 10 < declared
 
+        def get_reported_miles(scope_state=None, recent_years=None, any_year=False):
+            """MCS-150 mileage board, newest filed year window or any year.
+
+            Same rule as the browser board it replaces: active canonical row,
+            mileage above 0, one row per DOT, 100 rows.
+            """
+            lo, hi = recent_years or (datetime.now(timezone.utc).year - 1, datetime.now(timezone.utc).year)
+            st_filter = f"AND st = '{sql_escape(scope_state)}'" if scope_state else ""
+            window = "" if any_year else f"WHERE yr BETWEEN {int(lo)} AND {int(hi)}"
+            rows = con.execute(f"""
+                WITH base AS (
+                    SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
+                        try_cast(nullif(trim(cast(mcs150_mileage_year AS VARCHAR)), '') AS INTEGER) AS yr
+                    FROM t_active_canonical
+                    WHERE mcs150_mileage > 0 {st_filter}
+                ), ranked AS (
+                    SELECT *, row_number() OVER (ORDER BY mcs150_mileage DESC, dot ASC) AS rk
+                    FROM base
+                    {window}
+                )
+                SELECT * FROM ranked WHERE rk <= 100 ORDER BY rk
+            """).fetchall()
+            items = []
+            for r in rows:
+                dot_num = int(r[0])
+                loc = f"{r[2] or ''}, {r[3] or ''}".strip(", ")
+                year = str(r[5] or "").strip()
+                filed = str(r[6] or "").strip()
+                day = f"{filed[:4]}-{filed[4:6]}-{filed[6:8]}" if re.fullmatch(r"\d{8}", filed) else filed
+                bits = [f"USDOT {dot_num}"]
+                if loc:
+                    bits.append(loc)
+                bits.append(f"year {year or 'blank'}")
+                if day:
+                    bits.append(f"MCS-150 {day}")
+                items.append({
+                    "rank": len(items) + 1,
+                    "dot": dot_num,
+                    "name": r[1] or "(NAME NOT ON FILE)",
+                    "subtext": " · ".join(bits),
+                    "value": int(r[4] or 0),
+                    "metricLabel": "Reported miles",
+                    "st": r[3] or "",
+                })
+            return items
+
         def get_left_off(scope_state=None):
             if not has_safety:
                 return []
@@ -1311,6 +1357,8 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
             scope_dict["crashes"] = get_top_carriers("crash_total", metric_label="Crashes (24M)", scope_state=scope_st)
             scope_dict["hazmat"] = get_top_carriers("hazmat_insp", metric_label="Hazmat Inspections (24M)", scope_state=scope_st)
             scope_dict["left_off"] = get_left_off(scope_state=scope_st)
+            scope_dict["reported_miles"] = get_reported_miles(scope_state=scope_st)
+            scope_dict["reported_miles_any"] = get_reported_miles(scope_state=scope_st, any_year=True)
 
             scope_dict["addresses"] = get_top_shared("address_key", "display_address", "Shared Physical Address", "Active Carriers", scope_state=scope_st)
             scope_dict["phones"] = get_top_shared("phone_key", "phone_key", "Shared Contact Phone", "Active Carriers", scope_state=scope_st)

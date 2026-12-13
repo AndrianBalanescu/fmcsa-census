@@ -124,7 +124,8 @@ const avgLabel = computed(() => {
 const topTitle = computed(() => {
   const top = props.top
   if (!top || !topLabel.value) return ''
-  return `Place ${top.place.toLocaleString('en-US')} of ${top.carriers.toLocaleString('en-US')} by AVG on this safety file. AVG is ${signedPoints(top.points)}, the average of the vehicle row and the driver row. It exists only when both rows have at least one inspection. Click to open places 1 through 50. It is not a safety rating.`
+  const tie = top.tied > 1 ? ` ${top.tied.toLocaleString('en-US')} carriers share this place.` : ''
+  return `Place ${top.place.toLocaleString('en-US')} of ${top.carriers.toLocaleString('en-US')} by AVG on this safety file.${tie} AVG is ${signedPoints(top.points)}, the average of the vehicle row and the driver row. It exists only when both rows have at least one inspection. Click to open places 1 through 50. It is not a safety rating.`
 })
 
 function marketDelta(kind: 'vehicle' | 'driver'): { text: string; tone: 'clean' | 'marked' | 'same' | 'none'; title: string } {

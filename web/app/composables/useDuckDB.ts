@@ -88,7 +88,7 @@ export interface SnapshotStats {
   heavy: HeavyCountGreens
   file_points: {
     carriers: number
-    top: Array<{ dot: number; points: number; place: number }>
+    top: Array<{ dot: number; points: number; place: number; tied?: number }>
     board: StreakBoardRow[]
   }
   runs: {
@@ -1595,94 +1595,6 @@ const RUN_LABEL: Record<string, string> = {
   dclear: 'history rows in a row without driver OOS',
 }
 
-/** Top 100 by MCS-150 miles. Status A, one row per DOT, miles above 0.
- *  recentYears is the browser calendar year and the year before it.
- *  any is every stored mileage year, including years long before the MCS-150 date.
- *  Null means the query failed. */
-export async function getReportedMilesBoards(
-  scopeState: string | null,
-  recentYears: [number, number]
-): Promise<{ recent: StreakBoardRow[]; any: StreakBoardRow[] } | null> {
-  const { db, conn } = await getDuckDB()
-  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-  const state = scopeState && scopeState !== 'ALL' ? sqlLiteral(scopeState) : ''
-  const stateSql = state ? `AND st = '${state}'` : ''
-  const [older, newer] = recentYears
-  const lo = Math.trunc(Math.min(older, newer))
-  const hi = Math.trunc(Math.max(older, newer))
-  const yearExpr = `try_cast(nullif(trim(cast(mcs150_mileage_year AS VARCHAR)), '') AS INTEGER)`
-  const sql = `
-    WITH canonical AS (
-      SELECT * EXCLUDE (rn) FROM (
-        SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
-          row_number() OVER (
-            PARTITION BY dot
-            ORDER BY mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC
-          ) AS rn
-        FROM '${sqlLiteral(detailsUrl)}'
-        WHERE status = 'A' ${stateSql}
-      ) WHERE rn = 1
-    ),
-    base AS (
-      SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
-        ${yearExpr} AS yr
-      FROM canonical
-      WHERE mcs150_mileage > 0
-    ),
-    picked AS (
-      SELECT 'any' AS bucket, dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date, rk FROM (
-        SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
-          row_number() OVER (ORDER BY mcs150_mileage DESC, dot ASC) AS rk
-        FROM base
-      ) WHERE rk <= 100
-      UNION ALL
-      SELECT 'recent' AS bucket, dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date, rk FROM (
-        SELECT dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date,
-          row_number() OVER (ORDER BY mcs150_mileage DESC, dot ASC) AS rk
-        FROM base
-        WHERE yr BETWEEN ${lo} AND ${hi}
-      ) WHERE rk <= 100
-    )
-    SELECT bucket, dot, name, city, st, mcs150_mileage, mcs150_mileage_year, mcs150_date, rk
-    FROM picked
-    ORDER BY bucket, rk
-  `
-  try {
-    const res = await conn.query(sql)
-    const any: StreakBoardRow[] = []
-    const recent: StreakBoardRow[] = []
-    const rows = (res.toArray() as Array<Record<string, unknown>>)
-      .sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)) || Number(a.rk) - Number(b.rk))
-    const push = (bucket: StreakBoardRow[], row: Record<string, unknown>) => {
-      const dot = Number(row.dot || 0)
-      const city = String(row.city || '')
-      const st = String(row.st || '')
-      const loc = [city, st].filter(Boolean).join(', ')
-      const year = String(row.mcs150_mileage_year ?? '').trim()
-      const filed = String(row.mcs150_date ?? '').trim()
-      const day = /^\d{8}$/.test(filed) ? `${filed.slice(0, 4)}-${filed.slice(4, 6)}-${filed.slice(6, 8)}` : filed
-      const bits = [`USDOT ${dot}`]
-      if (loc) bits.push(loc)
-      bits.push(`year ${year || 'blank'}`)
-      if (day) bits.push(`MCS-150 ${day}`)
-      bucket.push({
-        rank: bucket.length + 1,
-        dot,
-        name: String(row.name || '(NAME NOT ON FILE)'),
-        subtext: bits.join(' · '),
-        value: Number(row.mcs150_mileage || 0),
-        metricLabel: 'Reported miles',
-        st
-      })
-    }
-    for (const row of rows) push(String(row.bucket) === 'recent' ? recent : any, row)
-    return { recent, any }
-  } catch (err) {
-    console.warn('Could not rank reported miles:', err)
-    return null
-  }
-}
-
 /** Longest consecutive runs in the inspection history file, top 100 of each kind.
  *  Clean: viol, oos, driver OOS, and vehicle OOS are all present and all zero.
  *  Violation run: viol is present and greater than zero.
@@ -1816,6 +1728,8 @@ export interface MeanFilePointPlace {
   place: number
   carriers: number
   points: number
+  /** How many carriers share this place. 1 when the place is unique. */
+  tied: number
 }
 
 /** Places 1–1000 by AVG. Same order as getMeanFilePointsBoard: highest average, then USDOT. */
@@ -1830,7 +1744,7 @@ export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPl
       const dot = Number(row.dot)
       const place = Number(row.place)
       if (!dot || !place) continue
-      rows.set(dot, { place, carriers: Number(stats.file_points.carriers || 0), points: Number(row.points || 0) })
+      rows.set(dot, { place, carriers: Number(stats.file_points.carriers || 0), points: Number(row.points || 0), tied: Number(row.tied || 1) })
     }
     return rows
   }
@@ -1854,21 +1768,22 @@ export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPl
       ), ranked AS (
         SELECT dot,
           round((vp + dp) / 2, 1) AS points,
-          row_number() OVER (ORDER BY round((vp + dp) / 2, 1) DESC, dot ASC) AS place,
+          rank() OVER (ORDER BY round((vp + dp) / 2, 1) DESC) AS place,
+          count(*) OVER (PARTITION BY round((vp + dp) / 2, 1)) AS tied,
           count(*) OVER () AS carriers
         FROM scored
         WHERE vp IS NOT NULL AND dp IS NOT NULL
       )
-      SELECT dot, points, place::INTEGER AS place, carriers::INTEGER AS carriers
+      SELECT dot, points, place::INTEGER AS place, tied::INTEGER AS tied, carriers::INTEGER AS carriers
       FROM ranked
       WHERE place <= 1000
     `)
     const rows = new Map<number, MeanFilePointPlace>()
-    for (const row of res.toArray() as Array<{ dot?: number; points?: number; place?: number; carriers?: number }>) {
+    for (const row of res.toArray() as Array<{ dot?: number; points?: number; place?: number; tied?: number; carriers?: number }>) {
       const dot = Number(row.dot)
       const place = Number(row.place)
       if (!dot || !place) continue
-      rows.set(dot, { place, carriers: Number(row.carriers || 0), points: Number(row.points || 0) })
+      rows.set(dot, { place, carriers: Number(row.carriers || 0), points: Number(row.points || 0), tied: Number(row.tied || 1) })
     }
     meanFilePointTopCache = { url: safetyUrl, rows }
     return rows

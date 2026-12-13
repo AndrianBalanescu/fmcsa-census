@@ -20,6 +20,12 @@ Contact columns (name, DBA, street, city, state, ZIP, phone, email, officers) we
 
 The Actions ingest workflow stays manual. The VM timer is the publisher; do not enable a schedule while the VM owns publication.
 
+The `data-latest` release is incomplete (14 assets, written 2026-11-30) and is the only documented recovery path if the VM is lost. The workflow lists and the fallback check were aligned on 2026-12-12, but nothing heals until one manual `ingest.yml` run succeeds. Pages no longer reads the release: an input-free dispatch resolves the constant R2 pointer `data/generation.json`.
+
+## R2 retention
+
+Generations are never deleted. The bucket held 29.56 GB across 48 generations on 2026-12-12 and grows with every publication. Decide a retention window before it becomes a cost.
+
 ## Old R2 prefix
 
 `data.ohmycarrier.com/data/` still serves the 2026-10-28 `meta.json`. The site selector points at `generations/`. The status page says so. The old objects are still on R2.
