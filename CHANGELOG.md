@@ -2,6 +2,9 @@
 
 ## 2026-12-16
 
+- `truck_analytics.py` retries a transient Socrata failure five times. If the retries fail and `truck_analytics.json` is already a finished aggregate, that file stays and publication continues. A missing file, or a group total that does not reconcile, still stops the run.
+- `/status` reads `rowsUpdatedAt` from `meta.json` on every input. Inspections and crashes are labeled as a `change_date` merge; the other eight inputs are the whole file. The VIN index no longer says it carries the inspection reference. `carrier_signals`, `category_pool`, `snapshot_stats`, and `inactive_contacts` have labels. The page no longer states a hardcoded dataset date.
+
 - The MC audit no longer treats a second census row with an MX or blank prefix as a leaked MC number. The published number has to match an MC or FF docket on that USDOT. On 2026-12-16 that check stopped the upload after the files were built. The five flagged USDOTs each have an MC docket equal to the published number.
 - Generation `20261216T230154Z-d9355bffd028` was published at 2026-12-16T23:03:54Z. Both public generation pointers name it. The re-read checked 138 files and the seven PAR1 ranges. The five-minute timer is active again. The 23:36 UTC tick found no source change.
 - A rebuild leaves roadside, the VIN index, trailers, the category pool, inspection history, shippers, insurance, inactive census, violations, and authority history in place when that input file did not change. `carriers_details`, `safety.parquet`, and `changes.parquet` are still rewritten. The 22:13 UTC rebuild did that, then `truck_analytics.py` stopped the run with HTTP 503. The upload used the analytics file already on disk.

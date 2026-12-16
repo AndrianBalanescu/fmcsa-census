@@ -30,20 +30,24 @@ interface SourceInput {
   id: string
   name: string
   use: string
+  download: string
 }
 
 // The CSVs ingest/pipeline.py downloads. URLs match SOURCE_IDS and the CSV map there.
+const WHOLE_FILE = 'Download: the whole file.'
+const CHANGE_DATE = 'Download: once a CSV is on disk, rows with change_date at or after the newest stored value, merged by id. A row that leaves the federal extract stays until a full download.'
+
 const INPUTS: SourceInput[] = [
-  { key: 'census', id: 'az4n-8mr2', name: 'Carrier census', use: 'Registration, contacts, fleet, and profile fields. Status I rows are a separate file.' },
-  { key: 'carrier_awh', id: '6eyk-hxee', name: 'Authority and insurance snapshot', use: 'Selected authority and insurance fields, joined by USDOT.' },
-  { key: 'insurance', id: 'c5y8-a4uz', name: 'Motus insurance filings', use: 'Every form row. broker_bonds.parquet keeps BMC-84/85.' },
-  { key: 'inspections', id: 'fx4q-ay7w', name: 'Safety inspections', use: 'Roadside inspection events used for history, shipper text, and safety counts.' },
-  { key: 'crashes', id: 'aayw-vxb3', name: 'Reported crashes', use: 'Crash summaries and change events.' },
-  { key: 'oos_orders', id: 'p2mt-9ige', name: 'Out-of-service orders', use: 'OOS orders. The open order is the row with no rescind date on this snapshot. STATUS is not the order status.' },
-  { key: 'revocations', id: 'wb4f-neki', name: 'Authority suspensions', use: 'Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.' },
-  { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.' },
-  { key: 'violations', id: '8mt8-2mdr', name: 'FMCSR citations', use: 'One row per citation: code, section text, date, and out-of-service flag.' },
-  { key: 'authority_history', id: '9mw4-x3tu', name: 'Authority history', use: 'Served date, action, and disposition for one USDOT. The card shows the newest 40.' }
+  { key: 'census', id: 'az4n-8mr2', name: 'Carrier census', use: 'Registration, contacts, fleet, and profile fields. Status I rows are a separate file.', download: WHOLE_FILE },
+  { key: 'carrier_awh', id: '6eyk-hxee', name: 'Authority and insurance snapshot', use: 'Selected authority and insurance fields, joined by USDOT.', download: WHOLE_FILE },
+  { key: 'insurance', id: 'c5y8-a4uz', name: 'Motus insurance filings', use: 'Every form row. broker_bonds.parquet keeps BMC-84/85.', download: WHOLE_FILE },
+  { key: 'inspections', id: 'fx4q-ay7w', name: 'Safety inspections', use: 'Roadside inspection events used for history, shipper text, and safety counts.', download: CHANGE_DATE },
+  { key: 'crashes', id: 'aayw-vxb3', name: 'Reported crashes', use: 'Crash summaries and change events.', download: CHANGE_DATE },
+  { key: 'oos_orders', id: 'p2mt-9ige', name: 'Out-of-service orders', use: 'OOS orders. The open order is the row with no rescind date on this snapshot. STATUS is not the order status.', download: WHOLE_FILE },
+  { key: 'revocations', id: 'wb4f-neki', name: 'Authority suspensions', use: 'Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.', download: WHOLE_FILE },
+  { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.', download: WHOLE_FILE },
+  { key: 'violations', id: '8mt8-2mdr', name: 'FMCSR citations', use: 'One row per citation: code, section text, date, and out-of-service flag.', download: WHOLE_FILE },
+  { key: 'authority_history', id: '9mw4-x3tu', name: 'Authority history', use: 'Served date, action, and disposition for one USDOT. The card shows the newest 40.', download: WHOLE_FILE }
 ]
 
 const OUTPUTS: Record<string, { label: string; desc: string }> = {
@@ -73,7 +77,7 @@ const OUTPUTS: Record<string, { label: string; desc: string }> = {
   },
   vin_plate_index: {
     label: 'VIN and plate index',
-    desc: 'Normalized VIN or plate, USDOT, and the inspection reference from roadside unit rows.'
+    desc: 'Normalized VIN, plate, USDOT, and plate state. Report number and the inspection date are on the roadside unit file.'
   },
   violations: {
     label: 'Citation rows',
@@ -102,6 +106,22 @@ const OUTPUTS: Record<string, { label: string; desc: string }> = {
   violation_codes: {
     label: 'Citation code census',
     desc: 'How many citation rows and carriers each violation code has in this generation.'
+  },
+  inactive_contacts: {
+    label: 'Inactive contacts',
+    desc: 'Status I identity rows whose phone, email, or address key also appears on an active registration.'
+  },
+  carrier_signals: {
+    label: 'Desk signals',
+    desc: 'One row per USDOT: file points, place, roadside category-stop counts, distinct 17-character VINs, and the four longest inspection runs.'
+  },
+  category_pool: {
+    label: 'Category pool',
+    desc: 'National stop counts for the six category-gap cells. The desk reads this instead of scanning every roadside row.'
+  },
+  snapshot_stats: {
+    label: 'Snapshot scalars',
+    desc: 'Pooled out-of-service rates, the AVG boards, the four run boards, and the roadside date window for this generation.'
   }
 }
 
@@ -203,7 +223,7 @@ useHead({
         <p>
           Counts and hashes below are read from this publication’s <code>meta.json</code> and <code>change-feed-meta.json</code>.
           The page does not call FMCSA. A <code>rowsUpdatedAt</code> change means the publisher replaced the file; it is not a list of edited rows.
-          <code>data.ohmycarrier.com/data/</code> is an older copy, dataset_version 2026-10-28. This page reads the generation named in <code>generation.json</code>.
+          This page reads the generation named in <code>generation.json</code>.
         </p>
       </div>
       <button type="button" :disabled="loading" @click="fetchStatus()">
@@ -235,7 +255,7 @@ useHead({
     <section class="status-block">
       <header>
         <h2>Federal inputs</h2>
-        <p>Ten public datasets. The link is the dataset page. The five-minute check reads that dataset’s current metadata and, when <code>rowsUpdatedAt</code> changes, downloads the current source through the paginated SODA API. The source is not a file we pin.</p>
+        <p>Ten public datasets. The link is the dataset page. The five-minute check reads that dataset’s current metadata and, when <code>rowsUpdatedAt</code> changes, downloads the current source through the paginated SODA API. Inspections and crashes then merge by <code>change_date</code>. The other eight downloads are the whole file. The source is not a file we pin.</p>
       </header>
       <div class="source-grid">
         <article v-for="source in INPUTS" :key="source.key">
@@ -244,13 +264,14 @@ useHead({
             <code>{{ source.id }}</code>
           </div>
           <p>{{ source.use }}</p>
+          <p class="source-mode">{{ source.download }}</p>
           <dl>
             <div v-if="metaStamp(source.key)">
-              <!-- <dt>rowsUpdatedAt in meta.json</dt> -->
-              <!-- <dd>{{ metaStamp(source.key) }}</dd> -->
+              <dt>rowsUpdatedAt</dt>
+              <dd>{{ metaStamp(source.key) }}</dd>
             </div>
             <div v-if="feedStamp(source.key) && feedStamp(source.key) !== metaStamp(source.key)">
-              <dt>rowsUpdatedAt in change-feed-meta.json</dt>
+              <dt>rowsUpdatedAt when the CSV was saved</dt>
               <dd>{{ feedStamp(source.key) }}</dd>
             </div>
             <div v-if="!metaStamp(source.key) && !feedStamp(source.key)">
@@ -354,6 +375,7 @@ useHead({
 .source-title h3, .output-title strong { margin: 0; font-size: 14px; }
 .source-title code { font-size: 11px; font-weight: 700; color: #007c38; background: #e7f6f2; border-radius: 999px; padding: 1px 7px; }
 .source-grid p, .live-source p, .output-title p { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: #3d5562; }
+.source-mode { color: #526777; }
 .source-grid dl { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; }
 .source-grid dt { font-size: 10px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
 .source-grid dd { margin: 1px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 650; }

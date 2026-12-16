@@ -10,6 +10,8 @@ Counts are source rows, not unique vehicles or an exposure-adjusted safety rate.
 import argparse
 import json
 import os
+import time
+import urllib.error
 import urllib.request
 import urllib.parse
 from datetime import datetime, timezone
@@ -74,10 +76,64 @@ YEAR_MAP = {
     '1': 2001, 'Y': 2000, 'X': 1999, 'V': 1997
 }
 
+_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+
+
 def fetch_socrata(url: str):
-    req = urllib.request.Request(url, headers={'User-Agent': 'OhMyCarrier/1.0 (+https://ohmycarrier.com/about)'})
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        return json.load(resp)
+    """GET one analytics JSON body. Transient HTTP and connection failures retry the same URL."""
+    last_error = None
+    max_retries = 5
+    for attempt in range(1, max_retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'OhMyCarrier/1.0 (+https://ohmycarrier.com/about)'})
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if error.code not in _RETRYABLE_STATUS or attempt >= max_retries:
+                raise
+            delay = min(120, 5 * (2 ** (attempt - 1)))
+            retry_after = error.headers.get('Retry-After') if error.headers else None
+            if retry_after and str(retry_after).strip().isdigit():
+                delay = min(300, int(str(retry_after).strip()))
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
+            last_error = error
+            if attempt >= max_retries:
+                raise
+            delay = min(120, 5 * (2 ** (attempt - 1)))
+        print(
+            f'  [analytics] attempt {attempt}/{max_retries} failed '
+            f'({type(last_error).__name__}: {str(last_error)[:120]}); retrying in {delay}s',
+            flush=True,
+        )
+        time.sleep(delay)
+    raise RuntimeError(
+        f'Socrata analytics request exhausted retries: {type(last_error).__name__}: {str(last_error)[:200]}'
+    ) from last_error
+
+
+def _previous_aggregate(target: Path) -> bool:
+    """True when the file already on disk is a finished tractor aggregate."""
+    if not target.is_file() or target.stat().st_size < 64:
+        return False
+    try:
+        payload = json.loads(target.read_text(encoding='utf-8'))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    receipt = payload.get('source_receipt')
+    total = payload.get('total_tractor_inspections')
+    return isinstance(total, int) and total > 0 and isinstance(receipt, dict) and bool(receipt.get('after'))
+
+
+def _keep_previous(error: BaseException, target: Path) -> bool:
+    """A transport failure leaves the previous file. A bad aggregate still fails the run."""
+    if isinstance(error, urllib.error.HTTPError) and error.code not in _RETRYABLE_STATUS:
+        return False
+    if not isinstance(error, (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ConnectionError, OSError)):
+        return False
+    return _previous_aggregate(target)
 
 SOURCE_URL = "https://data.transportation.gov/resource/rbkj-cgst.json"
 METADATA_URL = "https://data.transportation.gov/api/views/rbkj-cgst.json"
@@ -135,6 +191,22 @@ def main():
     parser.add_argument('--output-dir', type=Path, default=WEB_PUBLIC_DATA_DIR,
                         help='Exact directory for truck_analytics.json')
     args = parser.parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    target = args.output_dir / 'truck_analytics.json'
+    try:
+        _export(args, target)
+    except Exception as error:
+        if _keep_previous(error, target):
+            print(
+                f'Kept {target}: Socrata request failed ({type(error).__name__}: {str(error)[:160]}). '
+                'The file on disk is the previous aggregate; generated_at and source_receipt were not rewritten.',
+                flush=True,
+            )
+            return
+        raise
+
+
+def _export(args, target: Path):
     before = _source_receipt()
     queries = {}
     totals, queries['totals'] = _aggregate()
@@ -216,8 +288,6 @@ def main():
         'vin_decoder_info': {'wmi_map': WMI_MAKE_MAP,
                              'vds_map': {k[3:]: v[1] for k, v in MODEL_CATALOG.items()},
                              'year_map': YEAR_MAP}}
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    target = args.output_dir / 'truck_analytics.json'
     temporary = target.with_suffix('.json.part')
     try:
         with temporary.open('w', encoding='utf-8') as handle:

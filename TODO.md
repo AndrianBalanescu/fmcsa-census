@@ -13,7 +13,7 @@ The first build of the day died in the MC audit before upload. Five USDOTs each 
 - When inspections or crashes `rowsUpdatedAt` moves, the log must show `change_date >=` and `merged N rows`. Census, orders, insurance, authority, roadside, and violations stay whole-file downloads. A row that leaves the federal extract stays until a full download. This path has not run yet.
 - On the VM, `python scripts/incremental_diff.py --old /opt/fmcsa-census/data/hold/inspections-20261211.csv --new /opt/fmcsa-census/data/raw/inspections.csv --kind inspections`. Keep the hold file. The previous crashes body was overwritten, so crashes have no pair to diff.
 - A later ledger rebuild should not drop a filing step because it aged past 30 days. Inspection and crash touch-rows still drop after 30 days. Months the old filter already dropped are not reconstructed.
-- `truck_analytics.py` still calls Socrata for the roadside aggregates. A 503 there stops publication even when the Parquets are already built. The file from 20:46 UTC was reused once. The next `changed=true` run calls Socrata again.
+- `truck_analytics.py` retries a transient Socrata failure and, if a finished `truck_analytics.json` is already on disk, leaves that file and exits 0. A missing file still stops the run. This keep-path has not been seen in a harvest log yet.
 - R2 still server-side copies an unchanged object into the new generation prefix. Point the receipt at the previous key only after `verify_public` and the browser can read that key. Until then a missing object under the new prefix is a 404.
 - The carrier row shows the latest 10 filing steps. The national feed opens on 24 hours and can query 90 days and 6 months. The lab row's "latest 10" caption is still an uncommitted edit on the Mac.
 
@@ -48,7 +48,3 @@ Generations are never deleted. The bucket held 29.56 GB across 48 generations on
 ## Old R2 prefix
 
 `data.ohmycarrier.com/data/` still serves the 2026-10-28 `meta.json`. The site selector points at `generations/`. The old objects are still on R2.
-
-## Status page
-
-`web/app/pages/status.vue` hardcodes that `data.ohmycarrier.com/data/` is dataset_version 2026-10-28. Read both generation pointers instead. `rowsUpdatedAt` from `meta.json` is commented out, and the feed stamp renders only when it differs from the meta stamp, so a matching stamp shows nothing. The VIN index blurb still says the file carries the inspection reference. `carrier_signals`, `category_pool`, and `snapshot_stats` have no label in the output list. The page should say which inputs are a whole file and which are `change_date`.
