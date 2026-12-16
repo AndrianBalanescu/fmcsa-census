@@ -374,7 +374,7 @@ function getCategoryCount(catValue: string): number {
           No changes recorded in {{ windowLabel(windowDays) }}
         </h3>
         <p class="text-xs text-slate-500 leading-relaxed">
-          No status, authority, insurance, fleet, safety-rating, or MCS-150 diff in this window. Inspections and crashes are on the carrier row. Widen the window to see older filing steps still retained (30 days).
+          No status, authority, insurance, fleet, safety-rating, or MCS-150 diff in this window. Inspections and crashes are on the carrier row. Filing steps stay in the file. Widen the window to read older ones.
         </p>
       </div>
       <div class="flex items-center justify-center gap-2 pt-1">

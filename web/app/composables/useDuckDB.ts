@@ -3558,7 +3558,7 @@ export interface FleetStepLeader {
   observed_at: string | null
 }
 
-/** Largest positive MCS-150 steps still in the 30-day ledger. Latest step per USDOT per field. */
+/** Largest positive MCS-150 steps in the last 180 days of the ledger. Latest step per USDOT per field. */
 export async function getFleetStepLeaders(limit = 8): Promise<{ trucks: FleetStepLeader[]; cdl: FleetStepLeader[]; fleetEvents: number }> {
   return withDatasetCacheFallback(async () => {
     const { db, conn } = await getDuckDB()
@@ -3578,6 +3578,7 @@ export async function getFleetStepLeaders(limit = 8): Promise<{ trucks: FleetSte
         WHERE ch.change_type IN ('power_units_changed', 'cdl_drivers_changed')
           AND try_cast(ch.old_value AS INTEGER) IS NOT NULL
           AND try_cast(ch.new_value AS INTEGER) IS NOT NULL
+          AND epoch(coalesce(ch.source_updated_at, ch.first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - 180 * 86400 FROM '${changesUrl}')
       ),
       latest AS (
         SELECT *, row_number() OVER (
@@ -3596,6 +3597,7 @@ export async function getFleetStepLeaders(limit = 8): Promise<{ trucks: FleetSte
     const fleetEvents = Number((await conn.query(`
       SELECT count(*) AS n FROM '${changesUrl}'
       WHERE change_type IN ('power_units_changed', 'cdl_drivers_changed')
+        AND epoch(coalesce(source_updated_at, first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - 180 * 86400 FROM '${changesUrl}')
     `)).toArray()[0].n)
     const result = await conn.query(sql)
     const trucks: FleetStepLeader[] = []

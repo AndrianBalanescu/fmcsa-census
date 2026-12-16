@@ -92,6 +92,8 @@ export const CHANGE_WINDOWS = [
   { label: '3 days', days: 3 },
   { label: '7 days', days: 7 },
   { label: '30 days', days: 30 },
+  { label: '90 days', days: 90 },
+  { label: '6 months', days: 180 },
   { label: 'All retained', days: null }
 ] as const
 

@@ -124,7 +124,7 @@ function stepText(row: CarrierChange | null): string {
 
 function stepTitle(row: CarrierChange | null): string {
   if (!row) return ''
-  return `${row.title}: ${filingWas(row.old_value)} → ${filingWas(row.new_value)}. Observed ${filingDate(row.first_observed_at || '') || (row.first_observed_at || '').slice(0, 10) || '—'}. One census snapshot step, retained 30 days.`
+  return `${row.title}: ${filingWas(row.old_value)} → ${filingWas(row.new_value)}. Observed ${filingDate(row.first_observed_at || '') || (row.first_observed_at || '').slice(0, 10) || '—'}. One census snapshot step.`
 }
 
 const groups = computed(() => {
@@ -219,7 +219,7 @@ async function loadSideFiles(dot: number) {
   insuranceRows.value = []
   insuranceState.value = 'idle'
   insuranceError.value = ''
-  void getCarrierChanges({ dot, windowDays: null, limit: 12 })
+  void getCarrierChanges({ dot, windowDays: null, limit: 10 })
     .then(rows => { if (props.carrier.dot === dot) diffs.value = rows })
     .catch(() => { if (props.carrier.dot === dot) diffs.value = [] })
   try {

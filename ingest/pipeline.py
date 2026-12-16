@@ -993,7 +993,13 @@ def _supplementary_schema_stale(con, out_dir):
 
 
 def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_snapshot, snapshot_path, out_parquet, previous_versions=None):
-    """Build a 30-day event feed and field-level carrier snapshot diffs."""
+    """Build the change ledger.
+
+    Filing rows are the diff of two census and authority snapshots. They stay
+    in the file with no age cap. Inspection and crash rows are source records
+    whose CHANGE_DATE falls in the last 30 days, with no previous value, and
+    those rows still leave the file after 30 days.
+    """
     observed = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00")
     cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y%m%d")
     parts = []
@@ -1120,13 +1126,15 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
     con.execute(f"""COPY (WITH combined AS ({' UNION ALL '.join(parts)} {existing}),ranked AS (
       SELECT *,min(first_observed_at) OVER(PARTITION BY change_id) first_seen,
         row_number() OVER(PARTITION BY change_id ORDER BY source_updated_at DESC NULLS LAST,first_observed_at ASC) rn
-      FROM combined WHERE coalesce(source_updated_at,first_observed_at)>=current_timestamp-INTERVAL 30 DAY)
+      FROM combined
+      WHERE source_updated_at IS NULL
+         OR coalesce(source_updated_at, first_observed_at) >= current_timestamp - INTERVAL 30 DAY)
       SELECT change_id,dot,st,category,change_type,title,description,source_updated_at,event_date,old_value,new_value,first_seen first_observed_at,source_dataset
       FROM ranked WHERE rn=1
       ORDER BY change_id, source_dataset) TO '{_sql_string(out_parquet+'.part')}' (FORMAT PARQUET,COMPRESSION ZSTD)""")
     os.replace(out_parquet+'.part',out_parquet)
     count=con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]
-    print(f"  done: {count:,} changes in rolling 30-day feed")
+    print(f"  done: {count:,} changes (filing steps kept; inspection and crash touches roll for 30 days)")
 
 # Compared when both snapshots have the column. Contact fields start on the
 # second run after the snapshot gains them, so the first new snapshot is a

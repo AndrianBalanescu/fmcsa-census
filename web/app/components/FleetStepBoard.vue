@@ -52,7 +52,7 @@ function searchHref(rows: FleetStepLeader[]): string {
   <section class="fleet-board" aria-label="Largest filed fleet increases">
     <header class="fleet-board-head">
       <div>
-        <p class="fleet-kicker">Census snapshot diff · retained 30 days</p>
+        <p class="fleet-kicker">Census snapshot diff · last 6 months</p>
         <h2>Largest filed increases</h2>
       </div>
       <p class="fleet-note">

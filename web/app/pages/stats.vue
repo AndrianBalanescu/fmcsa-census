@@ -773,7 +773,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
         >
           <History :size="15" aria-hidden="true" />
           <span class="tab-copy"><span class="tab-full">Filing changes</span><span class="tab-short">Changes</span></span>
-          <span class="tab-badge">30 days</span>
+          <span class="tab-badge">24 hours</span>
         </button>
       </nav>
 

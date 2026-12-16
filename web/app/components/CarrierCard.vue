@@ -176,7 +176,7 @@ const emit = defineEmits<{
           type="button"
           @click="emit('open-changes')"
           class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition cursor-pointer"
-          title="View 30-day FMCSA snapshot changes for this carrier"
+          title="View FMCSA snapshot changes for this carrier"
         >
           <History class="w-3.5 h-3.5 text-emerald-600" />
           <span>Changes</span>
