@@ -35,9 +35,9 @@ The links below identify Socrata datasets, not fixed daily snapshots. Rows and m
 | `inspections_history.parquet` | `build_inspection_supplementary` | Selected inspection history fields |
 | `carrier_shippers.parquet` | `build_inspection_supplementary` | Counts and latest dates of shipper-text observations |
 | `broker_bonds.parquet` | `build_broker_bonds` | BMC-84/85 policy records and effective dates |
-| `vin_plate_index.parquet` | `build_vin_plate_index` | Normalized VIN/plate, DOT and inspection references |
+| `vin_plate_index.parquet` | `build_vin_plate_index` | Normalized VIN, plate, DOT, and plate state. One row per source stop. Report number and date are on `roadside_units.parquet`. |
 
-`inactive_contacts.parquet` is written beside those seven when `census_raw.csv` is present. It keeps status I identity rows whose phone, email, or address key also appears on an active registration. The Hostinger harvest copies it when the file is there. It is not one of the seven required downloads. A browser asks for it only after the local setting for inactive filings is on and a shared key is opened.
+`inactive_contacts.parquet` is written beside those seven when `census_raw.csv` is present. It keeps status I identity rows whose phone, email, or address key also appears on an active registration. The harvest copies it when the file is there, and `write_dataset_meta` records its sha256 and byte size. It is not one of the seven required downloads. A browser asks for it only after the local setting for inactive filings is on and a shared key is opened.
 
 Companion Parquets are written in the same harvest and copied to R2 when the file is there. A browser range-reads one USDOT. They are not part of the seven-file offline download.
 
@@ -48,8 +48,8 @@ Companion Parquets are written in the same harvest and copied to R2 when the fil
 | `authority_history.parquet` | New download, `9mw4-x3tu` | Newest 40 served dates for one USDOT |
 | `roadside_units.parquet` | The roadside CSV already downloaded for the VIN index | Make, VIN, plate, trailer, and stop counts, newest 5,000 in the last three calendar years |
 
-Both `vin_plate_index.parquet` and `roadside_units.parquet` are written with a total row order, so the same source CSV produces the same bytes and the published SHA-256 can be reproduced. `vin_plate_index` orders by every selected column. `roadside_units` keeps `dot, ymd DESC, report_number, vin` first because a browser range-reads those, then adds the remaining selected columns, and writes on one thread: measured 2026-12-12 on the unchanged roadside CSV, the parallel Parquet writer reordered rows that were already sorted, so four threads produced a different file on every run. One thread costs about 19 s on 5.8M rows.
-| `category_pool.json` | Built with that file | National stop counts for the six category-gap cells. The desk reads this instead of scanning the roadside parquet for the pool. |
+Both `vin_plate_index.parquet` and `roadside_units.parquet` are written with a total row order, so the same source CSV produces the same bytes and the published SHA-256 can be reproduced. `vin_plate_index` writes `vin_norm`, `plate_norm`, `dot`, and `lic_state`, and orders by those plus the source report number, report state, and inspection date, on one thread. `roadside_units` keeps `dot, ymd DESC, report_number, vin` first because a browser range-reads those, then adds the remaining selected columns, and writes on one thread: measured 2026-12-12 on the unchanged roadside CSV, the parallel Parquet writer reordered rows that were already sorted, so four threads produced a different file on every run. One thread costs about 19 s on 5.8M rows.
+| `category_pool.json` | Built with that file | National stop counts for the six category-gap cells. The harvest copies it when the file is there, and `meta.json` hashes it. The desk reads this instead of scanning the roadside parquet for the pool. Generation `20261213T045154Z-dfc8858f1460` does not have it (HTTP 404); the desk on that generation still scans. |
 | `insurance_filings.parquet` | The insurance CSV already downloaded | Every form row for one USDOT, newest 200 |
 | `inactive_census.parquet` | The census CSV already downloaded | One status I row when an exact DOT or MC is absent from the active and pending file |
 | `trailer_seen.parquet` | The roadside CSV already downloaded for the VIN index | One row per USDOT: distinct 17-character trailer VINs, and how many of those VINs also appear on another USDOT |

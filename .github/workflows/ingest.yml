@@ -72,6 +72,7 @@ jobs:
             cp "data/export/$file" web/public/data/
           done
           test -s data/export/stats/index.json
+          if [ -s data/export/category_pool.json ]; then cp data/export/category_pool.json web/public/data/; fi
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
 
       - name: Require every FMCSA generation output
@@ -87,6 +88,7 @@ jobs:
           set -euo pipefail
           mkdir -p web/public/data
           cp data/export/inspection_analytics.json data/export/meta.json data/export/change-feed-meta.json web/public/data/
+          if [ -s data/export/category_pool.json ]; then cp data/export/category_pool.json web/public/data/; fi
           cp data/export/*.parquet web/public/data/
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
 
@@ -439,6 +441,7 @@ jobs:
             data/export/market_snapshots.json
             data/export/carrier_signals.parquet
             data/export/snapshot_stats.json
+            data/export/category_pool.json
             data/export/source_versions.json
             data/export/change-feed-meta.json
             data/export/meta.json

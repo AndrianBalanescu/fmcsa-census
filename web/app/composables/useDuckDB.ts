@@ -10,6 +10,7 @@ import {
 import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
 import { FILE_POINTS_FLOOR, HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
 import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause } from './carrierSql'
+import { ddMonYyToDateSql, ddMonYyToYmd } from './federalDates'
 
 let db: DuckDB.AsyncDuckDB | null = null
 let conn: DuckDB.AsyncDuckDBConnection | null = null
@@ -1964,7 +1965,7 @@ function parquetSource(src: string): string {
 }
 
 const columnCache = new Map<string, Set<string>>()
-async function availableColumns(conn: any, url: string): Promise<Set<string>> {
+export async function availableColumns(conn: any, url: string): Promise<Set<string>> {
   const hit = columnCache.get(url)
   if (hit) return hit
   const fromClause = url.startsWith('omc_cache_') ? `'${url}'` : `'${url}'`
@@ -2089,6 +2090,15 @@ function sortNulls(sort?: SortSpec | null): string {
   return ''
 }
 
+/** Columns the list row and the opened record read from this one result.
+ *  On generation 20261213T045154Z-dfc8858f1460 the profile file has these 65
+ *  columns and no other, so the projection does not drop a column. Officers
+ *  and the shared-contact keys stay because the list row renders them. */
+function profileProjection(dcols: Set<string>): string {
+  const names = [...new Set(DETAIL_COLUMNS.map(([name]) => name))].filter(name => dcols.has(name))
+  return names.map(name => `c."${name}"`).join(', ')
+}
+
 function buildSafetyFilteredQuery(
   detailsSource: string,
   safetySource: string,
@@ -2120,6 +2130,7 @@ function buildSafetyFilteredQuery(
     : ''
   const poolJoin = isFilePoints ? 'CROSS JOIN pool' : ''
   const safetySelect = SAFETY_COLUMNS.map(([n]) => colExpr('s', scols, n)).join(', ')
+  const projected = profileProjection(dcols)
   const safetyAliased = SAFETY_COLUMNS.map(([n]) => `"${n}"`).join(', ')
   const detailJoined = DETAIL_COLUMNS.map(([n, a]) => colExpr('joined', dcols, n, a)).join(', ')
   let order = ''
@@ -2133,7 +2144,7 @@ function buildSafetyFilteredQuery(
   }
   return `
     WITH ${pool} matched AS (
-      SELECT *
+      SELECT ${projected}
       FROM ${detailsSource} c
       ${whereClause}
     ), joined_rows AS (
@@ -2216,7 +2227,7 @@ function buildOptimizedProfileQuery(
         100.0 * sum(driver_oos) FILTER (WHERE driver_insp > 0) / nullif(sum(driver_insp) FILTER (WHERE driver_insp > 0), 0) AS driver_rate
       FROM ${safetySource}
     ), matched AS (
-      SELECT * FROM ${detailsSource} c
+      SELECT ${profileProjection(dcols)} FROM ${detailsSource} c
       ${whereClause}
     ), joined AS (
       SELECT c.*, ${s}${withTotal ? ',\n        count(*) OVER () AS match_total' : ''},
@@ -2239,7 +2250,7 @@ function buildOptimizedProfileQuery(
     const safetyAliased = SAFETY_COLUMNS.map(([n]) => `"${n}"`).join(', ')
     return `
     WITH matched AS (
-      SELECT *
+      SELECT ${profileProjection(dcols)}
       FROM ${detailsSource} c
       ${whereClause}
     ), joined AS (
@@ -2262,7 +2273,7 @@ function buildOptimizedProfileQuery(
   if (withTotal) {
     return `
     WITH matched AS (
-      SELECT *, count(*) OVER () AS match_total
+      SELECT ${profileProjection(dcols)}, count(*) OVER () AS match_total
       FROM ${detailsSource} c
       ${whereClause}
     ), paged AS (
@@ -2284,7 +2295,7 @@ function buildOptimizedProfileQuery(
 
   return `
     WITH matched AS (
-      SELECT *
+      SELECT ${profileProjection(dcols)}
       FROM ${detailsSource} c
       ${whereClause}
     ), paged AS (
@@ -2614,11 +2625,15 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
   if (!idxUrl) return []
   const list = keys.map(v => `'${sqlLiteral(v)}'`).join(',')
   const source = sqlLiteral(idxUrl)
+  const idxCols = await availableColumns(conn, idxUrl)
+  const dateExpr = idxCols.has('insp_date')
+    ? `strftime(min(${ddMonYyToDateSql('insp_date')}), '%Y-%m-%d') AS first_date,
+        strftime(max(${ddMonYyToDateSql('insp_date')}), '%Y-%m-%d') AS last_date`
+    : `CAST(NULL AS VARCHAR) AS first_date, CAST(NULL AS VARCHAR) AS last_date`
   const res = await conn.query(`
     WITH hits AS (
       SELECT vin_norm, dot, count(*)::INTEGER AS n,
-        strftime(min(try_strptime(upper(insp_date), '%d-%b-%y')), '%Y-%m-%d') AS first_date,
-        strftime(max(try_strptime(upper(insp_date), '%d-%b-%y')), '%Y-%m-%d') AS last_date
+        ${dateExpr}
       FROM '${source}'
       WHERE vin_norm IN (${list}) AND dot IS NOT NULL AND dot <> ${cleanDot}
       GROUP BY vin_norm, dot
@@ -2632,6 +2647,40 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
     LIMIT 40
   `)
   const raw = res.toArray() as Array<Record<string, unknown>>
+  if (!idxCols.has('insp_date') && raw.length) {
+    const roadUrl = await resolveDataSource(db, 'roadside_units.parquet').catch(() => null)
+    if (roadUrl) {
+      const roadCols = await availableColumns(conn, roadUrl)
+      if (roadCols.has('ymd') && roadCols.has('vin')) {
+        const dotsForDates = [...new Set(raw.map(row => Number(row.dot)).filter(n => Number.isSafeInteger(n) && n > 0))]
+        if (dotsForDates.length) {
+          const dated = await conn.query(`
+            SELECT upper(regexp_replace(vin, '\\s', '', 'g')) AS vin_norm, dot,
+              strftime(try_strptime(printf('%08d', min(ymd)), '%Y%m%d'), '%Y-%m-%d') AS first_date,
+              strftime(try_strptime(printf('%08d', max(ymd)), '%Y%m%d'), '%Y-%m-%d') AS last_date
+            FROM '${sqlLiteral(roadUrl)}'
+            WHERE dot IN (${dotsForDates.join(',')})
+              AND upper(regexp_replace(vin, '\\s', '', 'g')) IN (${list})
+              AND ymd IS NOT NULL
+            GROUP BY 1, 2
+          `)
+          const dates = new Map<string, { first: string; last: string }>()
+          for (const row of dated.toArray() as Array<Record<string, unknown>>) {
+            dates.set(`${row.vin_norm}|${row.dot}`, {
+              first: String(row.first_date || ''),
+              last: String(row.last_date || '')
+            })
+          }
+          for (const row of raw) {
+            const span = dates.get(`${row.vin_norm}|${row.dot}`)
+            if (!span) continue
+            row.first_date = span.first
+            row.last_date = span.last
+          }
+        }
+      }
+    }
+  }
   const dots = [...new Set(raw.map(r => Number(r.dot)).filter(n => Number.isSafeInteger(n) && n > 0))]
   const names = new Map<number, string>()
   if (dots.length) {
@@ -2729,24 +2778,14 @@ export function inspectionSearchHits(query: string): InspectionSearchHit[] {
   return inspectionHitCache.get(compact) ?? []
 }
 
-const INSPECTION_MONTHS: Record<string, string> = {
-  JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
-  JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
-}
-
-/** fx4q dates are YYYYMMDD; the unit index stores DD-MON-YY or a date cast. */
+/** fx4q dates are YYYYMMDD; the unit index stores DD-MON-YY. A two-digit year is 20xx. */
 function inspectionDateToYmd(raw: string): number {
   const s = raw.trim().toUpperCase()
   const digits = /^(\d{4})(\d{2})(\d{2})$/.exec(s)
   if (digits) return Number(digits[1]! + digits[2]! + digits[3]!)
   const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
   if (iso) return Number(iso[1]! + iso[2]! + iso[3]!)
-  const mon = /^(\d{2})-([A-Z]{3})-(\d{2})$/.exec(s)
-  const month = mon ? INSPECTION_MONTHS[mon[2]!] : undefined
-  if (!mon || !month) return 0
-  const yy = Number(mon[3])
-  const year = yy >= 70 ? 1900 + yy : 2000 + yy
-  return year * 10000 + Number(month) * 100 + Number(mon[1])
+  return ddMonYyToYmd(s)
 }
 
 function rememberInspectionHits(query: string, hits: InspectionSearchHit[]) {
@@ -2827,6 +2866,28 @@ async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'
     }
   } catch (err) {
     console.warn('Could not read report numbers from inspection history:', err)
+  }
+  if (hits.length) return hits
+  try {
+    const roadUrl = await resolveDataSource(db, 'roadside_units.parquet').catch(() => null)
+    if (roadUrl) {
+      const roadCols = await availableColumns(conn, roadUrl)
+      if (roadCols.has('report_number')) {
+        const source = sqlLiteral(roadUrl)
+        const res = await conn.query(`
+          SELECT DISTINCT dot, upper(trim(CAST(report_state AS VARCHAR))) AS report_state,
+            CAST(insp_date AS VARCHAR) AS insp_date,
+            upper(trim(CAST(report_number AS VARCHAR))) AS report_number
+          FROM '${source}'
+          WHERE upper(trim(report_number)) = '${key}' AND dot IS NOT NULL
+        `)
+        for (const row of res.toArray() as Array<{ dot?: unknown; report_state?: unknown; insp_date?: unknown; report_number?: unknown }>) {
+          push(row.dot, row.insp_date, row.report_state, row.report_number)
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Could not read report numbers from roadside units:', err)
   }
   if (hits.length) return hits
   try {
@@ -3401,7 +3462,7 @@ export async function countMatchingCarriers(query: string, filters: SearchFilter
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   const sql = safety.length
-    ? `WITH census AS (SELECT * FROM '${detailsUrl}' ${where})
+    ? `WITH census AS (SELECT dot FROM '${detailsUrl}' ${where})
        SELECT count(*)::INTEGER AS n FROM census c
        LEFT JOIN '${safetyUrl}' s ON c.dot = s.dot_number
        WHERE ${safety.join(' AND ')}`
@@ -4038,9 +4099,9 @@ async function getSharedCarrierGroupInner(
 
   const querySql = `
     WITH ranked AS (
-      SELECT *,
+      SELECT ${profileProjection(dcols)},
         ROW_NUMBER() OVER (PARTITION BY dot ORDER BY power_units DESC, drivers DESC, dot ASC) AS rn
-      FROM ${detailsSource}
+      FROM ${detailsSource} c
       WHERE ${colName} = '${escapedKey}' AND status = 'A'
     ),
     canonical AS (

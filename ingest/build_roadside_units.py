@@ -20,16 +20,12 @@ def _sql_string(value: str) -> str:
 
 
 def _federal_ymd(column: str) -> str:
-    col = f"upper(trim({column}))"
-    month = f"substr({col}, 4, 3)"
-    return f"""CASE WHEN regexp_matches({col}, '^[0-9]{{2}}-[A-Z]{{3}}-[0-9]{{2}}$')
-        THEN try_cast('20' || substr({col}, 8, 2) || CASE {month}
-            WHEN 'JAN' THEN '01' WHEN 'FEB' THEN '02' WHEN 'MAR' THEN '03'
-            WHEN 'APR' THEN '04' WHEN 'MAY' THEN '05' WHEN 'JUN' THEN '06'
-            WHEN 'JUL' THEN '07' WHEN 'AUG' THEN '08' WHEN 'SEP' THEN '09'
-            WHEN 'OCT' THEN '10' WHEN 'NOV' THEN '11' WHEN 'DEC' THEN '12'
-            ELSE NULL END || substr({col}, 1, 2) AS INTEGER)
-        ELSE NULL END"""
+    """DD-MON-YY text to YYYYMMDD. The year is 20xx. See ingest/federal_dates.py."""
+    try:
+        from ingest.federal_dates import federal_ymd_sql
+    except ImportError:
+        from federal_dates import federal_ymd_sql
+    return federal_ymd_sql(column)
 
 
 def build(csv_path: str, out_parquet: str, con=None) -> None:
@@ -87,7 +83,7 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
                      unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol,
                      unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol,
                      vh_maint_viol, hm_viol
-        ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)""")
+        ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19, ROW_GROUP_SIZE 32768)""")
         finally:
             con.execute(f"SET threads={previous_threads}")
         rows = con.execute(f"SELECT count(*) FROM read_parquet('{part}')").fetchone()[0]

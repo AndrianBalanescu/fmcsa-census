@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-16
+
+- The finished census CSV is counted by streaming it. The previous count loaded the whole file, and the harvest unit (`MemoryMax` 8GB, no swap) was OOM-killed at the last page. The build connection uses DuckDB `memory_limit` 6GB and spills to `data/duckdb-tmp`.
+- A missing `category_pool.json` rebuilds `roadside_units` even when the parquet is newer than the CSV. An explicit rebuild always rewrites that file.
+
+- ZSTD level 19 is now the writer for `inspections_history`, `roadside_units`, `inactive_census`, `violations`, and `vin_plate_index`. Rewrites of generation `20261213T045154Z-dfc8858f1460`, one thread, same row-group size as the writer (`32768`, VIN index left at the DuckDB default): history 193,595,811 → 161,035,463 bytes in 118 s; roadside 144,896,135 → 118,679,440 in 94 s; inactive census 136,963,880 → 116,108,575 in 84 s; violations 63,951,650 → 54,779,805 in 29 s; VIN index 84,702,702 → 68,468,317 in 63 s. Level 9 saved about half of that and was not kept. `carrier_shippers`, `authority_history`, and `insurance_filings` stay at the default level; they were not in this measurement.
+- `vin_plate_index` keeps `vin_norm`, `plate_norm`, `dot`, and `lic_state`. One source row is still one row. Report number and the inspection date are read from `roadside_units` (an older index that still has those columns still answers). The VIN date window in the tip comes from the published stats, or from `insp_date` on an older index.
+- Search reads the list columns by name. On that same generation the profile file is exactly those 65 columns, so the projection does not drop a column and does not shrink the transfer.
+- `category_pool.json` is copied with the harvest and hashed in `meta.json` when the roadside build wrote it. Generation `20261213T045154Z-dfc8858f1460` does not contain it, so that generation still scans `roadside_units.parquet` for the national pool.
+- `inactive_contacts.parquet` is in the manifest companion list, so the next meta write records its sha256. The file was already published.
+- `audit_health.py` checks all seven required Parquets, including `vin_plate_index`, and fails when a required file or a manifest-named file is missing. The summary no longer says it checked density.
+- A `DD-MON-YY` year is 20xx in the producer, the VIN window, the tractor weeks, and the inspection-id date parser. DuckDB `%y` is not that rule.
+
 ## 2026-12-12
 
 - `roadside_units.parquet` and `vin_plate_index.parquet` are written with a total row order, and the roadside COPY runs on one thread. Measured on the unchanged roadside CSV: four threads wrote a different file on every run, one thread is byte-identical. 284 MB of every generation changed for no reason.

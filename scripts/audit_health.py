@@ -63,6 +63,41 @@ def require_webkey() -> str:
         )
     return FMCSA_WEBKEY
 
+def _manifest_artifact(key):
+    """A manifest key is the file stem. Parquet wins when both suffixes exist."""
+    parquet = os.path.join(DATA_DIR, key + ".parquet")
+    document = os.path.join(DATA_DIR, key + ".json")
+    if os.path.isfile(parquet):
+        return parquet
+    if os.path.isfile(document):
+        return document
+    return None
+
+
+def _match_manifest_file(manifest, key, path):
+    want = (manifest.get("sha256") or {}).get(key)
+    if not isinstance(want, str) or len(want) != 64:
+        sys.exit(f"❌ FAIL: meta.json has no sha256 for '{key}' — manifest is incomplete!")
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != want:
+        sys.exit(
+            f"❌ FAIL: meta.json sha256 for '{key}' does not match the shipped "
+            f"file — every offline client will reject this artifact!"
+        )
+    want_bytes = (manifest.get("bytes") or {}).get(key)
+    if not isinstance(want_bytes, int) or isinstance(want_bytes, bool):
+        sys.exit(f"❌ FAIL: meta.json has no byte count for '{key}'")
+    actual = os.path.getsize(path)
+    if want_bytes != actual:
+        sys.exit(
+            f"❌ FAIL: meta.json bytes for '{key}' is {want_bytes:,} but the file "
+            f"is {actual:,} — the manifest describes a different build!"
+        )
+
+
 def audit_file_sizes():
     print("=== 1. Checking manifest integrity ===")
     # Manifest integrity. Clients verify every download against meta.json's
@@ -74,35 +109,35 @@ def audit_file_sizes():
         sys.exit("❌ FAIL: data/export/meta.json missing — clients cannot verify integrity!")
     with open(meta_path, "r", encoding="utf-8") as f:
         manifest = json.load(f)
-    for key, path in [
+    required = [
         ("carriers_details", CARRIERS_PQ),
         ("safety", SAFETY_PQ),
         ("changes", os.path.join(DATA_DIR, "changes.parquet")),
         ("inspections_history", os.path.join(DATA_DIR, "inspections_history.parquet")),
         ("carrier_shippers", os.path.join(DATA_DIR, "carrier_shippers.parquet")),
         ("broker_bonds", os.path.join(DATA_DIR, "broker_bonds.parquet")),
-    ]:
-        if not os.path.exists(path):
+        ("vin_plate_index", os.path.join(DATA_DIR, "vin_plate_index.parquet")),
+    ]
+    checked = set()
+    for key, path in required:
+        if not os.path.isfile(path):
+            sys.exit(f"❌ FAIL: required artifact missing: {path}")
+        _match_manifest_file(manifest, key, path)
+        checked.add(key)
+    hashes = manifest.get("sha256") or {}
+    if not isinstance(hashes, dict):
+        sys.exit("❌ FAIL: meta.json sha256 is not an object")
+    for key in hashes:
+        if key in checked:
             continue
-        want = manifest.get("sha256", {}).get(key)
-        if not want:
-            sys.exit(f"❌ FAIL: meta.json has no sha256 for '{key}' — manifest is incomplete!")
-        digest = hashlib.sha256()
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != want:
+        path = _manifest_artifact(key)
+        if path is None:
             sys.exit(
-                f"❌ FAIL: meta.json sha256 for '{key}' does not match the shipped "
-                f"file — every offline client will reject this artifact!"
+                f"❌ FAIL: meta.json names '{key}' but neither {key}.parquet nor "
+                f"{key}.json is in {DATA_DIR}"
             )
-        want_bytes = manifest.get("bytes", {}).get(key)
-        if want_bytes is not None and os.path.getsize(path) != want_bytes:
-            sys.exit(
-                f"❌ FAIL: meta.json bytes for '{key}' is {want_bytes:,} but the file "
-                f"is {os.path.getsize(path):,} — the manifest describes a different build!"
-            )
-    print(f"  ✅ meta.json SHA-256 and byte counts match all shipped artifacts")
+        _match_manifest_file(manifest, key, path)
+    print("  ✅ meta.json SHA-256 and byte counts match the required files and every named artifact")
 
     # fuel_latest.json must carry a parseable fetched_at. Age is printed.
     # A clock cutoff here used to fail a good generation for being older than
@@ -860,7 +895,7 @@ def main():
     liveness_res = audit_socrata_liveness()
 
     print("\n=== Audit Execution Summary ===")
-    print("  ✅ File sizes & density: PASSED")
+    print("  ✅ File sizes: PASSED")
     print("  ✅ Known false-positive invariants: PASSED")
 
     incomplete_reasons = []

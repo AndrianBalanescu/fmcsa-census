@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
-import { getDuckDB, getRoadsideWindow, getVinSeenCounts } from './useDuckDB'
+import { ddMonYyToDateSql } from './federalDates'
+import { availableColumns, getDuckDB, getRoadsideWindow, getVinSeenCounts } from './useDuckDB'
 import { resolveDataSource } from './useDatasetCache'
 
 /** Distinct 17-character VINs on roadside unit rows, keyed by USDOT.
@@ -45,16 +46,22 @@ async function ensureIndex() {
     WHERE length(vin_norm) = 17
     GROUP BY dot
   `)
-  const span = await conn.query(`
-    SELECT strftime(min(d), '%Y-%m-%d') AS a, strftime(max(d), '%Y-%m-%d') AS b
-    FROM (
-      SELECT try_strptime(insp_date, '%d-%b-%y') AS d
-      FROM read_parquet('${src}')
-    )
-    WHERE d IS NOT NULL
-  `)
-  const row = span.toArray()[0] as { a?: string; b?: string } | undefined
-  windowTick.text = row?.a && row?.b ? `${row.a} through ${row.b}` : ''
+  const cols = await availableColumns(conn, url)
+  let span: { toArray: () => Array<{ a?: string; b?: string }> } | null = null
+  if (cols.has('insp_date')) {
+    span = await conn.query(`
+      SELECT strftime(min(d), '%Y-%m-%d') AS a, strftime(max(d), '%Y-%m-%d') AS b
+      FROM (
+        SELECT ${ddMonYyToDateSql('insp_date')} AS d
+        FROM read_parquet('${src}')
+      )
+      WHERE d IS NOT NULL
+    `)
+  } else {
+    windowTick.text = await getRoadsideWindow()
+  }
+  const row = span?.toArray()[0]
+  if (row?.a && row?.b) windowTick.text = `${row.a} through ${row.b}`
   builtUrl = url
   return conn
 }

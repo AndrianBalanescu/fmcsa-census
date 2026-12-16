@@ -183,7 +183,11 @@ if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/traile
     log "Building trailer_seen from the roadside CSV already on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_trailer_seen.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/trailer_seen.parquet"
 fi
-if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/roadside_units.parquet" || "$STATE_DIR/raw/roadside_units.csv" -nt "$STATE_DIR/export/roadside_units.parquet" ) ]]; then
+# category_pool.json is written only by this builder. A parquet newer than the
+# CSV used to skip the builder forever, so the pool never appeared and the
+# freshness check kept scheduling a full pipeline. An explicit rebuild also
+# rewrites the file, because compression lives in this script, not in the CSV.
+if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( "$MODE" == rebuild || ! -s "$STATE_DIR/export/roadside_units.parquet" || ! -s "$STATE_DIR/export/category_pool.json" || "$STATE_DIR/raw/roadside_units.csv" -nt "$STATE_DIR/export/roadside_units.parquet" ) ]]; then
     log "Building roadside_units from the roadside CSV already on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_roadside_units.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/roadside_units.parquet"
 fi
@@ -212,7 +216,7 @@ for name in carriers_details safety changes inspections_history carrier_shippers
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
-for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet authority_history.parquet roadside_units.parquet insurance_filings.parquet inactive_census.parquet violation_codes.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json; do
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json; do
     if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"

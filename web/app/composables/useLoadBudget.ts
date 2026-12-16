@@ -19,7 +19,7 @@ export interface LoadGateRow {
 /** Static gate. Published MB comes from meta when present; companions may be absent on older generations. */
 export const DESK_LOAD_GATE: LoadGateRow[] = [
   { widget: 'Footer / shell JSON', file: 'footer_stats.json', when: 'page shell', gate: 'cheap' },
-  { widget: 'Search / list rows', file: 'carriers_details.parquet', when: 'first search', gate: 'required' },
+  { widget: 'Search / list rows', file: 'carriers_details.parquet', when: 'first search', gate: 'required', note: 'The search reads the list columns by name. On generation 20261213T045154Z-dfc8858f1460 the file is exactly those 65 columns, so the projection does not drop a column and does not shrink the transfer. Officers and the shared-contact keys stay on the list row.' },
   { widget: 'AVG / file points / TOP chip', file: 'safety.parquet', when: 'desk mount + list', gate: 'required' },
   { widget: 'Inspection pulse / history rows', file: 'inspections_history.parquet', when: 'wide row or open record', gate: 'heavy' },
   { widget: 'Category gap pool', file: 'category_pool.json', when: 'idle (preferred over roadside scan)', gate: 'cheap', note: 'Built with roadside_units. Absent → browser may scan the roadside parquet.' },

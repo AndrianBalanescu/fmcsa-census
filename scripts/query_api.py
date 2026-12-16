@@ -120,12 +120,11 @@ RESOURCES: dict[str, dict] = {
     },
     "vehicles": {
         "file": "vin_plate_index.parquet",
-        "summary": "Roadside VIN and plate sightings",
-        "order": "dot",
-        "aliases": {"vin": "vin_norm", "plate": "plate_norm", "report": "report_number"},
+        "summary": "VIN and plate key. One row is one stop. Report number and date are on roadside_units.",
+        "order": "vin_norm",
+        "aliases": {"vin": "vin_norm", "plate": "plate_norm"},
         "columns": {
             "vin_norm": "text", "plate_norm": "text", "dot": "int", "lic_state": "text",
-            "report_number": "text", "report_state": "text", "insp_date": "text",
         },
     },
     "changes": {

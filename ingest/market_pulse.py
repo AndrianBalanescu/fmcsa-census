@@ -20,6 +20,11 @@ from datetime import date, datetime
 
 import duckdb
 
+try:
+    from ingest.federal_dates import federal_date_sql
+except ImportError:
+    from federal_dates import federal_date_sql
+
 WICK_FLOOR = 1000
 CONSTANTS = {"driver": 5.51, "vehicle": 20.72, "hazmat": 4.5, "year": "2009-2010"}
 
@@ -212,23 +217,22 @@ def _tractor_weeks(con, roadside_csv):
     all_units is every roadside unit row that week (any unit_type_desc) so the UI
     can show tractor share. OOS uses the same nonzero text filter as truck_analytics.
     """
+    parsed = (
+        "coalesce(try_strptime(nullif(trim(insp_date), ''), '%Y%m%d'), "
+        + federal_date_sql("insp_date")
+        + ")"
+    )
     rows = con.execute("""
     WITH base AS (
         SELECT
-            date_trunc('week', coalesce(
-                try_strptime(nullif(trim(insp_date), ''), '%Y%m%d'),
-                try_strptime(nullif(trim(insp_date), ''), '%d-%b-%y')
-            ))::DATE AS week,
+            date_trunc('week', __PARSED__)::DATE AS week,
             upper(trim(coalesce(unit_type_desc, ''))) AS unit_type,
             nullif(trim(driver_oos_total), '') IS NOT NULL
                 AND nullif(trim(driver_oos_total), '') <> '0' AS driver_oos,
             nullif(trim(vehicle_oos_total), '') IS NOT NULL
                 AND nullif(trim(vehicle_oos_total), '') <> '0' AS vehicle_oos
         FROM read_csv(?, header=true, all_varchar=true, ignore_errors=true)
-        WHERE coalesce(
-            try_strptime(nullif(trim(insp_date), ''), '%Y%m%d'),
-            try_strptime(nullif(trim(insp_date), ''), '%d-%b-%y')
-        ) IS NOT NULL
+        WHERE __PARSED__ IS NOT NULL
     ),
     all_w AS (
         SELECT week, count(*)::INTEGER AS all_units
@@ -255,7 +259,7 @@ def _tractor_weeks(con, roadside_csv):
     FULL OUTER JOIN all_w a ON t.week = a.week
     WHERE coalesce(t.units, 0) > 0 OR coalesce(a.all_units, 0) > 0
     ORDER BY 1
-    """, [roadside_csv]).fetchall()
+    """.replace("__PARSED__", parsed), [roadside_csv]).fetchall()
     return [{
         "week": _iso(row[0]),
         "units": row[1],

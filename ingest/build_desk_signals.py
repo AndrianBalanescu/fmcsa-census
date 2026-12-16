@@ -33,6 +33,11 @@ from datetime import datetime, timezone
 
 import duckdb
 
+try:
+    from ingest.federal_dates import federal_date_sql
+except ImportError:
+    from federal_dates import federal_date_sql
+
 # Mirrors web/app/composables/useFilePoints.ts. The browser keeps its own copy
 # for the arithmetic it still does on the opened record; if these move, both
 # sides move in the same change and DATA-SEMANTICS.md says so.
@@ -339,11 +344,23 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
             WHERE length(vin_norm) = 17
             GROUP BY dot
         """)
-        window_row = con.execute(f"""
-            SELECT strftime(min(d), '%Y-%m-%d'), strftime(max(d), '%Y-%m-%d')
-            FROM (SELECT try_strptime(insp_date, '%d-%b-%y') AS d FROM read_parquet('{vin}'))
-            WHERE d IS NOT NULL
-        """).fetchone()
+        if present["roadside"]:
+            road = _sql_string(_source(export_dir, "roadside_units.parquet"))
+            window_sql = f"""
+                SELECT strftime(min(d), '%Y-%m-%d'), strftime(max(d), '%Y-%m-%d')
+                FROM (
+                    SELECT try_strptime(printf('%08d', ymd), '%Y%m%d') AS d
+                    FROM read_parquet('{road}')
+                    WHERE ymd IS NOT NULL
+                )
+            """
+        else:
+            window_sql = """
+                SELECT strftime(min(d), '%Y-%m-%d'), strftime(max(d), '%Y-%m-%d')
+                FROM (SELECT __DATE__ AS d FROM read_parquet('__VIN__'))
+                WHERE d IS NOT NULL
+            """.replace("__DATE__", federal_date_sql("insp_date")).replace("__VIN__", vin)
+        window_row = con.execute(window_sql).fetchone()
         vin_window = {"minDate": window_row[0], "maxDate": window_row[1]}
     else:
         con.execute("CREATE OR REPLACE TEMP TABLE vin_seen (dot UINTEGER, vin_seen UINTEGER)")

@@ -79,8 +79,10 @@ COMPANION_FILES = (
     "violations.parquet",
     "authority_history.parquet",
     "roadside_units.parquet",
+    "category_pool.json",
     "insurance_filings.parquet",
     "inactive_census.parquet",
+    "inactive_contacts.parquet",
     "violation_codes.json",
     "trailer_seen.parquet",
     # Snapshot-invariant desk signals: one row per USDOT plus the snapshot
@@ -203,9 +205,8 @@ def _split_csv_header(body):
     return names, body[separator + 1:]
 
 
-def _count_csv_page(body):
-    """Record count for one page. Parsing matters: fields can contain newlines."""
-    reader = csv.reader(io.StringIO(body.decode("utf-8")))
+def _count_csv_rows(reader):
+    """Record count for a CSV reader. Parsing matters: fields can contain newlines."""
     records = 0
     width = None
     for row in reader:
@@ -217,6 +218,22 @@ def _count_csv_page(body):
     if width is None:
         return 0, 0
     return records - 1, width
+
+
+def _count_csv_page(body):
+    """Record count for one page already held in memory."""
+    return _count_csv_rows(csv.reader(io.StringIO(body.decode("utf-8"))))
+
+
+def _count_csv_file(handle):
+    """Record count for a finished file. The file is read through, not slurped.
+    The census CSV is multiple GB; one `read()` crossed the harvest unit's 8GB cap.
+    """
+    text = io.TextIOWrapper(handle, encoding="utf-8", newline="")
+    try:
+        return _count_csv_rows(csv.reader(text))
+    finally:
+        text.detach()
 
 
 def _fetch_soda_page(name, dataset_id, offset, limit, expected_records):
@@ -366,7 +383,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
     # The loop counter cannot fail: it advances by `expected`. This re-reads what
     # is actually on disk, so a short file is caught before it replaces the target.
     with open(temporary, "rb") as written:
-        on_disk = _count_csv_page(written.read())[0]
+        on_disk = _count_csv_file(written)[0]
     if on_disk != total:
         raise RuntimeError(f"SODA download for {name} has {on_disk} records on disk, expected {total}")
     later_version = _soda_source_version(dataset_id)
@@ -509,6 +526,16 @@ def _sql_string(value):
     return value.replace("'", "''")
 
 
+def _bound_duckdb(con):
+    """Stay inside the harvest unit. MemoryMax is 8GB and the host has no swap.
+    DuckDB spills to data/duckdb-tmp instead of being killed at the cap.
+    """
+    temporary = os.path.join(DATA_DIR, "duckdb-tmp")
+    os.makedirs(temporary, exist_ok=True)
+    con.execute(f"SET temp_directory='{_sql_string(os.path.abspath(temporary))}'")
+    con.execute("SET memory_limit='6GB'")
+
+
 def _restore_missing_sources(names):
     for name in names:
         target = SOURCE_PATHS[name]
@@ -518,12 +545,18 @@ def _restore_missing_sources(names):
             _download_soda(name, SOURCE_IDS[name], target)
 
 
-def _copy_supplementary(con, query, path):
-    """Never replace a previously usable artifact with a partially written file."""
+def _copy_supplementary(con, query, path, compression_level=None):
+    """Never replace a previously usable artifact with a partially written file.
+
+    compression_level is set only where a rewrite of generation
+    20261213T045154Z-dfc8858f1460 showed the smaller file was worth the
+    extra seconds. The row group stays 32768 so a USDOT range-read stays small.
+    """
     temporary = path + ".part"
+    level = f", COMPRESSION_LEVEL {int(compression_level)}" if compression_level else ""
     try:
         con.execute(f"COPY ({query}) TO '{_sql_string(temporary)}' "
-                    "(FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)")
+                    f"(FORMAT PARQUET, COMPRESSION ZSTD{level}, ROW_GROUP_SIZE 32768)")
         rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(temporary)}')").fetchone()[0]
         os.replace(temporary, path)
     except Exception:
@@ -571,7 +604,7 @@ def build_inspection_supplementary(con, insp_csv, out_dir):
                  ELSE NULL END::INTEGER dur_min, gcvw, report_no, inspection_id, shipper
             FROM supplementary_inspections
             ORDER BY dot, date DESC, st, lvl, fac, loc, viol, oos, d_oos, v_oos, dur_min, gcvw, report_no, inspection_id, shipper
-        """, os.path.join(out_dir, 'inspections_history.parquet'))
+        """, os.path.join(out_dir, 'inspections_history.parquet'), compression_level=19)
         # Explicit missing-value tokens observed in the federal shipper field;
         # no fuzzy corporate-name merging or guessed entity resolution.
         _copy_supplementary(con, """SELECT dot, shipper, count(*)::INTEGER loads,
@@ -610,17 +643,12 @@ def build_broker_bonds(con, insurance_csv, out_parquet):
 
 
 def _federal_ymd(column):
-    """DD-MON-YY text to YYYYMMDD. The year is 20xx, the same reading as the docket. Unparseable values stay NULL."""
-    col = f"upper(trim({column}))"
-    month = f"substr({col}, 4, 3)"
-    return f"""CASE WHEN regexp_matches({col}, '^[0-9]{{2}}-[A-Z]{{3}}-[0-9]{{2}}$')
-        THEN try_cast('20' || substr({col}, 8, 2) || CASE {month}
-            WHEN 'JAN' THEN '01' WHEN 'FEB' THEN '02' WHEN 'MAR' THEN '03'
-            WHEN 'APR' THEN '04' WHEN 'MAY' THEN '05' WHEN 'JUN' THEN '06'
-            WHEN 'JUL' THEN '07' WHEN 'AUG' THEN '08' WHEN 'SEP' THEN '09'
-            WHEN 'OCT' THEN '10' WHEN 'NOV' THEN '11' WHEN 'DEC' THEN '12'
-            ELSE NULL END || substr({col}, 1, 2) AS INTEGER)
-        ELSE NULL END"""
+    """DD-MON-YY text to YYYYMMDD. The year is 20xx. See ingest/federal_dates.py."""
+    try:
+        from ingest.federal_dates import federal_ymd_sql
+    except ImportError:
+        from federal_dates import federal_ymd_sql
+    return federal_ymd_sql(column)
 
 
 def build_violations(con, csv_path, out_parquet, out_json, updated):
@@ -644,7 +672,7 @@ def build_violations(con, csv_path, out_parquet, out_json, updated):
         FROM read_csv('{_sql_string(csv_path)}', header=true, all_varchar=true)
         WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
         ORDER BY dot, ymd DESC, viol_code, unique_id
-    """, out_parquet)
+    """, out_parquet, compression_level=19)
     codes = con.execute(f"""
         SELECT viol_code, any_value(basic_desc) basic_desc,
             count(*)::BIGINT cites, count(DISTINCT dot)::BIGINT carriers
@@ -788,7 +816,7 @@ def build_inactive_census(con, csv_path, out_parquet):
         WHERE nullif(trim(status_code), '') = 'I'
             AND try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
         ORDER BY dot
-    """, out_parquet)
+    """, out_parquet, compression_level=19)
     print(f"  inactive census in {time.time() - t0:.1f}s")
 
 
@@ -1353,25 +1381,35 @@ def build_vin_plate_index(con, rbkj_csv, out_parquet):
     if not (rbkj_csv and os.path.exists(rbkj_csv)):
         print("  roadside units CSV missing; skipping index.")
         return
-    con.execute(f"""
-        COPY (
-            SELECT DISTINCT
-                upper(regexp_replace(coalesce(vin, ''), '\\s', '', 'g'))            AS vin_norm,
-                upper(regexp_replace(coalesce(unit_license, ''), '\\s', '', 'g'))   AS plate_norm,
-                try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot,
-                upper(trim(coalesce(unit_license_state, '')))                        AS lic_state,
-                trim(coalesce(report_number, ''))                                    AS report_number,
-                trim(coalesce(report_state, ''))                                     AS report_state,
-                trim(coalesce(insp_date, ''))                                        AS insp_date
-            FROM read_csv('{_sql_string(rbkj_csv)}', all_varchar=true, header=true)
-            WHERE nullif(upper(regexp_replace(coalesce(vin, ''), '\\s', '', 'g')), '') IS NOT NULL
-               OR nullif(upper(regexp_replace(coalesce(unit_license, ''), '\\s', '', 'g')), '') IS NOT NULL
-            -- Every selected column is a key. DISTINCT alone leaves the row order to the
-            -- parallel plan, so the same CSV produced a different file on every run and
-            -- the published SHA-256 could not be reproduced by anyone.
-            ORDER BY vin_norm, plate_norm, dot, lic_state, report_number, report_state, insp_date
-        ) TO '{_sql_string(out_parquet)}' (FORMAT PARQUET, COMPRESSION ZSTD)
-    """)
+    # Report number and the inspection date stay on roadside_units, which a
+    # browser range-reads by DOT. This index is the VIN and plate key. One row
+    # is still one stop: the same VIN on two stops is two rows, so a series
+    # count does not collapse. The write orders by the stored columns plus
+    # those source keys, on one thread, for the same reason as roadside_units.
+    previous_threads = con.execute("SELECT current_setting('threads')").fetchone()[0]
+    con.execute("SET threads=1")
+    try:
+        con.execute(f"""
+            COPY (
+                SELECT vin_norm, plate_norm, dot, lic_state
+                FROM (
+                    SELECT
+                        upper(regexp_replace(coalesce(vin, ''), '\\s', '', 'g'))            AS vin_norm,
+                        upper(regexp_replace(coalesce(unit_license, ''), '\\s', '', 'g'))   AS plate_norm,
+                        try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) AS dot,
+                        upper(trim(coalesce(unit_license_state, '')))                        AS lic_state,
+                        trim(coalesce(report_number, ''))                                    AS report_number,
+                        trim(coalesce(report_state, ''))                                     AS report_state,
+                        trim(coalesce(insp_date, ''))                                        AS insp_date
+                    FROM read_csv('{_sql_string(rbkj_csv)}', all_varchar=true, header=true)
+                    WHERE nullif(upper(regexp_replace(coalesce(vin, ''), '\\s', '', 'g')), '') IS NOT NULL
+                       OR nullif(upper(regexp_replace(coalesce(unit_license, ''), '\\s', '', 'g')), '') IS NOT NULL
+                )
+                ORDER BY vin_norm, plate_norm, dot, lic_state, report_number, report_state, insp_date
+            ) TO '{_sql_string(out_parquet)}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19)
+        """)
+    finally:
+        con.execute(f"SET threads={previous_threads}")
     rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]
     print(f"  wrote {rows:,} VIN/plate rows in {time.time() - t0:.1f}s")
 
@@ -1731,6 +1769,7 @@ def main():
     # Preserve the previous successful snapshot until diff generation completes.
     previous_snapshot = snapshot_path if os.path.exists(snapshot_path) else None
     con = duckdb.connect()
+    _bound_duckdb(con)
     build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, os.path.join(OUT_DIR, "carriers_details.parquet"), SOURCE_PATHS["insurance"])
 
     if not args.skip_safety:
