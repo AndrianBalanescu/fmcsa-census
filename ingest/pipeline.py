@@ -1764,6 +1764,64 @@ def write_dataset_meta(out_dir, source_versions=None):
     return meta
 
 
+def _input_stamp(path):
+    if not os.path.isfile(path):
+        return None
+    stat = os.stat(path)
+    return {"bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+
+def _load_build_inputs():
+    path = os.path.join(OUT_DIR, "build-inputs.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_build_inputs(data):
+    path = os.path.join(OUT_DIR, "build-inputs.json")
+    temporary = path + ".part"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.replace(temporary, path)
+
+
+def _reuse_outputs(key, inputs, outputs):
+    """Keep outputs whose input files still have the recorded size and mtime.
+
+    Safety and the change ledger are not in this set. Their cutoff and the
+    pipeline clock move when the CSV does not.
+    """
+    stamps = [_input_stamp(path) for path in inputs]
+    if any(stamp is None for stamp in stamps):
+        return False
+    for name in outputs:
+        path = os.path.join(OUT_DIR, name)
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+    saved = _load_build_inputs().get(key)
+    if isinstance(saved, list) and saved == stamps:
+        print(f"  [build] {key}: inputs unchanged; keeping {', '.join(outputs)}")
+        return True
+    newest_input = max(stamp["mtime_ns"] for stamp in stamps)
+    for name in outputs:
+        if os.stat(os.path.join(OUT_DIR, name)).st_mtime_ns < newest_input:
+            return False
+    print(f"  [build] {key}: outputs are newer than the inputs; keeping {', '.join(outputs)}")
+    _mark_outputs(key, inputs)
+    return True
+
+
+def _mark_outputs(key, inputs):
+    data = _load_build_inputs()
+    data[key] = [_input_stamp(path) for path in inputs]
+    _save_build_inputs(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description="FMCSA static datasets and change-feed ingest pipeline")
     parser.add_argument("--skip-safety", action="store_true",
@@ -1785,6 +1843,7 @@ def main():
     if not isinstance(previous_versions, dict):
         previous_versions = {}
     os.makedirs(OUT_DIR, exist_ok=True)
+    reuse_inputs = True
     if args.check_freshness:
         changed, source_versions = refresh_sources(args.force_download)
         if not changed:
@@ -1858,6 +1917,7 @@ def main():
                 schema_stale = True
 
             if schema_stale:
+                reuse_inputs = False
                 print("  [freshness] Core schema or required dataset outputs are stale; running full rebuild.")
                 # Fall through: skip the unchanged-exit below so the full rebuild runs.
             elif needs_insights_rebuild:
@@ -1910,26 +1970,46 @@ def main():
     if not args.skip_safety:
         build_safety_24mo(con, crash_csv, insp_csv, os.path.join(OUT_DIR, "safety.parquet"))
 
-    build_vin_plate_index(con, SOURCE_PATHS["roadside_units"], os.path.join(OUT_DIR, "vin_plate_index.parquet"))
-    build_trailer_seen(con, SOURCE_PATHS["roadside_units"], os.path.join(OUT_DIR, "trailer_seen.parquet"))
-    build_roadside_units(con, SOURCE_PATHS["roadside_units"], os.path.join(OUT_DIR, "roadside_units.parquet"))
+    roadside_csv = SOURCE_PATHS["roadside_units"]
+    roadside_outputs = ("vin_plate_index.parquet", "trailer_seen.parquet", "roadside_units.parquet", "category_pool.json")
+    if not (reuse_inputs and _reuse_outputs("roadside", [roadside_csv], roadside_outputs)):
+        build_vin_plate_index(con, roadside_csv, os.path.join(OUT_DIR, "vin_plate_index.parquet"))
+        build_trailer_seen(con, roadside_csv, os.path.join(OUT_DIR, "trailer_seen.parquet"))
+        build_roadside_units(con, roadside_csv, os.path.join(OUT_DIR, "roadside_units.parquet"))
+        _mark_outputs("roadside", [roadside_csv])
 
-    build_inspection_supplementary(con, insp_csv, OUT_DIR)
-    build_broker_bonds(con, SOURCE_PATHS["insurance"], os.path.join(OUT_DIR, "broker_bonds.parquet"))
-    build_insurance_filings(con, SOURCE_PATHS["insurance"], os.path.join(OUT_DIR, "insurance_filings.parquet"))
-    build_inactive_census(con, census_csv, os.path.join(OUT_DIR, "inactive_census.parquet"))
+    inspection_outputs = ("inspections_history.parquet", "carrier_shippers.parquet")
+    if not (reuse_inputs and _reuse_outputs("inspections", [insp_csv], inspection_outputs)):
+        build_inspection_supplementary(con, insp_csv, OUT_DIR)
+        _mark_outputs("inspections", [insp_csv])
+    insurance_csv = SOURCE_PATHS["insurance"]
+    insurance_outputs = ("broker_bonds.parquet", "insurance_filings.parquet")
+    if not (reuse_inputs and _reuse_outputs("insurance", [insurance_csv], insurance_outputs)):
+        build_broker_bonds(con, insurance_csv, os.path.join(OUT_DIR, "broker_bonds.parquet"))
+        build_insurance_filings(con, insurance_csv, os.path.join(OUT_DIR, "insurance_filings.parquet"))
+        _mark_outputs("insurance", [insurance_csv])
+    if not (reuse_inputs and _reuse_outputs("inactive_census", [census_csv], ("inactive_census.parquet",))):
+        build_inactive_census(con, census_csv, os.path.join(OUT_DIR, "inactive_census.parquet"))
+        _mark_outputs("inactive_census", [census_csv])
     violation_updated = ""
     violation_version = source_versions.get("violations") if isinstance(source_versions, dict) else None
     if isinstance(violation_version, (int, float)) and violation_version > 0:
         violation_updated = datetime.fromtimestamp(violation_version, timezone.utc).strftime("%Y-%m-%d")
-    build_violations(
-        con,
-        SOURCE_PATHS["violations"],
-        os.path.join(OUT_DIR, "violations.parquet"),
-        os.path.join(OUT_DIR, "violation_codes.json"),
-        violation_updated,
-    )
-    build_authority_history(con, SOURCE_PATHS["authority_history"], os.path.join(OUT_DIR, "authority_history.parquet"))
+    violation_csv = SOURCE_PATHS["violations"]
+    violation_outputs = ("violations.parquet", "violation_codes.json")
+    if not (reuse_inputs and _reuse_outputs("violations", [violation_csv], violation_outputs)):
+        build_violations(
+            con,
+            violation_csv,
+            os.path.join(OUT_DIR, "violations.parquet"),
+            os.path.join(OUT_DIR, "violation_codes.json"),
+            violation_updated,
+        )
+        _mark_outputs("violations", [violation_csv])
+    authority_csv = SOURCE_PATHS["authority_history"]
+    if not (reuse_inputs and _reuse_outputs("authority_history", [authority_csv], ("authority_history.parquet",))):
+        build_authority_history(con, authority_csv, os.path.join(OUT_DIR, "authority_history.parquet"))
+        _mark_outputs("authority_history", [authority_csv])
 
     generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR, con=con)
     build_desk_signals(OUT_DIR)
