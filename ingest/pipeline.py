@@ -156,8 +156,15 @@ def _soda_source_version(dataset_id):
     return version if isinstance(version, int) and version > 0 else None
 
 
-def _soda_total_rows(dataset_id):
-    body = _soda_request(_soda_url(f"{dataset_id}.json", {"$select": "count(*)"}), timeout=120)
+def _soql_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _soda_total_rows(dataset_id, where=None):
+    params = {"$select": "count(*)"}
+    if where:
+        params["$where"] = where
+    body = _soda_request(_soda_url(f"{dataset_id}.json", params), timeout=120)
     try:
         payload = json.loads(body.decode("utf-8"))
         total = int(payload[0]["count"])
@@ -236,11 +243,11 @@ def _count_csv_file(handle):
         text.detach()
 
 
-def _fetch_soda_page(name, dataset_id, offset, limit, expected_records):
-    url = _soda_url(
-        f"{dataset_id}.csv",
-        {"$limit": str(limit), "$offset": str(offset), "$order": ":id"},
-    )
+def _fetch_soda_page(name, dataset_id, offset, limit, expected_records, where=None):
+    params = {"$limit": str(limit), "$offset": str(offset), "$order": ":id"}
+    if where:
+        params["$where"] = where
+    url = _soda_url(f"{dataset_id}.csv", params)
     last_error = None
     for attempt in range(1, 4):
         try:
@@ -281,7 +288,7 @@ def _write_soda_state(path, state):
     os.replace(temporary, path)
 
 
-def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
+def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, where=None):
     """Download a Socrata dataset through the paginated SODA API.
 
     The old export endpoint is deprecated with a 22 Dec 2026 sunset and answers
@@ -290,14 +297,17 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
     count, one complete page at a time, and a fsynced state file after each
     page. A failed source keeps its pages and resumes at the next whole page;
     the existing target is replaced only after every expected record is on disk.
+    ``where`` is a SoQL predicate. A full-file download leaves it empty. A
+    resume only continues a part written for the same predicate.
     """
     if page_size < 1:
         raise ValueError("SODA page size must be positive")
     os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
     temporary = target_path + ".part"
     state_path = temporary + ".soda.json"
-    total = _soda_total_rows(dataset_id)
+    total = _soda_total_rows(dataset_id, where)
     version = _soda_source_version(dataset_id)
+    where_key = where or ""
 
     records = 0
     header_names = None
@@ -313,6 +323,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
         # (None) never matches a recorded version, so it restarts instead.
         and state.get("source_version") == version
         and state.get("page_size") == page_size
+        and (state.get("where") or "") == where_key
         and isinstance(state.get("records"), int)
         and 0 <= state["records"] <= total
         and isinstance(state.get("bytes"), int)
@@ -340,7 +351,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
 
     with open(temporary, "ab") as output:
         if total == 0 and header_names is None:
-            names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0)
+            names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0, where)
             header_names = _soda_export_names(dataset_id, names)
             state_names = names
             output.write((",".join(header_names) + "\n").encode("utf-8"))
@@ -349,13 +360,13 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
             bytes_written = output.tell()
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": page_size,
-                "source_version": version, "api_names": names,
+                "source_version": version, "api_names": names, "where": where_key,
                 "records": 0, "bytes": bytes_written, "header_names": header_names,
             })
 
         while records < total:
             expected = min(page_size, total - records)
-            names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected)
+            names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected, where)
             if header_names is None:
                 header_names = _soda_export_names(dataset_id, names)
                 state_names = names
@@ -375,7 +386,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
             bytes_written = output.tell()
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": page_size,
-                "source_version": version, "api_names": names,
+                "source_version": version, "api_names": names, "where": where_key,
                 "records": records, "bytes": bytes_written, "header_names": header_names,
             })
             print(f"    [soda] {name}: {records:,}/{total:,} records")
@@ -398,8 +409,120 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE):
     return True
 
 
+# Inspections and crashes carry a federal CHANGE_DATE on the row. A file already
+# on disk is updated from rows whose change_date is at or after the newest value
+# stored, matched by id. Census, orders, insurance, and the roadside files do
+# not have that column. A row that leaves the federal extract is not in the
+# delta; the next full download is what removes it.
+_CHANGE_DATE_SOURCES = {
+    "inspections": ("INSPECTION_ID", "CHANGE_DATE", "change_date"),
+    "crashes": ("CRASH_ID", "CHANGE_DATE", "change_date"),
+}
+
+
+def _csv_header(path):
+    with open(path, newline="", encoding="utf-8") as handle:
+        return next(csv.reader(handle))
+
+
+def _max_change_date(path, column):
+    con = duckdb.connect()
+    try:
+        con.execute("SET memory_limit='1500MB'")
+        con.execute("SET threads=1")
+        quoted = '"' + column.replace('"', '""') + '"'
+        row = con.execute(
+            f"SELECT max({quoted}) FROM read_csv(?, header=true, all_varchar=true)",
+            [path],
+        ).fetchone()
+    finally:
+        con.close()
+    if not row or row[0] is None:
+        return None
+    text = str(row[0]).strip()
+    return text or None
+
+
+def _merge_change_delta(base_path, delta_path, id_column):
+    """Replace stored rows that appear in the delta, and append the new ids."""
+    header = _csv_header(base_path)
+    if _csv_header(delta_path) != header:
+        raise RuntimeError(f"delta columns do not match {os.path.basename(base_path)}")
+    if id_column not in header:
+        raise RuntimeError(f"{os.path.basename(base_path)} has no {id_column}")
+    quoted_id = '"' + id_column.replace('"', '""') + '"'
+    select_list = ", ".join('"' + name.replace('"', '""') + '"' for name in header)
+    temporary = base_path + ".merge.csv"
+    base_sql = base_path.replace("'", "''")
+    delta_sql = delta_path.replace("'", "''")
+    out_sql = temporary.replace("'", "''")
+    con = duckdb.connect()
+    try:
+        con.execute("SET memory_limit='2GB'")
+        con.execute("SET threads=1")
+        con.execute(
+            f"""
+            COPY (
+                SELECT {select_list} FROM read_csv('{base_sql}', header=true, all_varchar=true) base
+                ANTI JOIN read_csv('{delta_sql}', header=true, all_varchar=true) delta
+                  ON base.{quoted_id} = delta.{quoted_id}
+                UNION ALL
+                SELECT {select_list} FROM read_csv('{delta_sql}', header=true, all_varchar=true)
+            ) TO '{out_sql}' (FORMAT CSV, HEADER)
+            """
+        )
+    except Exception:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
+    finally:
+        con.close()
+    os.replace(temporary, base_path)
+
+
+def _refresh_change_date(name, dataset_id, target, spec):
+    """True when the file on disk was brought forward by CHANGE_DATE.
+
+    False means the caller downloads the whole CSV, which is also the path
+    that removes rows the federal extract no longer publishes.
+    """
+    id_column, csv_column, soda_field = spec
+    watermark = _max_change_date(target, csv_column)
+    if not watermark:
+        print(f"  [source] {name} has no {csv_column}; downloading the whole file")
+        return False
+    where = f"{soda_field} >= {_soql_literal(watermark)}"
+    delta_path = target + ".delta.csv"
+    print(f"  [source] {name} change_date >= {watermark}")
+    try:
+        _download_soda(name, dataset_id, delta_path, where=where)
+        with open(delta_path, "rb") as handle:
+            delta_rows = _count_csv_file(handle)[0]
+        if delta_rows == 0:
+            os.remove(delta_path)
+            print(f"  [source] {name}: no rows at or after {watermark}")
+            return True
+        _merge_change_delta(target, delta_path, id_column)
+        os.remove(delta_path)
+        print(f"  [source] {name}: merged {delta_rows:,} rows touched since {watermark}")
+        return True
+    except Exception as error:
+        print(f"  [source] {name} change_date merge failed ({error}); downloading the whole file")
+        for path in (delta_path, delta_path + ".part", delta_path + ".part.soda.json", delta_path + ".part.soda.json.tmp"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        return False
+
+
 def refresh_sources(force=False):
-    """Download only FMCSA source files whose public rowsUpdatedAt changed."""
+    """Download FMCSA source files whose public rowsUpdatedAt changed.
+
+    Inspections and crashes, when a CSV is already on disk, download the rows
+    with change_date at or after the newest stored value and merge them by id.
+    Every other source is still the whole file.
+    """
     state_file = os.path.join(OUT_DIR, "source_versions.json")
     try:
         with open(state_file, "r", encoding="utf-8") as f:
@@ -471,7 +594,11 @@ def refresh_sources(force=False):
         target = SOURCE_PATHS[name]
         if not force and os.path.exists(target) and _source_is_current(target, name, current[name]):
             continue
-        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        spec = None if force else _CHANGE_DATE_SOURCES.get(name)
+        if spec and os.path.exists(target) and _refresh_change_date(name, dataset_id, target, spec):
+            _write_source_stamp(target, name, current[name])
+            continue
         print(f"  [source] Downloading {name} ({current[name]}) ...")
         _download_soda(name, dataset_id, target)
         _write_source_stamp(target, name, current[name])

@@ -2,6 +2,8 @@
 
 ## 2026-12-16
 
+- Inspections and crashes, once the CSV is on disk, download `change_date` at or after the newest stored value and merge by id. Measured on the live SODA API the same day: inspections `change_date >= '20261209'` is 122,697 rows. On the 11 December inspections file, 1,150,415 of 8,304,555 rows were edited after they were added. Census and the other sources stay whole-file downloads. A row that leaves the extract is not removed by the delta.
+
 - The finished census CSV is counted by streaming it. The previous count loaded the whole file, and the harvest unit (`MemoryMax` 8GB, no swap) was OOM-killed at the last page. The build connection uses DuckDB `memory_limit` 6GB and spills to `data/duckdb-tmp`.
 - A missing `category_pool.json` rebuilds `roadside_units` even when the parquet is newer than the CSV. An explicit rebuild always rewrites that file.
 
