@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+- The MC audit no longer treats a second census row with an MX or blank prefix as a leaked MC number. The published number has to match an MC or FF docket on that USDOT. On 2026-12-16 that check stopped the upload after the files were built. The five flagged USDOTs each have an MC docket equal to the published number.
 - A rebuild leaves roadside, the VIN index, trailers, the category pool, inspection history, shippers, insurance, inactive census, violations, and authority history in place when that input file did not change. `carriers_details`, `safety.parquet`, and `changes.parquet` are still rewritten. The running harvest does not have this code.
 - Filing steps in `changes.parquet` are no longer deleted after 30 days. Each harvest still appends the fields that differed from the previous census and authority snapshot, and those rows stay. Inspection and crash touch-rows stay on a 30-day window. The carrier row shows the latest 10 filing steps. Steps the old filter already dropped are not reconstructed.
 - Inspections and crashes, once the CSV is on disk, download `change_date` at or after the newest stored value and merge by id. Measured on the live SODA API the same day: inspections `change_date >= '20261209'` is 122,697 rows. On the 11 December inspections file, 1,150,415 of 8,304,555 rows were edited after they were added. Census and the other sources stay whole-file downloads. A row that leaves the extract is not removed by the delta.

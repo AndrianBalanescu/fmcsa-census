@@ -251,9 +251,11 @@ def audit_zero_false_positives(con):
     # 0 rows could ever match. Unsatisfiable is not the same as safe — it is the
     # failure class this file already corrected twice (see the note under #4).
     #
-    # The check that CAN fail, and that actually tests the stated intent: an MC
-    # number may only exist for a census row whose docket prefix is MC or FF. An
-    # MX (Mexican cross-border) or blank prefix must publish no MC at all.
+    # The check that CAN fail, and that actually tests the stated intent: a
+    # published MC number must equal a census docket whose prefix is MC or FF
+    # on that same USDOT. A second census row with an MX or blank prefix does
+    # not publish an MC. Counting that sibling as a leak fails five USDOTs
+    # whose MC row is the number in the file (measured 2026-12-16).
     if "mc" not in {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{CARRIERS_PQ}')").fetchall()}:
         sys.exit("❌ FAIL: carriers_details lacks mc column — MC integrity cannot be verified!")
 
@@ -272,15 +274,20 @@ def audit_zero_false_positives(con):
             SELECT
                 (SELECT count(*) FROM census WHERE prefix IN ('MC','FF') AND docket IS NOT NULL) AS expected_mc,
                 (SELECT count(*) FROM read_parquet('{CARRIERS_PQ}') WHERE mc IS NOT NULL) AS published_mc,
-                (SELECT count(*) FROM census
-                  WHERE prefix NOT IN ('MC','FF')
-                    AND dot IN (SELECT dot FROM read_parquet('{CARRIERS_PQ}') WHERE mc IS NOT NULL)) AS wrong_prefix
+                (SELECT count(*) FROM read_parquet('{CARRIERS_PQ}') pub
+                  WHERE pub.mc IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM census
+                        WHERE census.dot = pub.dot
+                          AND census.prefix IN ('MC','FF')
+                          AND census.docket = pub.mc
+                    )) AS wrong_prefix
         """).fetchone()
         expected_mc, published_mc, wrong_prefix = mc_stats
         if wrong_prefix > 0:
             sys.exit(
-                f"❌ FAIL: {wrong_prefix} carriers publish an MC number while the census docket "
-                f"prefix is neither MC nor FF — the MX/blank prefix leaked into the MC column!"
+                f"❌ FAIL: {wrong_prefix} published MC numbers do not match an MC or FF "
+                f"census docket on that USDOT!"
             )
         if published_mc != expected_mc:
             sys.exit(
