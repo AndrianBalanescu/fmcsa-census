@@ -48,7 +48,7 @@ function onOpenGroup(type: 'phone' | 'email' | 'address', key: string | null) {
       v-if="hasSharedPhone"
       type="button"
       class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-medium bg-amber-50 text-amber-900 border border-amber-200/90 hover:bg-amber-100 transition cursor-pointer no-underline focus:outline-none focus:ring-1 focus:ring-amber-500"
-      :title="`${carrier.phone_carrier_count} distinct active USDOT registrations share this contact phone in this snapshot. Shared contact details do not imply affiliation, common ownership, or fraud.`"
+      :title="`${carrier.phone_carrier_count} distinct active USDOT registrations list this contact phone on the census filing.`"
       :aria-label="`${carrier.phone_carrier_count} carriers share this contact phone. Click to view group.`"
       @click.stop="onOpenGroup('phone', carrier.insight_phone_key)"
     >
@@ -61,7 +61,7 @@ function onOpenGroup(type: 'phone' | 'email' | 'address', key: string | null) {
       v-if="hasSharedEmail"
       type="button"
       class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-medium bg-sky-50 text-sky-900 border border-sky-200/90 hover:bg-sky-100 transition cursor-pointer no-underline focus:outline-none focus:ring-1 focus:ring-sky-500"
-      :title="`${carrier.email_carrier_count} distinct active USDOT registrations share this contact email in this snapshot. Shared contact details do not imply affiliation, common ownership, or fraud.`"
+      :title="`${carrier.email_carrier_count} distinct active USDOT registrations list this contact email on the census filing.`"
       :aria-label="`${carrier.email_carrier_count} carriers share this contact email. Click to view group.`"
       @click.stop="onOpenGroup('email', carrier.insight_email_key)"
     >
@@ -74,7 +74,7 @@ function onOpenGroup(type: 'phone' | 'email' | 'address', key: string | null) {
       v-if="hasSharedAddress"
       type="button"
       class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-medium bg-indigo-50 text-indigo-900 border border-indigo-200/90 hover:bg-indigo-100 transition cursor-pointer no-underline focus:outline-none focus:ring-1 focus:ring-indigo-500"
-      :title="`${carrier.address_carrier_count} distinct active USDOT registrations share this registered address in this snapshot. Shared contact details do not imply affiliation, common ownership, or fraud.`"
+      :title="`${carrier.address_carrier_count} distinct active USDOT registrations list this address on the census filing.`"
       :aria-label="`${carrier.address_carrier_count} carriers share this registered address. Click to view group.`"
       @click.stop="onOpenGroup('address', carrier.insight_address_key)"
     >

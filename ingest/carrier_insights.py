@@ -781,7 +781,7 @@ def compute_inspection_analytics(con, raw_dir, generated_at=None):
             "total_records": int(win_row[0] or 0),
             "valid_duration_records": int(win_row[3] or 0),
             "duration_rule": "Calculated from reported INSP_START_TIME and INSP_END_TIME where duration is between 1 and 360 minutes",
-            "privacy_note": "Per FMCSA Socrata metadata, individual driver names/IDs, officer names, and VINs are excluded from fx4q-ay7w. Figures reflect recorded inspection events in this snapshot, not road traffic volume or carrier safety verdicts.",
+            "privacy_note": "Per FMCSA Socrata metadata, individual driver names/IDs, officer names, and VINs are excluded from fx4q-ay7w. Figures are recorded inspection events in this snapshot.",
         },
         "summary_by_scope": summary_by_scope,
         "hourly_by_scope": hourly_by_scope,
@@ -1429,11 +1429,11 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                 "scopes_count": len(scopes_payload)
             },
             "methodology": {
-                "fleet_driver_labels": "Reported counts from MCS-150 census filings. A declared power-unit, straight-truck, driver, or CDL count of 100 or more is left off that size board when distinct 17-character unit VINs are under 1% of that declared count and vehicle inspections are under 10% of it. Those filings are listed on left_off, ranked by the largest declared count that tripped the rule. The carrier stays in search. This is not a safety rating and it does not clamp the filed number.",
+                "fleet_driver_labels": "Reported counts from MCS-150 census filings. A declared power-unit, straight-truck, driver, or CDL count of 100 or more is left off that size board when distinct 17-character unit VINs are under 1% of that declared count and vehicle inspections are under 10% of it. Those filings are listed on left_off, ranked by the largest declared count that tripped the rule. The carrier stays in search. The filed number is unchanged.",
                 "ranking": "Stable ranking by value DESC, dot ASC with ordinal rank 1..100",
                 "normalization": "Deterministic canonical keys: phone digits with US 1 prefix normalization excluding repeated placeholders; email lowercased and trimmed; address uppercase normalized street+city+state+zip+country",
                 "shared_clusters": "Shared contact and address keys reflect common filings/agent hubs; neutral counts without fraud or virtual-office assertions",
-                "privacy": "These keys are normalised, NOT anonymised: they retain the raw public-record phone number, email address and street address published by FMCSA in the census file. TransparentDOT republishes public records as received and does not add contact data of its own.",
+                "privacy": "These keys are normalised, NOT anonymised: they retain the raw public-record phone number, email address and street address published by FMCSA in the census file. OhMyCarrier republishes public records as received and does not add contact data of its own.",
                 **ts_notes
             },
             "scopes": scopes_payload,

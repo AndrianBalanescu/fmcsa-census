@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Maximize2, Minimize2, X } from 'lucide-vue-next'
 import CarrierRecordRow from '~/components/CarrierRecordRow.vue'
 import CompactCarrierRow from '~/components/CompactCarrierRow.vue'
@@ -20,6 +20,9 @@ const mode = ref<'original' | 'previous' | 'full'>('full')
 const frame = ref({ left: 0, width: 0 })
 const viewportWidth = ref(0)
 const rowBox = ref({ left: 0, width: 0 })
+const fit = ref(1)
+const panelEl = ref<HTMLElement | null>(null)
+const FIT_STEPS = [1.15, 1.12, 1.08, 1.04, 1]
 const props = defineProps<{
   carrier: CarrierSearchResult
   vintage?: string | null
@@ -35,6 +38,12 @@ const boxStyle = computed(() => ({
   left: `${frame.value.left}px`,
   width: frame.value.width ? `${frame.value.width}px` : '100%',
 }))
+const fitStyle = computed(() => ({
+  '--record-fit': String(fit.value),
+  width: fitBox.value.width ? `${fitBox.value.width / fit.value}px` : undefined,
+  height: fitBox.value.height ? `${fitBox.value.height / fit.value}px` : undefined,
+}))
+const fitBox = ref({ width: 0, height: 0 })
 const rowStyle = computed(() => ({
   marginLeft: `${rowBox.value.left}px`,
   width: rowBox.value.width ? `${rowBox.value.width}px` : '100%',
@@ -49,6 +58,64 @@ const sizeTitle = computed(() => mode.value === 'full'
   ? (dragged.value === ORIGINAL ? 'Original size' : 'Previous size')
   : 'Full page')
 let listObserver: ResizeObserver | undefined
+let fitObserver: ResizeObserver | undefined
+let fitQueued = false
+let fitting = false
+
+function columnCount(el: Element | null): number {
+  if (!el) return 0
+  const cols = getComputedStyle(el).gridTemplateColumns
+  if (!cols || cols === 'none') return 0
+  return cols.split(' ').filter(Boolean).length
+}
+
+function measureFitBox(panel: HTMLElement) {
+  const slot = panel.querySelector('.record-fit-slot')
+  if (!(slot instanceof HTMLElement)) return
+  fitBox.value = { width: slot.clientWidth, height: slot.clientHeight }
+}
+
+function overflows(panel: HTMLElement): boolean {
+  const fitHost = panel.querySelector('.record-fit')
+  const body = panel.querySelector('.record-panel-body')
+  const nodes = [fitHost, body]
+  return nodes.some(node => node instanceof HTMLElement && node.scrollWidth > node.clientWidth + 2)
+}
+
+async function fitRecord() {
+  const panel = panelEl.value
+  if (!panel || fitting) return
+  fitting = true
+  try {
+    fit.value = 1
+    await nextTick()
+    measureFitBox(panel)
+    await nextTick()
+    const base = columnCount(panel.querySelector('.scr-body'))
+    for (const step of FIT_STEPS) {
+      fit.value = step
+      await nextTick()
+      measureFitBox(panel)
+      await nextTick()
+      const cols = columnCount(panel.querySelector('.scr-body'))
+      if (!overflows(panel) && (base === 0 || cols === base)) return
+    }
+    fit.value = 1
+    await nextTick()
+    measureFitBox(panel)
+  } finally {
+    fitting = false
+  }
+}
+
+function queueFit() {
+  if (fitQueued || fitting) return
+  fitQueued = true
+  requestAnimationFrame(() => {
+    fitQueued = false
+    void fitRecord()
+  })
+}
 
 function place() {
   const main = document.querySelector('.tdot-main-wrap')
@@ -100,7 +167,7 @@ function onKey(event: KeyboardEvent) {
 function onPointerDown(event: PointerEvent) {
   const target = event.target
   if (!(target instanceof Element)) return
-  if (target.closest('.record-panel, .record-panel-rail, .change-modal, .filing-sheet, .omc-expand, .who-open, .scr-ins-modal, .side-list-root')) return
+  if (target.closest('.record-panel, .record-panel-rail, .change-modal, .filing-sheet, .omc-expand, .who-open, .inspection-pulse, .scr-ins-modal, .side-list-root')) return
   emit('close')
 }
 
@@ -111,30 +178,37 @@ onMounted(() => {
     dragged.value = saved
   }
   place()
-  listObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => place()) : undefined
+  listObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { place(); queueFit() }) : undefined
   const main = document.querySelector('.tdot-main-wrap')
   const list = document.querySelector('.omc-list-scroll:not(.record-panel-row)')
   if (main) listObserver?.observe(main)
   if (list) listObserver?.observe(list)
+  fitObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => queueFit()) : undefined
+  if (panelEl.value) fitObserver?.observe(panelEl.value)
   window.addEventListener('resize', place)
+  window.addEventListener('resize', queueFit)
+  void fitRecord()
   window.addEventListener('keydown', onKey)
   window.addEventListener('pointerdown', onPointerDown, true)
 })
 onBeforeUnmount(() => {
   listObserver?.disconnect()
+  fitObserver?.disconnect()
   window.removeEventListener('resize', place)
+  window.removeEventListener('resize', queueFit)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('pointerdown', onPointerDown, true)
 })
+
+watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queueFit() })
 </script>
 
 <template>
   <Teleport to="body">
-    <aside class="record-panel carrier-workspace" :style="boxStyle" role="dialog" aria-modal="false" :aria-label="carrier.name || `USDOT ${carrier.dot}`">
+    <aside ref="panelEl" class="record-panel carrier-workspace" :style="boxStyle" role="dialog" aria-modal="false" :aria-label="carrier.name || `USDOT ${carrier.dot}`">
       <div class="record-panel-row omc-list-scroll" :style="rowStyle">
         <CompactCarrierRow
           :key="carrier.dot"
-          wide
           open
           :carrier="carrier"
           :vintage="vintage"
@@ -150,17 +224,22 @@ onBeforeUnmount(() => {
           <template #tools><slot name="tools" /></template>
         </CompactCarrierRow>
       </div>
+      <div class="record-fit-slot">
+      <div class="record-fit" :style="fitStyle">
       <div class="record-panel-body">
         <CarrierRecordRow
           :key="carrier.dot"
           headless
           :carrier="carrier"
           :vintage="vintage"
+          :market="market"
           :focus-query="focusQuery"
           :jump="jump"
           @open-group="emit('open-group', $event)"
           @open-shipper="emit('open-shipper', $event)"
         />
+      </div>
+      </div>
       </div>
       <span class="record-panel-edge record-panel-edge-left" aria-hidden="true" />
       <span class="record-panel-edge record-panel-edge-right" aria-hidden="true" />
@@ -195,7 +274,7 @@ onBeforeUnmount(() => {
   top: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
   padding-top: 14px;
   background: #f7fafb;
   border-bottom: 1px solid #dce5eb;
@@ -235,6 +314,16 @@ onBeforeUnmount(() => {
     0 1px 3px rgba(16, 44, 54, 0.14),
     inset 0 1px 4px rgba(185, 45, 45, 0.2);
 }
+.record-fit-slot {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.record-fit {
+  display: flex;
+  flex-direction: column;
+  zoom: var(--record-fit);
+}
 .record-panel-row {
   flex: none;
   max-width: 100%;
@@ -242,7 +331,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #dce5eb;
 }
 .record-panel-row :deep(.crow) { border-bottom: 0; width: 100%; }
-.record-panel-body { flex: 1 1 auto; overflow: auto; min-height: 0; padding: 8px 12px 22px; }
+.record-panel-body { flex: 1 1 auto; overflow: auto; min-height: 0; height: 100%; padding: 8px 12px 22px; }
 .record-panel-edge {
   position: absolute;
   z-index: 4;

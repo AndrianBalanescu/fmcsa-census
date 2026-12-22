@@ -37,6 +37,18 @@ try:
     from ingest.oos_selection import oos_joins
 except ImportError:
     from oos_selection import oos_joins
+try:
+    from ingest.census_company_fields import (
+        CENSUS_COMPANY_FIELD_NAMES,
+        census_company_ledger_fields,
+        census_company_select,
+    )
+except ImportError:
+    from census_company_fields import (
+        CENSUS_COMPANY_FIELD_NAMES,
+        census_company_ledger_fields,
+        census_company_select,
+    )
 
 DATA_DIR = "data"
 RAW_DIR = os.path.join(DATA_DIR, "raw")
@@ -52,6 +64,7 @@ SOURCE_IDS = {
     "roadside_units": "rbkj-cgst",
     "insurance": "c5y8-a4uz",
     "violations": "8mt8-2mdr",
+    "inspection_violations": "876r-jsdb",
     "authority_history": "9mw4-x3tu",
 }
 
@@ -65,6 +78,7 @@ SOURCE_PATHS = {
     "roadside_units": os.path.join(RAW_DIR, "roadside_units.csv"),
     "insurance": os.path.join(RAW_DIR, "insurance.csv"),
     "violations": os.path.join(RAW_DIR, "violations.csv"),
+    "inspection_violations": os.path.join(RAW_DIR, "inspection_violations.csv"),
     "authority_history": os.path.join(RAW_DIR, "authority_history.csv"),
 }
 
@@ -77,6 +91,7 @@ DATASET_FILES = (
 # seven-file offline download and they are not required for an older generation.
 COMPANION_FILES = (
     "violations.parquet",
+    "inspection_violations.parquet",
     "authority_history.parquet",
     "roadside_units.parquet",
     "category_pool.json",
@@ -84,6 +99,7 @@ COMPANION_FILES = (
     "inactive_census.parquet",
     "inactive_contacts.parquet",
     "violation_codes.json",
+    "violation_code_tops.json",
     "trailer_seen.parquet",
     # Snapshot-invariant desk signals: one row per USDOT plus the snapshot
     # scalars. The browser reads these instead of rescanning the history,
@@ -97,6 +113,20 @@ _SODA_BASE_URL = "https://data.transportation.gov/resource"
 _SODA_PAGE_SIZE = 100_000
 _SODA_USER_AGENT = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"
 _SODA_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+# 876r-jsdb also publishes part numbers, unit ids, citation numbers and defect
+# verification. The card and the CHANGE_DATE merge do not read those columns.
+# A 5,000-row page on 2026-12-19 was 756,209 bytes for the whole row and
+# 583,707 bytes for this list.
+_SODA_SELECT = {
+    "inspection_violations": (
+        "change_date,inspection_id,insp_violation_id,seq_no,"
+        "insp_viol_unit,out_of_service_indicator,viol_code,viol_desc"
+    ),
+}
+
+
+def _soda_select(name):
+    return _SODA_SELECT.get(name) or ""
 
 
 def _soda_url(path, params=None):
@@ -243,10 +273,12 @@ def _count_csv_file(handle):
         text.detach()
 
 
-def _fetch_soda_page(name, dataset_id, offset, limit, expected_records, where=None):
+def _fetch_soda_page(name, dataset_id, offset, limit, expected_records, where=None, select=None):
     params = {"$limit": str(limit), "$offset": str(offset), "$order": ":id"}
     if where:
         params["$where"] = where
+    if select:
+        params["$select"] = select
     url = _soda_url(f"{dataset_id}.csv", params)
     last_error = None
     for attempt in range(1, 4):
@@ -308,6 +340,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
     total = _soda_total_rows(dataset_id, where)
     version = _soda_source_version(dataset_id)
     where_key = where or ""
+    select = _soda_select(name)
 
     records = 0
     header_names = None
@@ -324,6 +357,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
         and state.get("source_version") == version
         and state.get("page_size") == page_size
         and (state.get("where") or "") == where_key
+        and (state.get("select") or "") == select
         and isinstance(state.get("records"), int)
         and 0 <= state["records"] <= total
         and isinstance(state.get("bytes"), int)
@@ -351,7 +385,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
 
     with open(temporary, "ab") as output:
         if total == 0 and header_names is None:
-            names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0, where)
+            names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0, where, select)
             header_names = _soda_export_names(dataset_id, names)
             state_names = names
             output.write((",".join(header_names) + "\n").encode("utf-8"))
@@ -361,12 +395,13 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": page_size,
                 "source_version": version, "api_names": names, "where": where_key,
+                "select": select,
                 "records": 0, "bytes": bytes_written, "header_names": header_names,
             })
 
         while records < total:
             expected = min(page_size, total - records)
-            names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected, where)
+            names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected, where, select)
             if header_names is None:
                 header_names = _soda_export_names(dataset_id, names)
                 state_names = names
@@ -387,6 +422,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": page_size,
                 "source_version": version, "api_names": names, "where": where_key,
+                "select": select,
                 "records": records, "bytes": bytes_written, "header_names": header_names,
             })
             print(f"    [soda] {name}: {records:,}/{total:,} records")
@@ -409,14 +445,20 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
     return True
 
 
-# Inspections and crashes carry a federal CHANGE_DATE on the row. A file already
-# on disk is updated from rows whose change_date is at or after the newest value
-# stored, matched by id. Census, orders, insurance, and the roadside files do
-# not have that column. A row that leaves the federal extract is not in the
-# delta; the next full download is what removes it.
+# Inspections, crashes, and the MCMIS violation lines carry a federal
+# CHANGE_DATE. A file already on disk is updated from rows whose change_date
+# is at or after the newest value stored. Inspections and crashes match by
+# INSPECTION_ID or CRASH_ID. MCMIS citation lines cannot match only on
+# INSP_VIOLATION_ID: a republished inspection gets new violation ids, and the
+# retired ids stay in the stored CSV. That merge replaces every stored line
+# for an inspection_id that appears in the delta. Census, orders, insurance,
+# the roadside file, and the monthly SMS violation extract do not use this
+# path. A row that leaves the federal extract is not in the delta; the next
+# full download is what removes it.
 _CHANGE_DATE_SOURCES = {
     "inspections": ("INSPECTION_ID", "CHANGE_DATE", "change_date"),
     "crashes": ("CRASH_ID", "CHANGE_DATE", "change_date"),
+    "inspection_violations": ("INSP_VIOLATION_ID", "CHANGE_DATE", "change_date"),
 }
 
 
@@ -480,6 +522,62 @@ def _merge_change_delta(base_path, delta_path, id_column):
     os.replace(temporary, base_path)
 
 
+def _csv_column(header, wanted):
+    wanted = wanted.upper()
+    for name in header:
+        if name.upper() == wanted:
+            return name
+    raise RuntimeError(f"CSV has no {wanted} column")
+
+
+def _merge_inspection_violation_delta(base_path, delta_path):
+    """Replace every stored citation line for an inspection named in the delta.
+
+    Matching only INSP_VIOLATION_ID keeps retired ids after FMCSA republishes
+    an inspection. On 876r-jsdb checked 2026-12-21, no inspection had more
+    than one CHANGE_DATE, and the current rows for inspection 89760030 all
+    carried that inspection's CHANGE_DATE. A change_date delta therefore
+    contains the complete current line set for each touched inspection.
+    """
+    header = _csv_header(base_path)
+    if _csv_header(delta_path) != header:
+        raise RuntimeError(f"delta columns do not match {os.path.basename(base_path)}")
+    inspection_column = _csv_column(header, "INSPECTION_ID")
+    quoted_inspection = '"' + inspection_column.replace('"', '""') + '"'
+    select_list = ", ".join('"' + name.replace('"', '""') + '"' for name in header)
+    temporary = base_path + ".merge.csv"
+    base_sql = base_path.replace("'", "''")
+    delta_sql = delta_path.replace("'", "''")
+    out_sql = temporary.replace("'", "''")
+    con = duckdb.connect()
+    try:
+        con.execute("SET memory_limit='2GB'")
+        con.execute("SET threads=1")
+        con.execute(
+            f"""
+            COPY (
+                SELECT {select_list}
+                FROM read_csv('{base_sql}', header=true, all_varchar=true) base
+                WHERE nullif(trim(base.{quoted_inspection}), '') IS NULL
+                   OR nullif(trim(base.{quoted_inspection}), '') NOT IN (
+                        SELECT DISTINCT nullif(trim({quoted_inspection}), '')
+                        FROM read_csv('{delta_sql}', header=true, all_varchar=true)
+                        WHERE nullif(trim({quoted_inspection}), '') IS NOT NULL
+                   )
+                UNION ALL
+                SELECT {select_list} FROM read_csv('{delta_sql}', header=true, all_varchar=true)
+            ) TO '{out_sql}' (FORMAT CSV, HEADER)
+            """
+        )
+    except Exception:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
+    finally:
+        con.close()
+    os.replace(temporary, base_path)
+
+
 def _refresh_change_date(name, dataset_id, target, spec):
     """True when the file on disk was brought forward by CHANGE_DATE.
 
@@ -502,7 +600,10 @@ def _refresh_change_date(name, dataset_id, target, spec):
             os.remove(delta_path)
             print(f"  [source] {name}: no rows at or after {watermark}")
             return True
-        _merge_change_delta(target, delta_path, id_column)
+        if name == "inspection_violations":
+            _merge_inspection_violation_delta(target, delta_path)
+        else:
+            _merge_change_delta(target, delta_path, id_column)
         os.remove(delta_path)
         print(f"  [source] {name}: merged {delta_rows:,} rows touched since {watermark}")
         return True
@@ -519,9 +620,11 @@ def _refresh_change_date(name, dataset_id, target, spec):
 def refresh_sources(force=False):
     """Download FMCSA source files whose public rowsUpdatedAt changed.
 
-    Inspections and crashes, when a CSV is already on disk, download the rows
-    with change_date at or after the newest stored value and merge them by id.
-    Every other source is still the whole file.
+    Inspections, crashes, and MCMIS violation lines, when a CSV is already on
+    disk, download the rows with change_date at or after the newest stored
+    value. Inspections and crashes merge by id. MCMIS citation lines replace
+    every stored line for an inspection_id that appears in the delta. Every
+    other source is still the whole file.
     """
     state_file = os.path.join(OUT_DIR, "source_versions.json")
     try:
@@ -778,8 +881,20 @@ def _federal_ymd(column):
     return federal_ymd_sql(column)
 
 
-def build_violations(con, csv_path, out_parquet, out_json, updated):
-    """Citation rows for one USDOT, plus a code census small enough to load once."""
+def _clean_basic_label(value):
+    text = (value or "").replace("&#8203;", "").replace("\u200b", "").strip()
+    return text
+
+
+def _write_json(path, payload):
+    temporary = path + ".part"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, separators=(",", ":"))
+    os.replace(temporary, path)
+
+
+def build_violations(con, csv_path, out_parquet):
+    """Citation rows for one USDOT. The page bites are written after the profile exists."""
     if not (csv_path and os.path.exists(csv_path)):
         raise FileNotFoundError(f"violations CSV missing: {csv_path}")
     print("\n--- Building violations.parquet ---")
@@ -800,41 +915,276 @@ def build_violations(con, csv_path, out_parquet, out_json, updated):
         WHERE try_cast(nullif(trim(dot_number), '') AS UINTEGER) > 0
         ORDER BY dot, ymd DESC, viol_code, unique_id
     """, out_parquet, compression_level=19)
+    rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]
+    print(f"  wrote {int(rows):,} citation rows in {time.time() - t0:.1f}s")
+
+
+def _violation_label_counts(con, source, column):
+    """Citation-row counts for one label column, keyed by violation code.
+
+    The first pair is the text with the most rows. A later monthly file can
+    write two texts on one code; the bite keeps every text and its count.
+    """
+    rows = con.execute(f"""
+        SELECT viol_code, {column}, count(*)::BIGINT
+        FROM read_parquet('{source}')
+        WHERE viol_code IS NOT NULL AND viol_code <> ''
+          AND {column} IS NOT NULL AND CAST({column} AS VARCHAR) <> ''
+        GROUP BY 1, 2
+    """).fetchall()
+    by_code = {}
+    for code, text, n in rows:
+        by_code.setdefault(code, []).append((str(text), int(n)))
+    for code in by_code:
+        by_code[code].sort(key=lambda item: (-item[1], item[0]))
+    return by_code
+
+
+def write_violation_bites(con, parquet_path, out_json, out_tops, details_parquet, updated):
+    """Code census and top-100 company lists. The browser reads these instead of the citation parquet."""
+    if not (parquet_path and os.path.isfile(parquet_path)):
+        raise FileNotFoundError(f"violations parquet missing: {parquet_path}")
+    print("\n--- Building violation code bites ---")
+    t0 = time.time()
+    source = _sql_string(parquet_path)
+    bounds = con.execute(f"""
+        SELECT
+            max(ymd)::INTEGER,
+            cast(strftime(try_strptime(cast(max(ymd) AS VARCHAR), '%Y%m%d') - INTERVAL 7 DAY, '%Y%m%d') AS INTEGER),
+            cast(strftime(try_strptime(cast(max(ymd) AS VARCHAR), '%Y%m%d') - INTERVAL 30 DAY, '%Y%m%d') AS INTEGER),
+            cast(strftime(try_strptime(cast(max(ymd) AS VARCHAR), '%Y%m%d') - INTERVAL 365 DAY, '%Y%m%d') AS INTEGER)
+        FROM read_parquet('{source}')
+        WHERE ymd BETWEEN 19900101 AND 21001231
+    """).fetchone()
+    latest, week_from, month_from, year_from = (int(bounds[0] or 0), int(bounds[1] or 0), int(bounds[2] or 0), int(bounds[3] or 0))
+    if latest < 19900101 or week_from < 19900101 or month_from < 19900101 or year_from < 19900101:
+        raise RuntimeError("violation citation file has no usable inspection date")
     codes = con.execute(f"""
-        SELECT viol_code, any_value(basic_desc) basic_desc,
-            count(*)::BIGINT cites, count(DISTINCT dot)::BIGINT carriers
-        FROM read_parquet('{_sql_string(out_parquet)}')
+        SELECT viol_code,
+            count(*)::BIGINT, count(DISTINCT dot)::BIGINT,
+            sum(CASE WHEN oos THEN 1 ELSE 0 END)::BIGINT,
+            sum(CASE WHEN ymd >= {week_from} THEN 1 ELSE 0 END)::BIGINT,
+            sum(CASE WHEN ymd >= {month_from} THEN 1 ELSE 0 END)::BIGINT,
+            sum(CASE WHEN ymd >= {year_from} THEN 1 ELSE 0 END)::BIGINT,
+            max(ymd)::INTEGER,
+            min(severity_weight),
+            max(severity_weight)
+        FROM read_parquet('{source}')
         WHERE viol_code IS NOT NULL AND viol_code <> ''
         GROUP BY viol_code
-        ORDER BY cites DESC, viol_code
+        ORDER BY count(*) DESC, viol_code
     """).fetchall()
+    basics = _violation_label_counts(con, source, "basic_desc")
+    groups = _violation_label_counts(con, source, "group_desc")
+    sections = _violation_label_counts(con, source, "section_desc")
+    severity_rows = con.execute(f"""
+        SELECT viol_code, severity_weight, count(*)::BIGINT
+        FROM read_parquet('{source}')
+        WHERE viol_code IS NOT NULL AND viol_code <> ''
+          AND severity_weight IS NOT NULL
+        GROUP BY 1, 2
+    """).fetchall()
+    severities = {}
+    for code, weight, n in severity_rows:
+        severities.setdefault(code, []).append((float(weight), int(n)))
+    for code in severities:
+        severities[code].sort(key=lambda item: (item[0], -item[1]))
     census = con.execute(f"""
-        SELECT count(*)::BIGINT,
-            count(DISTINCT dot)::BIGINT,
-            count(DISTINCT viol_code)::BIGINT
-        FROM read_parquet('{_sql_string(out_parquet)}')
+        SELECT count(*)::BIGINT, count(DISTINCT dot)::BIGINT, count(DISTINCT viol_code)::BIGINT
+        FROM read_parquet('{source}')
     """).fetchone()
+    items = []
+    for code, cites, carriers, oos, week, month, year, last_ymd, severity_min, severity in codes:
+        if not code:
+            continue
+        basic_rows = basics.get(code) or []
+        group_rows = groups.get(code) or []
+        section_rows = sections.get(code) or []
+        weight_rows = severities.get(code) or []
+        item = {
+            "violCode": code,
+            "basicDesc": _clean_basic_label(basic_rows[0][0] if basic_rows else ""),
+            "groupDesc": group_rows[0][0] if group_rows else "",
+            "sectionDesc": section_rows[0][0] if section_rows else "",
+            "cites": int(cites),
+            "carriers": int(carriers),
+            "oos": int(oos or 0),
+            "week": int(week or 0),
+            "month": int(month or 0),
+            "year": int(year or 0),
+            "lastYmd": int(last_ymd or 0),
+            "severity": None if severity is None else float(severity),
+        }
+        if len(basic_rows) > 1:
+            item["basicTexts"] = [
+                {"text": _clean_basic_label(text), "cites": n} for text, n in basic_rows
+            ]
+        if len(group_rows) > 1:
+            item["groupTexts"] = [{"text": text, "cites": n} for text, n in group_rows]
+        if len(section_rows) > 1:
+            item["sectionTexts"] = [{"text": text, "cites": n} for text, n in section_rows]
+        if severity_min is not None and severity is not None and float(severity_min) != float(severity):
+            item["severityMin"] = float(severity_min)
+            item["severityWeights"] = [
+                {"weight": weight, "cites": n} for weight, n in weight_rows
+            ]
+        items.append(item)
     payload = {
         "rows": int(census[0]),
         "carriers": int(census[1]),
         "codes": int(census[2]),
         "updated": updated,
-        "items": [
-            {
-                "violCode": code,
-                "basicDesc": desc or "",
-                "cites": int(cites),
-                "carriers": int(carriers),
-            }
-            for code, desc, cites, carriers in codes
-            if code
-        ],
+        "latest": latest,
+        "weekFrom": week_from,
+        "monthFrom": month_from,
+        "yearFrom": year_from,
+        "items": items,
     }
-    temporary = out_json + ".part"
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, separators=(",", ":"))
-    os.replace(temporary, out_json)
-    print(f"  wrote {payload['rows']:,} citation rows and {len(payload['items']):,} codes in {time.time() - t0:.1f}s")
+    _write_json(out_json, payload)
+
+    tops = {}
+    wanted = set()
+    windows = (("all", "TRUE"), ("7", f"ymd >= {week_from}"), ("30", f"ymd >= {month_from}"), ("365", f"ymd >= {year_from}"))
+    for window, predicate in windows:
+        rows = con.execute(f"""
+            SELECT viol_code, dot, cites, oos_n, last_ymd FROM (
+                SELECT viol_code, dot,
+                    count(*)::INTEGER AS cites,
+                    sum(CASE WHEN oos THEN 1 ELSE 0 END)::INTEGER AS oos_n,
+                    max(ymd)::INTEGER AS last_ymd,
+                    row_number() OVER (PARTITION BY viol_code ORDER BY count(*) DESC, dot) AS rn
+                FROM read_parquet('{source}')
+                WHERE viol_code IS NOT NULL AND viol_code <> '' AND {predicate}
+                GROUP BY viol_code, dot
+            )
+            WHERE rn <= 100
+            ORDER BY viol_code, cites DESC, dot
+        """).fetchall()
+        for code, dot, cites, oos_n, last_ymd in rows:
+            if not code or not dot:
+                continue
+            tops.setdefault(code, {}).setdefault(window, []).append(
+                [int(dot), int(cites), int(oos_n or 0), int(last_ymd or 0)]
+            )
+            wanted.add(int(dot))
+
+    names = {}
+    if details_parquet and os.path.isfile(details_parquet) and wanted:
+        con.execute("CREATE OR REPLACE TEMP TABLE violation_top_dots (dot UINTEGER)")
+        con.executemany("INSERT INTO violation_top_dots VALUES (?)", [(dot,) for dot in sorted(wanted)])
+        for dot, name in con.execute(f"""
+            SELECT d.dot, d.name
+            FROM read_parquet('{_sql_string(details_parquet)}') d
+            JOIN violation_top_dots w ON w.dot = d.dot
+        """).fetchall():
+            text = str(name or "").strip()
+            if dot and text:
+                names[str(int(dot))] = text
+    _write_json(out_tops, {
+        "latest": latest,
+        "weekFrom": week_from,
+        "monthFrom": month_from,
+        "yearFrom": year_from,
+        "names": names,
+        "codes": tops,
+    })
+    print(
+        f"  wrote {payload['codes']:,} codes and top lists for {len(tops):,} codes"
+        f" in {time.time() - t0:.1f}s"
+    )
+
+
+def build_inspection_violations(con, viol_csv, insp_csv, out_parquet):
+    """MCMIS citation lines, one row per cited violation, joined to its inspection.
+
+    876r-jsdb has the code and the text and no USDOT. The inspection file
+    supplies the DOT, the date, and the report number on inspection_id.
+    A citation whose inspection is absent from that file keeps a null DOT.
+    The browser reads one DOT, so that row stays out of a company card.
+    One inspection keeps one line per seq_no. A leftover republish copy is
+    the row with the older CHANGE_DATE, then the lower INSP_VIOLATION_ID.
+    """
+    if not (viol_csv and os.path.exists(viol_csv)):
+        raise FileNotFoundError(f"inspection violations CSV missing: {viol_csv}")
+    if not (insp_csv and os.path.exists(insp_csv)):
+        raise FileNotFoundError(f"inspections CSV missing: {insp_csv}")
+    print("\n--- Building inspection_violations.parquet ---")
+    t0 = time.time()
+    viol_sql = _sql_string(viol_csv)
+    header = _csv_header(viol_csv)
+    _csv_column(header, "CHANGE_DATE")
+    _csv_column(header, "INSPECTION_ID")
+    _csv_column(header, "SEQ_NO")
+    _csv_column(header, "INSP_VIOLATION_ID")
+    source_rows = con.execute(f"""
+        SELECT
+            count(*)::BIGINT AS raw_rows,
+            count(*) FILTER (WHERE nullif(trim(inspection_id), '') IS NOT NULL)::BIGINT AS with_inspection
+        FROM read_csv('{viol_sql}', header=true, all_varchar=true)
+    """).fetchone()
+    _copy_supplementary(con, f"""
+        WITH src AS (
+            SELECT
+                nullif(trim(inspection_id), '') inspection_id,
+                nullif(trim(insp_violation_id), '') violation_id,
+                try_cast(nullif(trim(seq_no), '') AS INTEGER) seq_no,
+                nullif(upper(trim(viol_code)), '') viol_code,
+                nullif(trim(viol_desc), '') viol_desc,
+                upper(trim(coalesce(out_of_service_indicator, ''))) = 'Y' oos,
+                nullif(trim(insp_viol_unit), '') unit,
+                nullif(trim(change_date), '') change_date
+            FROM read_csv('{viol_sql}', header=true, all_varchar=true)
+            WHERE nullif(trim(inspection_id), '') IS NOT NULL
+        ),
+        ranked AS (
+            SELECT *,
+                row_number() OVER (
+                    PARTITION BY inspection_id, seq_no
+                    ORDER BY change_date DESC NULLS LAST, violation_id DESC NULLS LAST
+                ) AS keep
+            FROM src
+        )
+        SELECT
+            try_cast(nullif(trim(i.dot_number), '') AS UINTEGER) dot,
+            v.inspection_id,
+            v.violation_id,
+            v.seq_no,
+            v.viol_code,
+            v.viol_desc,
+            v.oos,
+            v.unit,
+            nullif(trim(i.report_number), '') report_no,
+            try_cast(strftime(try_strptime(nullif(trim(i.insp_date), ''), '%Y%m%d'), '%Y%m%d') AS INTEGER) ymd
+        FROM ranked v
+        LEFT JOIN read_csv('{_sql_string(insp_csv)}', header=true, all_varchar=true) i
+            ON v.inspection_id = nullif(trim(i.inspection_id), '')
+        WHERE v.keep = 1
+        ORDER BY dot NULLS LAST, ymd DESC NULLS LAST, inspection_id, seq_no, violation_id
+    """, out_parquet, compression_level=19)
+    unmatched = con.execute(f"""
+        SELECT count(*)::BIGINT FROM read_parquet('{_sql_string(out_parquet)}') WHERE dot IS NULL
+    """).fetchone()[0]
+    kept = con.execute(
+        f"SELECT count(*)::BIGINT FROM read_parquet('{_sql_string(out_parquet)}')"
+    ).fetchone()[0]
+    duplicate_seq = con.execute(f"""
+        SELECT count(*)::BIGINT FROM (
+            SELECT inspection_id, seq_no
+            FROM read_parquet('{_sql_string(out_parquet)}')
+            GROUP BY 1, 2
+            HAVING count(*) > 1
+        )
+    """).fetchone()[0]
+    if duplicate_seq:
+        raise RuntimeError(
+            f"inspection_violations.parquet still has {int(duplicate_seq):,} duplicate inspection_id+seq_no groups"
+        )
+    dropped = int(source_rows[1]) - int(kept)
+    print(
+        f"  inspection violations in {time.time() - t0:.1f}s; "
+        f"{int(unmatched):,} rows with no inspection DOT; "
+        f"{dropped:,} superseded citation rows dropped"
+    )
 
 
 def build_authority_history(con, csv_path, out_parquet):
@@ -920,6 +1270,13 @@ def build_inactive_census(con, csv_path, out_parquet):
         nullif(trim(email_address), '') email_address,
         nullif(trim(company_officer_1), '') company_officer_1,
         nullif(trim(company_officer_2), '') company_officer_2,
+        nullif(regexp_replace(coalesce(fax, ''), '[^0-9]', '', 'g'), '') fax,
+        nullif(regexp_replace(coalesce(cell_phone, ''), '[^0-9]', '', 'g'), '') cell_phone,
+        nullif(trim(carrier_mailing_street), '') carrier_mailing_street,
+        nullif(trim(carrier_mailing_city), '') carrier_mailing_city,
+        nullif(trim(carrier_mailing_state), '') carrier_mailing_state,
+        nullif(trim(carrier_mailing_zip), '') carrier_mailing_zip,
+        nullif(trim(carrier_mailing_country), '') carrier_mailing_country,
         nullif(trim(power_units), '') power_units,
         nullif(trim(truck_units), '') truck_units,
         nullif(trim(bus_units), '') bus_units,
@@ -972,9 +1329,11 @@ def _supplementary_schema_stale(con, out_dir):
     # is stale: the browser would otherwise range-read an old shape forever.
     companions = {
         'roadside_units': {'dot', 'insp_date', 'ymd', 'vin', 'unit_make',
+                           'unit_type_desc', 'unit_type_desc2',
                            'vehicle_oos_total', 'driver_oos_total'},
         'trailer_seen': {'dot', 'trailers', 'shared'},
         'insurance_filings': {'dot', 'form_code', 'effective_date'},
+        'inactive_census': {'dot', 'fax', 'cell_phone', 'carrier_mailing_street'},
     }
     for name, columns in companions.items():
         path = os.path.join(out_dir, name + '.parquet')
@@ -1031,13 +1390,25 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
             AND (try_strptime(nullif(trim(change_date),''),'%Y%m%d %H%M') AT TIME ZONE 'UTC') >= (try_strptime('{cutoff}','%Y%m%d') AT TIME ZONE 'UTC')""")
 
     # One current row per DOT. The year log stores a row only when a value changes.
+    # Company identity and contact columns use the same cleaning as carriers_details,
+    # so a later ledger step can be matched to the published filing.
     snapshot_sql=f"""SELECT try_cast(regexp_replace(coalesce(c.dot_number,''),'[^0-9]','','g') AS UINTEGER) dot,
       nullif(trim(c.phy_state),'') st,nullif(trim(c.status_code),'') status,
-      nullif(trim(c.legal_name),'') name, nullif(trim(c.dba_name),'') dba,
+      coalesce(nullif(trim(c.legal_name), ''), '(NAME NOT ON FILE)') name, nullif(trim(c.dba_name),'') dba,
+      try_cast(CASE WHEN c.docket1prefix IN ('MC', 'FF')
+                    THEN regexp_replace(coalesce(c.docket1,''), '[^0-9]', '', 'g')
+                    ELSE NULL END AS UINTEGER) mc,
       nullif(trim(c.phy_street),'') street, nullif(trim(c.phy_city),'') city, nullif(trim(c.phy_zip),'') zip,
+      coalesce(nullif(trim(c.phy_country), ''), 'US') country,
       nullif(regexp_replace(coalesce(c.phone,''),'[^0-9]','','g'),'') phone,
+      nullif(regexp_replace(coalesce(c.fax,''),'[^0-9]','','g'),'') fax,
+      nullif(regexp_replace(coalesce(c.cell_phone,''),'[^0-9]','','g'),'') cell_phone,
       nullif(trim(c.email_address),'') email,
       nullif(trim(c.company_officer_1),'') officer_1, nullif(trim(c.company_officer_2),'') officer_2,
+      nullif(trim(c.carrier_mailing_street),'') mail_street, nullif(trim(c.carrier_mailing_city),'') mail_city,
+      nullif(trim(c.carrier_mailing_state),'') mail_st, nullif(trim(c.carrier_mailing_zip),'') mail_zip,
+      nullif(trim(c.carrier_mailing_country),'') mail_country,
+      nullif(trim(c.business_org_desc),'') business_org_desc, nullif(trim(c.carship),'') carship,
       nullif(trim(c.carrier_operation),'') op_type,nullif(trim(c.mcs150_date),'') mcs150_date,
       nullif(trim(c.add_date),'') add_date,nullif(trim(c.hm_ind),'') hazmat_indicator,nullif(trim(c.crgo_genfreight),'') general_freight,
       try_cast(nullif(trim(c.mcs150_mileage),'') AS BIGINT) mcs150_mileage,nullif(trim(c.mcs150_mileage_year),'') mcs150_mileage_year,
@@ -1045,9 +1416,15 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
       nullif(trim(a.property_chk),'') property_chk,nullif(trim(a.passenger_chk),'') passenger_chk,nullif(trim(a.hhg_chk),'') hhg_chk,
       nullif(trim(a.private_auth_chk),'') private_auth_chk,nullif(trim(a.enterprise_chk),'') enterprise_chk,
       nullif(trim(a.bipd_file),'') bipd_on_file,nullif(trim(a.bond_file),'') bond_on_file,nullif(trim(a.cargo_file),'') cargo_file,
+      nullif(trim(a.bond_req),'') bond_required,nullif(trim(a.cargo_req),'') cargo_required,
       try_cast(nullif(trim(a.min_cov_amount),'') AS INTEGER) bipd_required_amount,try_cast(nullif(trim(c.power_units),'') AS INTEGER) power_units,
-      try_cast(nullif(trim(c.truck_units),'') AS INTEGER) truck_units,try_cast(nullif(trim(c.total_drivers),'') AS INTEGER) drivers,
-      try_cast(nullif(trim(c.total_cdl),'') AS INTEGER) cdl_drivers,nullif(trim(c.safety_rating),'') safety_rating
+      try_cast(nullif(trim(c.truck_units),'') AS INTEGER) truck_units,try_cast(nullif(trim(c.bus_units),'') AS INTEGER) bus_units,
+      try_cast(nullif(trim(c.total_drivers),'') AS INTEGER) drivers,
+      try_cast(nullif(trim(c.total_cdl),'') AS INTEGER) cdl_drivers,
+      try_cast(nullif(trim(c.total_intrastate_drivers),'') AS INTEGER) intrastate_drivers,
+      nullif(trim(c.safety_rating),'') safety_rating,nullif(trim(c.safety_rating_date),'') safety_rating_date,
+      nullif(trim(c.review_date),'') review_date,nullif(trim(c.review_type),'') review_type,
+      {census_company_select('c')}
       FROM read_csv('{_sql_string(census_csv)}',header=true,all_varchar=true,ignore_errors=true) c
       LEFT JOIN (SELECT * EXCLUDE(rn) FROM (SELECT *,row_number() OVER(
         PARTITION BY try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER)
@@ -1074,10 +1451,30 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
           ('hhg_chk','authority','Household goods check changed'),('private_auth_chk','authority','Private authority check changed'),
           ('enterprise_chk','authority','Enterprise check changed'),
           ('bipd_on_file','insurance','BIPD filing changed'),('bond_on_file','insurance','Bond filing changed'),
-          ('cargo_file','insurance','Cargo filing changed'),('bipd_required_amount','insurance','Required BIPD amount changed'),('power_units','fleet','Power units changed'),
-          ('truck_units','fleet','Straight trucks changed'),('drivers','fleet','Driver count changed'),('cdl_drivers','fleet','CDL driver count changed'),
+          ('cargo_file','insurance','Cargo filing changed'),('bipd_required_amount','insurance','Required BIPD amount changed'),
+          ('bond_required','insurance','Bond required flag changed'),('cargo_required','insurance','Cargo required flag changed'),
+          ('power_units','fleet','Power units changed'),
+          ('truck_units','fleet','Straight trucks changed'),('bus_units','fleet','Bus units changed'),
+          ('drivers','fleet','Driver count changed'),('cdl_drivers','fleet','CDL driver count changed'),
+          ('intrastate_drivers','fleet','Intrastate driver count changed'),
           ('mcs150_mileage','fleet','Reported mileage changed'),('mcs150_mileage_year','fleet','Reported mileage year changed'),
-          ('safety_rating','safety_rating','Safety rating changed')]
+          ('safety_rating','safety_rating','Safety rating changed'),
+          ('safety_rating_date','safety_rating','Safety rating date changed'),
+          ('review_date','safety_rating','Review date changed'),('review_type','safety_rating','Review type changed'),
+          ('add_date','registration','Census add date changed'),
+          ('name','identity','Legal name changed'),('dba','identity','DBA changed'),
+          ('officer_1','identity','Officer 1 changed'),('officer_2','identity','Officer 2 changed'),
+          ('mc','identity','MC docket changed'),('business_org_desc','identity','Business organization changed'),
+          ('carship','identity','Carrier/shipper flag changed'),
+          ('street','contact','Physical street changed'),('city','contact','Physical city changed'),
+          ('st','contact','Physical state changed'),('zip','contact','Physical ZIP changed'),
+          ('country','contact','Physical country changed'),
+          ('phone','contact','Phone changed'),('fax','contact','Fax changed'),
+          ('cell_phone','contact','Cell phone changed'),('email','contact','Email changed'),
+          ('mail_street','contact','Mailing street changed'),('mail_city','contact','Mailing city changed'),
+          ('mail_st','contact','Mailing state changed'),('mail_zip','contact','Mailing ZIP changed'),
+          ('mail_country','contact','Mailing country changed')]
+        fields.extend(census_company_ledger_fields())
         for field,category,title in fields:
             if field not in previous_cols:
                 continue
@@ -1140,14 +1537,19 @@ def build_change_ledger(con, census_csv, awh_csv, crash_csv, insp_csv, previous_
 # second run after the snapshot gains them, so the first new snapshot is a
 # baseline rather than a change for every DOT.
 PROFILE_HISTORY_FIELDS = (
-    'st', 'status', 'name', 'dba', 'street', 'city', 'zip', 'phone', 'email', 'officer_1', 'officer_2',
-    'op_type', 'mcs150_date', 'hazmat_indicator', 'general_freight',
+    'st', 'status', 'name', 'dba', 'mc', 'street', 'city', 'zip', 'country',
+    'phone', 'fax', 'cell_phone', 'email', 'officer_1', 'officer_2',
+    'mail_street', 'mail_city', 'mail_st', 'mail_zip', 'mail_country',
+    'business_org_desc', 'carship',
+    'op_type', 'mcs150_date', 'add_date', 'hazmat_indicator', 'general_freight',
     'common_auth', 'contract_auth', 'broker_auth',
     'property_chk', 'passenger_chk', 'hhg_chk', 'private_auth_chk', 'enterprise_chk',
-    'bipd_on_file', 'bond_on_file', 'cargo_file',
-    'bipd_required_amount', 'power_units', 'truck_units', 'drivers', 'cdl_drivers',
-    'mcs150_mileage', 'mcs150_mileage_year', 'safety_rating',
-)
+    'bipd_on_file', 'bond_on_file', 'cargo_file', 'bond_required', 'cargo_required',
+    'bipd_required_amount', 'power_units', 'truck_units', 'bus_units', 'drivers', 'cdl_drivers',
+    'intrastate_drivers',
+    'mcs150_mileage', 'mcs150_mileage_year', 'safety_rating', 'safety_rating_date',
+    'review_date', 'review_type',
+) + CENSUS_COMPANY_FIELD_NAMES
 PROFILE_HISTORY_DAYS = 366 * 3
 
 def append_profile_history(con, previous_snapshot, next_snapshot, history_path):
@@ -1329,6 +1731,13 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                 nullif(trim(email_address), '') AS email,
                 nullif(trim(company_officer_1), '') AS officer_1,
                 nullif(trim(company_officer_2), '') AS officer_2,
+                nullif(regexp_replace(coalesce(fax,''), '[^0-9]', '', 'g'), '') AS fax,
+                nullif(regexp_replace(coalesce(cell_phone,''), '[^0-9]', '', 'g'), '') AS cell_phone,
+                nullif(trim(carrier_mailing_street), '') AS mail_street,
+                nullif(trim(carrier_mailing_city), '') AS mail_city,
+                nullif(trim(carrier_mailing_state), '') AS mail_st,
+                nullif(trim(carrier_mailing_zip), '') AS mail_zip,
+                nullif(trim(carrier_mailing_country), '') AS mail_country,
                 try_cast(nullif(trim(power_units), '') AS UINTEGER) AS power_units,
                 try_cast(nullif(trim(truck_units), '') AS UINTEGER) AS truck_units,
                 try_cast(nullif(trim(total_drivers), '') AS UINTEGER) AS drivers,
@@ -1347,7 +1756,8 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
                 nullif(trim(crgo_genfreight), '') AS general_freight,
                 try_cast(nullif(trim(bus_units),'') AS UINTEGER) AS bus_units,
                 nullif(trim(carship), '') AS carship,
-                nullif(trim(business_org_desc), '') AS business_org_desc
+                nullif(trim(business_org_desc), '') AS business_org_desc,
+                {census_company_select()}
             FROM read_csv('{census_csv}', header=true, all_varchar=true, ignore_errors=true)
             WHERE try_cast(regexp_replace(coalesce(dot_number,''),'[^0-9]','','g') AS UINTEGER) IS NOT NULL
               AND status_code IN ('A', 'P')
@@ -1679,6 +2089,12 @@ def write_dataset_meta(out_dir, source_versions=None):
             codes = book.get("codes")
             if isinstance(codes, int) and codes >= 0:
                 row_counts[key] = codes
+        elif filename == "violation_code_tops.json":
+            with open(path, encoding="utf-8") as handle:
+                book = json.load(handle)
+            codes = book.get("codes")
+            if isinstance(codes, dict):
+                row_counts[key] = len(codes)
 
     # Coverage figures the UI must not hardcode. RateConGate carried
     # "1,706,307 of 2,244,301" and "537,994" as literals; both stopped
@@ -1858,7 +2274,17 @@ def main():
                 # the derived artifacts so the browser is not left reading a
                 # generation whose card figures come from the old scans.
                 needs_insights_rebuild = True
-            elif os.path.exists(details_path):
+            else:
+                try:
+                    with open(os.path.join(OUT_DIR, "snapshot_stats.json"), encoding="utf-8") as snap_file:
+                        snap = json.load(snap_file)
+                    # Presence of the key is the stamp. A null value is a real
+                    # absence of that source, not a reason to rebuild forever.
+                    if any(key not in snap for key in ("census", "vehicles", "gaps", "shippers", "fleet_steps", "level_months")):
+                        needs_insights_rebuild = True
+                except Exception:
+                    needs_insights_rebuild = True
+            if os.path.exists(details_path):
                 try:
                     chk_con = duckdb.connect()
                     chk_cols = [c[0] for c in chk_con.execute(f"DESCRIBE SELECT * FROM read_parquet('{details_path}')").fetchall()]
@@ -1996,16 +2422,28 @@ def main():
     if isinstance(violation_version, (int, float)) and violation_version > 0:
         violation_updated = datetime.fromtimestamp(violation_version, timezone.utc).strftime("%Y-%m-%d")
     violation_csv = SOURCE_PATHS["violations"]
-    violation_outputs = ("violations.parquet", "violation_codes.json")
-    if not (reuse_inputs and _reuse_outputs("violations", [violation_csv], violation_outputs)):
-        build_violations(
+    violation_parquet = os.path.join(OUT_DIR, "violations.parquet")
+    if not (reuse_inputs and _reuse_outputs("violations", [violation_csv], ("violations.parquet",))):
+        build_violations(con, violation_csv, violation_parquet)
+        _mark_outputs("violations", [violation_csv])
+    if os.path.isfile(violation_parquet):
+        write_violation_bites(
             con,
-            violation_csv,
-            os.path.join(OUT_DIR, "violations.parquet"),
+            violation_parquet,
             os.path.join(OUT_DIR, "violation_codes.json"),
+            os.path.join(OUT_DIR, "violation_code_tops.json"),
+            os.path.join(OUT_DIR, "carriers_details.parquet"),
             violation_updated,
         )
-        _mark_outputs("violations", [violation_csv])
+    insp_viol_csv = SOURCE_PATHS["inspection_violations"]
+    insp_viol_outputs = ("inspection_violations.parquet",)
+    if not (reuse_inputs and _reuse_outputs(
+        "inspection_violations", [insp_viol_csv, insp_csv], insp_viol_outputs
+    )):
+        build_inspection_violations(
+            con, insp_viol_csv, insp_csv, os.path.join(OUT_DIR, "inspection_violations.parquet")
+        )
+        _mark_outputs("inspection_violations", [insp_viol_csv, insp_csv])
     authority_csv = SOURCE_PATHS["authority_history"]
     if not (reuse_inputs and _reuse_outputs("authority_history", [authority_csv], ("authority_history.parquet",))):
         build_authority_history(con, authority_csv, os.path.join(OUT_DIR, "authority_history.parquet"))

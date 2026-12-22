@@ -17,8 +17,10 @@ import {
   getCarrierChangeSummary,
   getChangeFeedMetadata,
   type CarrierChange,
+  type CarrierSearchResult,
   type ChangeFeedMetadata
 } from '~/composables/useDuckDB'
+import { CENSUS_COMPANY_CHANGE_FIELD } from '~/composables/useCensusCompanyFields'
 
 export interface ChangeCategoryMeta {
   value: string
@@ -84,6 +86,20 @@ export const CHANGE_CATEGORIES: ChangeCategoryMeta[] = [
     shortLabel: 'Registration',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     accentBorderClass: 'border-l-slate-400'
+  },
+  {
+    value: 'identity',
+    label: 'Company identity',
+    shortLabel: 'Identity',
+    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    accentBorderClass: 'border-l-indigo-500'
+  },
+  {
+    value: 'contact',
+    label: 'Contact on the filing',
+    shortLabel: 'Contact',
+    badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+    accentBorderClass: 'border-l-cyan-500'
   }
 ]
 
@@ -530,7 +546,7 @@ export function useCarrierChanges() {
   }
 }
 
-const IDENTITY_RE = /email|phone|name|address|dba|officer/i
+const IDENTITY_RE = /email|phone|fax|cell|name|address|street|city|zip|dba|officer|mail_/i
 const FILING_CATEGORIES = new Set([
   'carrier_status',
   'authority',
@@ -538,15 +554,100 @@ const FILING_CATEGORIES = new Set([
   'safety_rating',
   'registration',
   'operations',
-  'fleet'
+  'fleet',
+  'identity',
+  'contact'
 ])
 
 export function isIdentityChange(change: CarrierChange): boolean {
-  return IDENTITY_RE.test(change.category) || IDENTITY_RE.test(change.change_type) || IDENTITY_RE.test(change.title)
+  return change.category === 'identity' || change.category === 'contact'
+    || IDENTITY_RE.test(change.category) || IDENTITY_RE.test(change.change_type) || IDENTITY_RE.test(change.title)
 }
 
 export function isFilingChange(change: CarrierChange): boolean {
   return FILING_CATEGORIES.has(change.category)
+}
+
+/** Current filing column for a ledger change_type. A mark next to a number uses this. */
+export const FILING_CHANGE_FIELD: Record<string, keyof CarrierSearchResult> = {
+  status_changed: 'status',
+  carrier_deactivated: 'status',
+  carrier_reactivated: 'status',
+  op_type_changed: 'op_type',
+  mcs150_date_changed: 'mcs150_date',
+  hazmat_indicator_changed: 'hazmat_indicator',
+  general_freight_changed: 'general_freight',
+  common_auth_changed: 'common_auth',
+  contract_auth_changed: 'contract_auth',
+  broker_auth_changed: 'broker_auth',
+  property_chk_changed: 'property_chk',
+  passenger_chk_changed: 'passenger_chk',
+  hhg_chk_changed: 'hhg_chk',
+  private_auth_chk_changed: 'private_auth_chk',
+  enterprise_chk_changed: 'enterprise_chk',
+  bipd_on_file_changed: 'bipd_on_file',
+  bond_on_file_changed: 'bond_on_file',
+  cargo_file_changed: 'cargo_on_file',
+  bipd_required_amount_changed: 'bipd_required_amount',
+  bond_required_changed: 'bond_required',
+  cargo_required_changed: 'cargo_required',
+  power_units_changed: 'power_units',
+  truck_units_changed: 'truck_units',
+  bus_units_changed: 'bus_units',
+  drivers_changed: 'drivers',
+  cdl_drivers_changed: 'total_cdl',
+  intrastate_drivers_changed: 'intrastate_drivers',
+  mcs150_mileage_changed: 'mcs150_mileage',
+  mcs150_mileage_year_changed: 'mcs150_mileage_year',
+  safety_rating_changed: 'safety_rating',
+  safety_rating_date_changed: 'safety_rating_date',
+  review_date_changed: 'review_date',
+  review_type_changed: 'review_type',
+  add_date_changed: 'add_date',
+  name_changed: 'name',
+  dba_changed: 'dba',
+  officer_1_changed: 'officer_1',
+  officer_2_changed: 'officer_2',
+  mc_changed: 'mc',
+  business_org_desc_changed: 'business_org_desc',
+  carship_changed: 'carship',
+  street_changed: 'street',
+  city_changed: 'city',
+  st_changed: 'st',
+  zip_changed: 'zip',
+  country_changed: 'country',
+  phone_changed: 'phone',
+  fax_changed: 'fax',
+  cell_phone_changed: 'cell_phone',
+  email_changed: 'email',
+  mail_street_changed: 'mail_street',
+  mail_city_changed: 'mail_city',
+  mail_st_changed: 'mail_st',
+  mail_zip_changed: 'mail_zip',
+  mail_country_changed: 'mail_country',
+  ...CENSUS_COMPANY_CHANGE_FIELD
+}
+
+function filingToken(value: unknown): string {
+  if (value == null) return ''
+  return String(value).trim()
+}
+
+function sameFilingValue(current: unknown, recorded: string | null): boolean {
+  const left = filingToken(current)
+  const right = filingToken(recorded)
+  if (left === right) return true
+  if (!left || !right) return false
+  const a = Number(left)
+  const b = Number(right)
+  return Number.isFinite(a) && Number.isFinite(b) && a === b
+}
+
+/** True when the step's new value is still the value on this filing. A later rebound with no ledger row is not a current mark. */
+export function filingStepMatchesCurrent(row: CarrierChange, carrier: CarrierSearchResult): boolean {
+  const key = FILING_CHANGE_FIELD[row.change_type]
+  if (!key) return true
+  return sameFilingValue(carrier[key], row.new_value)
 }
 
 function metricNumber(raw: string | undefined): number | null {

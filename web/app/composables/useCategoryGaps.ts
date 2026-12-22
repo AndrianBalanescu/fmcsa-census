@@ -7,6 +7,8 @@ import {
   type SnapshotOosMarket,
 } from './useDuckDB'
 import { FILE_POINTS_FLOOR, shrunkShare } from './useFilePoints'
+import { formatFitCount } from './useCarrierPresentation'
+import { requestVinSeen, vinSeenCount } from './useVinSeen'
 
 /** Poster order. Numbers stand in until the icons arrive. */
 export const CATEGORY_GAPS = [
@@ -69,11 +71,17 @@ export function refreshCategoryHits(dots: number[], opts?: { urgent?: boolean })
   else whenIdle(run, 2000)
 }
 
-/** A large filing with almost no vehicle inspections does not get a gap. */
-export function filingUnconfirmed(powerUnits: number | null | undefined, vehicleInsp: number | null | undefined): boolean {
+/** Same pair the size boards use: 100 or more power units, VINs under 1 percent, vehicle inspections under 10 percent. */
+export function filingUnconfirmed(
+  powerUnits: number | null | undefined,
+  vehicleInsp: number | null | undefined,
+  vinSeen: number | null | undefined,
+): boolean {
   const filed = powerUnits ?? 0
   const seen = vehicleInsp ?? 0
-  return filed >= 100 && seen < filed * 0.1
+  if (filed < 100 || seen * 10 >= filed) return false
+  if (vinSeen == null) return true
+  return vinSeen * 100 < filed
 }
 
 /** Pool share minus this company's share, in points. Zero stays blank. From 1 to 4, the missing count up to 5 sits at the pool share. */
@@ -89,6 +97,7 @@ export interface CategoryCell {
   n: number
   label: string
   text: string
+  countText: string
   tone: 'clean' | 'marked' | 'same' | 'none'
   title: string
 }
@@ -98,12 +107,13 @@ function signed(n: number): string {
   return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
 }
 
-function cell(n: number, label: string, gap: number | null, title: string): CategoryCell {
-  if (gap == null) return { n, label, text: '—', tone: 'none', title }
+function cell(n: number, label: string, gap: number | null, title: string, countText: string): CategoryCell {
+  if (gap == null) return { n, label, text: '—', countText, tone: 'none', title }
   return {
     n,
     label,
     text: signed(gap),
+    countText,
     tone: gap > 0 ? 'clean' : gap < 0 ? 'marked' : 'same',
     title: `${title} ${signed(gap)} points versus the pool.`,
   }
@@ -118,11 +128,19 @@ export function categoryCells(
   carrier: CarrierSearchResult,
   market: SnapshotOosMarket | null | undefined,
 ): CategoryCell[] {
-  if (filingUnconfirmed(carrier.power_units, carrier.vehicle_insp)) {
-    const title = `Filed power units ${carrier.power_units ?? 0}. Vehicle inspections in the 24-month file ${carrier.vehicle_insp ?? 0}. Under 10 percent, so these gaps stay blank.`
-    return CATEGORY_GAPS.map(item => cell(item.n, item.label, null, title))
-  }
+  const filed = carrier.power_units ?? 0
+  const vehicleInsp = carrier.vehicle_insp ?? 0
+  if (filed >= 100 && vehicleInsp * 10 < filed) requestVinSeen(carrier.dot)
+  const vinSeen = vinSeenCount(carrier.dot)
   const stops = categoryHits.value.get(carrier.dot) ?? null
+  const crashCount = formatFitCount(carrier.crash_total)
+  const countOf = (key: Exclude<CategoryGapKey, 'crash'>) => stops == null ? '—' : formatFitCount(stops[key])
+  if (filingUnconfirmed(carrier.power_units, carrier.vehicle_insp, vinSeen)) {
+    const title = vinSeen == null
+      ? `Filed power units ${filed}. Vehicle inspections in the 24-month file ${vehicleInsp}. Distinct VIN count is still loading, so these gaps stay blank.`
+      : `Filed power units ${filed}. Distinct VINs seen ${vinSeen}. Vehicle inspections in the 24-month file ${vehicleInsp}. VINs under 1 percent and vehicle inspections under 10 percent, so these gaps stay blank.`
+    return CATEGORY_GAPS.map(item => cell(item.n, item.label, null, title, item.key === 'crash' ? crashCount : countOf(item.key)))
+  }
   const pool = categoryPool.value
   return CATEGORY_GAPS.map(item => {
     if (item.key === 'crash') {
@@ -131,28 +149,31 @@ export function categoryCells(
       const gap = categoryGap(inspections, crashes, market?.crashRate)
       const poolText = market?.crashRate == null ? 'not loaded' : `${market.crashRate.toFixed(1)} crashes per 100 inspections`
       const base = inspections < 1
-        ? `Crash. No inspections in the 24-month file, so the cell stays blank.`
+        ? `Crash. ${crashCount} crash rows in the 24-month file. No inspections in that file, so the gap stays blank.`
         : inspections < FILE_POINTS_FLOOR
           ? `Crash. ${crashes.toLocaleString('en-US')} crash rows and ${inspections.toLocaleString('en-US')} inspections in the 24-month file. ${FILE_POINTS_FLOOR - inspections} ${FILE_POINTS_FLOOR - inspections === 1 ? 'inspection' : 'inspections'} at the pool rate are added so the denominator is ${FILE_POINTS_FLOOR}. The pool is ${poolText}.`
           : `Crash. ${crashes.toLocaleString('en-US')} crash rows per ${inspections.toLocaleString('en-US')} inspections in the 24-month file. The pool is ${poolText}.`
-      return cell(item.n, item.label, gap, base)
+      return cell(item.n, item.label, gap, base, crashCount)
     }
     const key = item.key
+    const countText = countOf(key)
     if (pool === undefined) {
-      return cell(item.n, item.label, null, `${item.label}. The roadside pool is still loading.`)
+      return cell(item.n, item.label, null, `${item.label}. Count ${countText}. The roadside pool is still loading.`, countText)
     }
     if (pool == null) {
-      return cell(item.n, item.label, null, `${item.label}. The roadside unit file is not in this snapshot.`)
+      return cell(item.n, item.label, null, `${item.label}. Count ${countText}. The roadside unit file is not in this snapshot.`, countText)
     }
     const inspections = stops?.stops ?? 0
     const hits = stops?.[key] ?? 0
-    const gap = categoryGap(inspections, hits, stopRate(pool, key))
+    const gap = stops == null ? null : categoryGap(inspections, hits, stopRate(pool, key))
     const poolShare = stopRate(pool, key)?.toFixed(1) ?? '—'
-    const base = inspections < 1
-      ? `${item.label}. No roadside stops in the file, so the cell stays blank.`
-      : inspections < FILE_POINTS_FLOOR
-        ? `${item.label}. ${hits.toLocaleString('en-US')} of ${inspections.toLocaleString('en-US')} roadside stops had this violation. ${FILE_POINTS_FLOOR - inspections} ${FILE_POINTS_FLOOR - inspections === 1 ? 'stop' : 'stops'} at the pool share ${poolShare}% are added so the denominator is ${FILE_POINTS_FLOOR}.`
-        : `${item.label}. ${hits.toLocaleString('en-US')} of ${inspections.toLocaleString('en-US')} roadside stops had this violation. The pool share is ${poolShare}%.`
-    return cell(item.n, item.label, gap, base)
+    const base = stops == null
+      ? `${item.label}. The roadside stop count is not loaded, or this USDOT has no roadside row.`
+      : inspections < 1
+        ? `${item.label}. No roadside stops in the file, so the gap stays blank.`
+        : inspections < FILE_POINTS_FLOOR
+          ? `${item.label}. ${hits.toLocaleString('en-US')} of ${inspections.toLocaleString('en-US')} roadside stops had this violation. ${FILE_POINTS_FLOOR - inspections} ${FILE_POINTS_FLOOR - inspections === 1 ? 'stop' : 'stops'} at the pool share ${poolShare}% are added so the denominator is ${FILE_POINTS_FLOOR}.`
+          : `${item.label}. ${hits.toLocaleString('en-US')} of ${inspections.toLocaleString('en-US')} roadside stops had this violation. The pool share is ${poolShare}%.`
+    return cell(item.n, item.label, gap, base, countText)
   })
 }

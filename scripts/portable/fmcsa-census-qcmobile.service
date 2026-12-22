@@ -1,0 +1,17 @@
+[Unit]
+Description=FMCSA QCMobile diverse live check after a published harvest
+Wants=network-online.target
+After=network-online.target fmcsa-census-harvest.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/fmcsa-census
+Environment=ENV_FILE=/etc/fmcsa-census.env
+Environment=PYTHON=/opt/fmcsa-census/.venv/bin/python
+Environment=STATE_DIR=/opt/fmcsa-census/data
+ExecStart=/bin/bash -lc 'set -a; source "$ENV_FILE"; set +a; exec "$PYTHON" /opt/fmcsa-census/scripts/qcmobile_sample.py'
+TimeoutStartSec=12h
+UMask=0077
+Nice=15
+CPUWeight=10
+MemoryMax=1G

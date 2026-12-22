@@ -62,7 +62,9 @@ and Actions repository-variable writes. Without GH_TOKEN, R2 publication alone
 is performed; neither Pages dispatch nor repository selection is advanced.
 No repository/ref fallback is selected. `FMCSA_WEBKEY` is optional: audit exit 2
 is reported as **live parity UNVERIFIED**, not a parity success. Any other audit
-failure prevents publication. Configuration is trusted shell syntax, sourced
+failure prevents publication. After publication the wrapper starts
+`fmcsa-census-qcmobile.service` when that unit is installed. The check is paced
+and writes `data/export/qcmobile-daily.json`. Configuration is trusted shell syntax, sourced
 only from `ENV_FILE` (default checkout `.env`). Keep it mode 0600/root-owned.
 
 Review the supplied systemd unit paths/resource limits, then install only if the
@@ -71,6 +73,7 @@ new unit names are unused:
 ```sh
 install -m 644 scripts/portable/fmcsa-census-harvest.service /etc/systemd/system/
 install -m 644 scripts/portable/fmcsa-census-harvest.timer /etc/systemd/system/
+install -m 644 scripts/portable/fmcsa-census-qcmobile.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl start --no-block fmcsa-census-harvest.service
 journalctl -u fmcsa-census-harvest.service -f
@@ -108,5 +111,5 @@ Inspection on 2026-12-01 found `/opt/ohmycarrier` is a different legacy applicat
 serving port 8091. Its `ohmycarrier-refresh.timer` runs daily 09:15 UTC and its
 wrapper restarts the serving service. Do not replace that wrapper, directory,
 service or timer for this harvester. New files belong under `/opt/fmcsa-census`
-and new units use `fmcsa-census-harvest.*` only. Installation and command evidence
+and new units use `fmcsa-census-harvest.*` or `fmcsa-census-qcmobile.service`. Installation and command evidence
 must be recorded separately from this runbook; this text is not a success receipt.

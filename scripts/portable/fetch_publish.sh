@@ -15,6 +15,20 @@ fi
 export STATE_DIR PROJECT_DIR
 PYTHON="${PYTHON:-python3}"
 log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
+start_qcmobile_check() {
+    if [[ -z "${FMCSA_WEBKEY:-}${FMCSA_WEBKEYS:-}${FMCSA_WEBKEY_2:-}" ]]; then
+        log "QCMobile check skipped: no FMCSA web key in the publisher environment"
+        "$PYTHON" "$PROJECT_DIR/scripts/qcmobile_sample.py" || true
+        return 0
+    fi
+    if command -v systemctl >/dev/null && systemctl cat fmcsa-census-qcmobile.service >/dev/null 2>&1 \
+        && systemctl start --no-block fmcsa-census-qcmobile.service; then
+        log "QCMobile check started as fmcsa-census-qcmobile.service"
+        return 0
+    fi
+    nohup "$PYTHON" "$PROJECT_DIR/scripts/qcmobile_sample.py" >>"$STATE_DIR/export/qcmobile-check.log" 2>&1 &
+    log "QCMobile check started in background pid $!"
+}
 trap 'rc=$?; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; exit "$rc"' ERR
 case "$MODE" in run|harvest|rebuild|check|watch|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|rebuild|check|watch|verify]' >&2; exit 64;; esac
 cd "$PROJECT_DIR"
@@ -216,7 +230,7 @@ for name in carriers_details safety changes inspections_history carrier_shippers
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
-for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json; do
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json; do
     if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"
@@ -227,10 +241,16 @@ cp "$PROJECT_DIR/web/public/data/footer_stats.json" "$STATE_DIR/export/"
 cp "$STATE_DIR/export/fuel_latest.json" "$STATE_DIR/export/fuel_history.json" "$PROJECT_DIR/web/public/data/"
 "$PYTHON" "$PROJECT_DIR/scripts/verify_publication.py" "$STATE_DIR/export"
 rc=0
+# Live QCMobile lookups run after publication, paced, in a separate job.
+export QCMOBILE_DEFER=1
 "$PYTHON" "$PROJECT_DIR/scripts/audit_health.py" || rc=$?
 if [[ "$rc" == 2 ]]; then log 'WARNING: audit exit 2: live parity UNVERIFIED';
 elif [[ "$rc" != 0 ]]; then exit "$rc"; fi
-if [[ "$MODE" == harvest ]]; then log 'Harvest complete; no upload or Pages dispatch requested'; exit 0; fi
+if [[ "$MODE" == harvest ]]; then
+    log 'Harvest complete; no upload or Pages dispatch requested'
+    start_qcmobile_check
+    exit 0
+fi
 # Compare source/content changes, not fetch/derived-footer clock stamps. The
 # full receipt remains byte-exact; this signature is only a no-op decision key.
 "$PYTHON" - <<'SIGNATURE_PY'
@@ -342,6 +362,4 @@ PY
     mv data/portable-published/pages-dispatched.part data/portable-published/pages-dispatched
 fi
 log "DONE generation=$GENERATION"
-if [[ -n "${FMCSA_WEBKEY:-}" ]]; then
-    "$PYTHON" "$PROJECT_DIR/scripts/qcmobile_sample.py" || log "QCMobile sample failed; publication already finished"
-fi
+start_qcmobile_check

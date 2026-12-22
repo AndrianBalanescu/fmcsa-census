@@ -162,6 +162,9 @@ const FIELD_MAP: Array<{ label: string; ours: keyof CarrierSearchResult; officia
   { label: 'OOS order date', ours: 'oos_date', official: 'oosDate' },
 ]
 
+/** Labels lined up against one live QCMobile carrier response. The count is this map. */
+export const QC_COMPARE_FIELD_COUNT = FIELD_MAP.length
+
 function pickPath(obj: any, path: string): any {
   return path.split('.').reduce((acc, key) => (acc == null ? acc : acc[key]), obj)
 }

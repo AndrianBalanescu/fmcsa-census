@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { siteUrl } from '~/composables/useSiteUrl'
+import { type SnapshotPresetId } from '~/composables/useSnapshotPresets'
+import { boardStepFromCategory, boardStepHref, boardStepShareText, type BoardStep } from '~/composables/useBoardStep'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
 import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
@@ -8,15 +10,21 @@ import TruckAnalytics from '~/components/TruckAnalytics.vue'
 import MarketWeeks from '~/components/MarketWeeks.vue'
 import ChartLabBoard from '~/components/ChartLabBoard.vue'
 import CategoryMonthChart from '~/components/CategoryMonthChart.vue'
+import PulseBoard from '~/components/stats/PulseBoard.vue'
 import {
   getTopShippersLeaderboard,
   getStreakBoards,
   fetchInspectionLevelMonths,
   getMeanFilePointsBoard,
+  getCategoryGapBoards,
+  getCensusPulse,
+  type CategoryGapBoard,
+  type CensusPulse,
   type InspectionLevelMonth,
   type StreakBoardRow,
   type TopShipperLeaderboardItem
 } from '~/composables/useDuckDB'
+import type { DatasetMeta } from '~/composables/useDatasetSync'
 import {
   INSIGHT_CATEGORIES,
   loadCompiledStatsIndex,
@@ -36,6 +44,7 @@ import {
   type MonthlyInspectionPoint,
   type StatLeaderItem
 } from '~/composables/useStats'
+import { getVehiclePulse, type VehiclePulse } from '~/composables/useVehiclePulse'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -55,10 +64,15 @@ import {
   X
 } from 'lucide-vue-next'
 
+const censusPulse = ref<CensusPulse | null>(null)
+const censusPulseLoading = ref(true)
+const censusPulseError = ref('')
+const vehiclePulse = ref<VehiclePulse | null>(null)
+const vehiclePulseLoading = ref(true)
+const vehiclePulseError = ref('')
+const censusMeta = ref<DatasetMeta | null>(null)
 const report = ref<CompiledStatsIndex | null>(null)
 const inspObs = ref<InspectionAnalytics | null>(null)
-const tractorAnalytics = ref<any>(null)
-const tractorAnalyticsError = ref('')
 const selectedEntries = ref<Record<string, StatLeaderItem[]>>({})
 let scopeRequest = 0
 const error = ref('')
@@ -137,8 +151,18 @@ const scopes = computed(() => Object.keys(report.value?.scopes || {}).filter(s =
 const filteredScopes = computed(() => ['ALL', ...scopes.value].filter(s => s.includes(stateQuery.value.toUpperCase())))
 const scoped = computed(() => selectedEntries.value)
 const categoryGroup = ref('all')
+const GAP_CATEGORIES = [
+  { id: 'gap_unsafe', title: 'Highest Unsafe Driving gap', label: 'points versus the pool', group: 'safety' },
+  { id: 'gap_crash', title: 'Highest Crash gap', label: 'points versus the pool', group: 'safety' },
+  { id: 'gap_hos', title: 'Highest Hours-of-Service gap', label: 'points versus the pool', group: 'safety' },
+  { id: 'gap_maint', title: 'Highest Vehicle Maintenance gap', label: 'points versus the pool', group: 'safety' },
+  { id: 'gap_drugs', title: 'Highest Drugs / Alcohol gap', label: 'points versus the pool', group: 'safety' },
+  { id: 'gap_hazmat', title: 'Highest Hazmat gap', label: 'points versus the pool', group: 'safety' },
+  { id: 'gap_fitness', title: 'Highest Driver Fitness gap', label: 'points versus the pool', group: 'safety' },
+] as const
 const STREAK_CATEGORIES = [
   { id: 'file_points', title: 'Highest AVG', label: 'AVG', group: 'safety' },
+  ...GAP_CATEGORIES,
   { id: 'clean_run', title: 'Longest clean inspection run', label: 'clean inspections in a row', group: 'safety' },
   { id: 'vclear_run', title: 'Longest run without vehicle OOS', label: 'history rows without vehicle OOS', group: 'safety' },
   { id: 'dclear_run', title: 'Longest run without driver OOS', label: 'history rows without driver OOS', group: 'safety' },
@@ -161,6 +185,35 @@ function loadFilePointsBoard() {
     filePointsRequest = null
   }).finally(() => { filePointsLoading.value = false })
   return filePointsRequest
+}
+const gapBoards = ref<CategoryGapBoard[] | null>(null)
+const gapLoading = ref(false)
+const gapError = ref('')
+let gapRequest: Promise<void> | null = null
+function isGap(id: string): boolean {
+  return id.startsWith('gap_')
+}
+function gapBoard(id: string): CategoryGapBoard | undefined {
+  return gapBoards.value?.find(board => board.id === id)
+}
+function loadGapBoards() {
+  if (gapBoards.value || gapRequest) return gapRequest
+  gapLoading.value = true
+  gapError.value = ''
+  gapRequest = getCategoryGapBoards().then(boards => {
+    if (!boards) gapError.value = 'The category-gap ranking failed.'
+    else gapBoards.value = boards
+  }).catch((err: unknown) => {
+    gapError.value = err instanceof Error ? err.message : String(err)
+    gapRequest = null
+  }).finally(() => { gapLoading.value = false })
+  return gapRequest
+}
+function signedPoints(value: number | string | undefined | null): string {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '—'
+  if (n === 0) return '0.0'
+  return `${n > 0 ? '+' : '−'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`
 }
 const streakLoading = ref(false)
 const streakError = ref('')
@@ -194,6 +247,7 @@ const milesYearLabel = computed(() => {
 })
 const entries = (id: string) => {
   if (id === 'file_points') return filePointsBoard.value || []
+  if (isGap(id)) return gapBoard(id)?.rows || []
   // left_off ships in the compiled scope file (carrier_insights.get_left_off).
   if (id === 'left_off') return scoped.value.left_off || []
   // Both mileage boards ship in the compiled scope file too
@@ -244,6 +298,227 @@ function inactiveNote(item: { inactiveCount?: number }) {
   return `${number(item.inactiveCount)} inactive`
 }
 const pct = (num: number, den: number) => den > 0 ? ((num / den) * 100).toFixed(1) : '0.0'
+const grouped = (value: number) => value.toLocaleString('en-US')
+function ymdLabel(value: string | null | undefined) {
+  const text = String(value || '').trim()
+  if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`
+  return text
+}
+async function loadCensusPulse() {
+  censusPulseLoading.value = true
+  censusPulseError.value = ''
+  try {
+    const [pulse, metaRes] = await Promise.all([
+      getCensusPulse(),
+      fetch(siteUrl('data/meta.json'), { cache: 'no-store' }).then(res => res.ok ? res.json() as Promise<DatasetMeta> : null).catch(() => null)
+    ])
+    censusMeta.value = metaRes
+    if (!pulse) {
+      censusPulse.value = null
+      censusPulseError.value = 'Census coverage could not be read from this snapshot.'
+      return
+    }
+    censusPulse.value = pulse
+  } catch (err) {
+    censusPulse.value = null
+    censusPulseError.value = 'Census coverage could not be read from this snapshot.'
+    console.warn('Could not load census coverage:', err)
+  } finally {
+    censusPulseLoading.value = false
+  }
+}
+async function loadVehiclePulse() {
+  vehiclePulseLoading.value = true
+  vehiclePulseError.value = ''
+  try {
+    const pulse = await getVehiclePulse()
+    if (!pulse) {
+      vehiclePulse.value = null
+      vehiclePulseError.value = 'Fleet coverage could not be read from this snapshot.'
+      return
+    }
+    vehiclePulse.value = pulse
+  } catch (err) {
+    vehiclePulse.value = null
+    vehiclePulseError.value = 'Fleet coverage could not be read from this snapshot.'
+    console.warn('Could not load fleet coverage:', err)
+  } finally {
+    vehiclePulseLoading.value = false
+  }
+}
+type CensusPulseRow = { group: string; value: string; label: string; share?: string; title: string; preset?: SnapshotPresetId }
+const censusPulseRows = computed<CensusPulseRow[]>(() => {
+  const pulse = censusPulse.value
+  if (!pulse) return []
+  const share = (n: number, d: number) => d > 0 ? `${pct(n, d)}%` : ''
+  const rows: CensusPulseRow[] = [
+    { group: 'Census', value: grouped(pulse.profile), label: 'Active + pending', title: 'Profile rows with status A or P on this snapshot.', preset: 'profile' },
+    { group: 'Census', value: grouped(pulse.status_a), label: 'Active', title: 'Status A profile rows.', preset: 'status_a' },
+    { group: 'Census', value: grouped(pulse.status_p), label: 'Pending', title: 'Status P profile rows.', preset: 'status_p' }
+  ]
+  if (censusMeta.value?.census_status?.I != null) {
+    rows.push({ group: 'Census', value: grouped(censusMeta.value.census_status.I), label: 'Inactive, not in search', title: 'Status I from meta.json census_status. Outside the search population.' })
+  }
+  rows.push(
+    { group: '24-month inspections', value: grouped(pulse.insp_none), label: 'No inspection', share: share(pulse.insp_none, pulse.profile), title: 'Active and pending filings with no inspection row in the 731-day safety file. A missing roadside row, not a finding that the filing is idle.', preset: 'insp_none' },
+    { group: '24-month inspections', value: grouped(pulse.insp_any), label: 'Any inspection', share: share(pulse.insp_any, pulse.profile), title: 'Active and pending filings with at least one inspection in the 731-day safety file.', preset: 'insp_any' },
+    { group: '24-month inspections', value: grouped(pulse.vehicle_0_insp), label: 'Inspected, 0 vehicle', share: share(pulse.vehicle_0_insp, pulse.insp_any), title: 'Had at least one 24-month inspection, but none were vehicle levels 1, 2, 5 or 6. These filings sit inside 0 vehicle-level inspections and outside No inspection.', preset: 'vehicle_0_insp' },
+    { group: '24-month inspections', value: grouped(pulse.driver_only), label: 'Driver insp., 0 vehicle', share: share(pulse.driver_only, pulse.vehicle_0_insp), title: 'Inspected, vehicle_insp = 0, and at least one driver inspection at levels 1, 2, 3 or 6. Almost all of these are Level 3, driver only.', preset: 'driver_only' },
+    { group: '24-month inspections', value: grouped(pulse.insp_neither), label: 'Other level, 0 vehicle', share: share(pulse.insp_neither, pulse.vehicle_0_insp), title: 'Inspected, but neither driver levels 1/2/3/6 nor vehicle levels 1/2/5/6. insp_total still counts the row.', preset: 'insp_neither' },
+    { group: '24-month inspections', value: grouped(pulse.vehicle_0), label: '0 vehicle-level insp.', share: share(pulse.vehicle_0, pulse.profile), title: 'vehicle_insp = 0. This includes every filing with no inspection, plus filings whose inspections were not levels 1, 2, 5 or 6.', preset: 'vehicle_0' },
+    { group: '24-month inspections', value: grouped(pulse.vehicle_1_4), label: '1–4 vehicle inspections', share: share(pulse.vehicle_1_4, pulse.profile), title: 'Too few vehicle inspections for the out-of-service place on an opened record.', preset: 'vehicle_1_4' },
+    { group: '24-month inspections', value: grouped(pulse.vehicle_5), label: '5+ vehicle inspections', share: share(pulse.vehicle_5, pulse.profile), title: 'Active and pending filings with at least five vehicle inspections.', preset: 'vehicle_5' },
+    { group: '24-month inspections', value: grouped(pulse.vehicle_5_safety), label: 'Vehicle OOS rank pool', title: 'Safety-file USDOTs with at least five vehicle inspections. This is the denominator on the opened-record place line.' },
+    { group: '24-month inspections', value: grouped(pulse.driver_5), label: '5+ driver inspections', share: share(pulse.driver_5, pulse.profile), title: 'Active and pending filings with at least five driver inspections.', preset: 'driver_5' },
+    { group: '24-month inspections', value: grouped(pulse.vehicle_only), label: 'Vehicle insp., 0 driver', share: share(pulse.vehicle_only, pulse.profile), title: 'At least one vehicle inspection and no driver inspection. Level 5 is vehicle only, with no driver present.', preset: 'vehicle_only' },
+    { group: 'Fleet and operation', value: grouped(pulse.power_units_1), label: 'One power unit', share: share(pulse.power_units_1, pulse.profile), title: 'Filed MCS-150 power units equal 1.', preset: 'power_units_1' },
+    { group: 'Fleet and operation', value: grouped(pulse.power_units_0), label: 'Zero power units', share: share(pulse.power_units_0, pulse.profile), title: 'Filed MCS-150 power units equal 0.', preset: 'power_units_0' },
+    { group: 'Fleet and operation', value: grouped(pulse.interstate), label: 'Interstate', share: share(pulse.interstate, pulse.profile), title: 'Census operation A.', preset: 'interstate' },
+    { group: 'Fleet and operation', value: grouped(pulse.interstate_insp), label: 'Interstate, inspected', share: share(pulse.interstate_insp, pulse.interstate), title: 'Interstate filings with at least one 24-month inspection.', preset: 'interstate_insp' },
+    { group: 'Fleet and operation', value: grouped(pulse.interstate_100_insp), label: 'Interstate 100+ inspected', share: pulse.interstate_100 ? `${grouped(pulse.interstate_100_insp)} / ${grouped(pulse.interstate_100)}` : '', title: 'Interstate filings with 100 or more power units that had a 24-month inspection.', preset: 'interstate_100_insp' },
+    { group: 'Fleet and operation', value: grouped(pulse.intrastate_c), label: 'Intrastate non-hazmat', share: share(pulse.intrastate_c, pulse.profile), title: 'Census operation C.', preset: 'intrastate_c' },
+    { group: 'Fleet and operation', value: grouped(pulse.intrastate_c_none), label: 'Intrastate C, no inspection', share: share(pulse.intrastate_c_none, pulse.intrastate_c), title: 'Operation C filings with no 24-month inspection.', preset: 'intrastate_c_none' },
+    { group: 'Company type', value: grouped(pulse.carship_c), label: 'Carrier, carship C', share: share(pulse.carship_c, pulse.profile), title: 'Active and pending filings whose census carship list includes letter C. A filing can also hold other letters, including B.', preset: 'carship_c' },
+    { group: 'Company type', value: grouped(pulse.carship_b_letter), label: 'Broker, carship B', share: share(pulse.carship_b_letter, pulse.profile), title: 'Active and pending filings whose census carship list includes letter B. This is larger than exact carship = B, because C;B and other mixed strings count.', preset: 'carship_b_letter' },
+    { group: 'Company type', value: grouped(pulse.carship_c_and_b), label: 'Carrier and broker', share: share(pulse.carship_c_and_b, pulse.carship_b_letter), title: 'Carship list includes both C and B.', preset: 'carship_c_and_b' },
+    { group: 'Company type', value: grouped(pulse.carship_b_only), label: 'Broker, no carrier letter', share: share(pulse.carship_b_only, pulse.carship_b_letter), title: 'Carship list includes B and does not include C.', preset: 'carship_b_only' },
+    { group: 'Company type', value: grouped(pulse.carship_c_pu_insp), label: 'Carrier, PU ≥ 1, inspected', share: share(pulse.carship_c_pu_insp, pulse.carship_c), title: 'Carship letter C, filed MCS-150 power units at least 1, and at least one 24-month inspection. A blank power-unit count does not count as 1.', preset: 'carship_c_pu_insp' },
+    { group: 'Company type', value: grouped(pulse.carship_b_pu), label: 'Broker, filed PU ≥ 1', share: share(pulse.carship_b_pu, pulse.carship_b_letter), title: 'Carship letter B and filed MCS-150 power units at least 1. A blank power-unit count does not count as 1.', preset: 'carship_b_pu' },
+    { group: 'Company type', value: grouped(pulse.carship_b_insp), label: 'Broker, inspected', share: share(pulse.carship_b_insp, pulse.carship_b_letter), title: 'Carship letter B and at least one inspection in the 731-day safety file.', preset: 'carship_b_insp' },
+    { group: 'Company type', value: grouped(pulse.carship_b_pu_insp), label: 'Broker, PU ≥ 1, inspected', share: share(pulse.carship_b_pu_insp, pulse.carship_b_letter), title: 'Carship letter B, filed MCS-150 power units at least 1, and at least one 24-month inspection.', preset: 'carship_b_pu_insp' },
+    { group: 'Company type', value: grouped(pulse.carship_b_truck_insp), label: 'Broker, truck units ≥ 1, inspected', share: share(pulse.carship_b_truck_insp, pulse.carship_b_letter), title: 'Carship letter B, filed MCS-150 truck units at least 1, and at least one 24-month inspection. Truck units are the straight-truck filing, distinct from power units.', preset: 'carship_b_truck_insp' },
+    { group: 'Company type', value: grouped(pulse.carship_b_only_pu_insp), label: 'Broker only, PU ≥ 1, inspected', share: share(pulse.carship_b_only_pu_insp, pulse.carship_b_only), title: 'Carship letter B, no letter C, filed power units at least 1, and at least one 24-month inspection.', preset: 'carship_b_only_pu_insp' },
+    { group: 'Company type', value: grouped(pulse.carship_b), label: 'Carship exactly B', share: share(pulse.carship_b, pulse.profile), title: 'Census carship is exactly B. Mixed strings such as C;B are outside this count.', preset: 'carship_b' },
+    { group: 'Company type', value: grouped(pulse.carship_b_none), label: 'Carship exactly B, no inspection', share: share(pulse.carship_b_none, pulse.carship_b), title: 'Exact carship B filings with no 24-month inspection.', preset: 'carship_b_none' },
+    { group: 'Other recorded rows', value: grouped(pulse.unrated), label: 'Unrated', share: share(pulse.unrated, pulse.profile), title: 'No safety rating on the census row. A missing rating is Unrated.', preset: 'unrated' },
+    { group: 'Other recorded rows', value: grouped(pulse.crash_any), label: 'Crash in 24 months', share: share(pulse.crash_any, pulse.profile), title: 'Profile filings with crash_total above 0 in the 731-day safety file.', preset: 'crash_any' },
+    { group: 'Other recorded rows', value: grouped(pulse.crash_no_insp), label: 'Crash, no inspection', title: 'Crash in the 24-month file and no inspection in that same window.', preset: 'crash_no_insp' },
+    { group: 'Other recorded rows', value: grouped(pulse.safety_outside_profile), label: 'Safety rows outside A+P', title: 'safety.parquet USDOTs that are not in the active and pending profile.' }
+  )
+  if (pulse.history_profile != null) {
+    const window = pulse.history_min && pulse.history_max ? ` ${ymdLabel(pulse.history_min)} through ${ymdLabel(pulse.history_max)}` : ''
+    rows.push(
+      { group: 'Inspection history', value: grouped(pulse.history_profile), label: 'In history file', title: `Profile filings with at least one inspections_history row.${window}`, preset: 'history_profile' },
+      { group: 'Inspection history', value: grouped(pulse.history_no_24 || 0), label: 'History, none in 24 mo', title: 'In the history file, but no inspection in the 731-day safety file.', preset: 'history_no_24' },
+      { group: 'Inspection history', value: grouped(pulse.no_history_no_24 || 0), label: 'No history row', title: 'No 24-month inspection and no inspections_history row.', preset: 'no_history_no_24' }
+    )
+  }
+  if (pulse.gap_level_3_dots != null) {
+    rows.push(
+      { group: 'Inspection levels in the gap', value: grouped(pulse.gap_level_3_dots), label: 'Level 3, driver only', share: pulse.driver_only ? share(pulse.gap_level_3_dots, pulse.driver_only) : '', title: 'USDOTs with driver inspections and 0 vehicle inspections that have at least one Level 3 history row in the 731-day safety window.', preset: 'gap_level_3' },
+      { group: 'Inspection levels in the gap', value: grouped(pulse.gap_level_3_rows || 0), label: 'Level 3 rows on those', title: 'Level 3 history rows on those driver-only filings, inside the safety-file date window. A filing can have more than one row.' }
+    )
+  }
+  if (pulse.neither_level_4_dots != null) {
+    rows.push(
+      { group: 'Inspection levels in the gap', value: grouped(pulse.neither_level_4_dots), label: 'Level 4, neither side', title: 'USDOTs with a 24-month inspection, 0 driver inspections and 0 vehicle inspections, and at least one Level 4 special-study row in the safety window.', preset: 'neither_level_4' },
+      { group: 'Inspection levels in the gap', value: grouped(pulse.neither_level_9_dots || 0), label: 'Level 9, neither side', title: 'USDOTs with a 24-month inspection, 0 driver inspections and 0 vehicle inspections, and at least one history row with lvl = 9 in the safety window.', preset: 'neither_level_9' }
+    )
+  }
+  if (pulse.vehicle_only_level_5_dots != null) {
+    rows.push(
+      { group: 'Inspection levels in the gap', value: grouped(pulse.vehicle_only_level_5_dots), label: 'Level 5, vehicle only', share: pulse.vehicle_only ? share(pulse.vehicle_only_level_5_dots, pulse.vehicle_only) : '', title: 'USDOTs with vehicle inspections and 0 driver inspections that have at least one Level 5 history row in the safety window.', preset: 'vehicle_only_level_5' }
+    )
+  }
+  return rows
+})
+const censusPulseNote = 'A linked count opens search for those active and pending filings. Missing inspection = no roadside row in 731 days. 0 vehicle-level inspections includes those filings, plus inspections that were not levels 1, 2, 5 or 6.'
+function ymdShareDate(value: number | null) {
+  const text = value == null ? '' : String(value)
+  return /^\d{8}$/.test(text) ? `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}` : ''
+}
+const vehiclePulseRows = computed<CensusPulseRow[]>(() => {
+  const pulse = vehiclePulse.value
+  if (!pulse) return []
+  const share = (n: number, d: number) => d > 0 ? `${pct(n, d)}%` : ''
+  const rows: CensusPulseRow[] = [
+    { group: 'Roadside file', value: grouped(pulse.roadside_rows), label: 'Unit sightings', title: 'Rows in roadside_units.parquet. One row is one stop, not a unique vehicle.' },
+    { group: 'Roadside file', value: grouped(pulse.roadside_dots), label: 'USDOTs seen', share: share(pulse.roadside_dots, pulse.profile), title: 'Distinct USDOTs with at least one roadside row.' },
+    { group: 'Roadside file', value: grouped(pulse.profile_seen), label: 'A+P filings seen', share: share(pulse.profile_seen, pulse.profile), title: 'Active and pending profile filings with at least one roadside row.', preset: 'profile_seen' },
+    { group: 'Roadside file', value: grouped(pulse.profile_unseen), label: 'A+P filings not seen', share: share(pulse.profile_unseen, pulse.profile), title: 'Active and pending filings with no roadside row in this file. Not a finding that the filing is idle.', preset: 'profile_unseen' },
+    { group: 'Roadside file', value: grouped(pulse.roadside_outside_profile), label: 'Seen, outside A+P', title: 'Roadside USDOTs that are not in the active and pending profile.' },
+    { group: 'VIN strings', value: grouped(pulse.vin1_17), label: 'Unit 1 VIN, 17 chars', share: share(pulse.vin1_17, pulse.roadside_rows), title: 'Unit 1 VIN strings of length 17 after case and space normalization.' },
+    { group: 'VIN strings', value: grouped(pulse.vin1_blank), label: 'Unit 1 VIN blank', title: 'Unit 1 VIN missing or blank.' },
+    { group: 'VIN strings', value: grouped(pulse.vin1_not_17), label: 'Unit 1 VIN, not 17', title: 'Unit 1 VIN present but not 17 characters.' },
+    { group: 'VIN strings', value: grouped(pulse.vin2_17), label: 'Unit 2 VIN, 17 chars', share: share(pulse.vin2_17, pulse.roadside_rows), title: 'vin2 strings of length 17. Usually the second unit on the same stop.' },
+    { group: 'Unique VINs', value: grouped(pulse.distinct_vin1_17), label: 'Distinct unit 1 VINs', title: 'Distinct 17-character unit 1 VINs. Includes every recorded type in that column.' },
+    { group: 'Unique VINs', value: grouped(pulse.distinct_vin2_17), label: 'Distinct unit 2 VINs', title: 'Distinct 17-character vin2 values.' },
+    { group: 'Unique VINs', value: grouped(pulse.distinct_vin_union), label: 'Distinct VINs, both units', title: 'Union of 17-character unit 1 and unit 2 VINs. Includes trailers. Not owned trucks.' }
+  ]
+  if (pulse.types_present) {
+    rows.push(
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_tractor_rows || 0), label: 'Truck tractor', share: share(pulse.unit1_tractor_rows || 0, pulse.roadside_rows), title: 'Sightings whose recorded unit_type_desc is TRUCK TRACTOR. Not proof of Class 8 weight.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_straight_rows || 0), label: 'Straight truck', share: share(pulse.unit1_straight_rows || 0, pulse.roadside_rows), title: 'Sightings whose recorded unit_type_desc is STRAIGHT TRUCK.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_school_rows || 0), label: 'School bus', title: 'Sightings whose recorded unit_type_desc is SCHOOL BUS.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_bus_rows || 0), label: 'Bus', title: 'Sightings whose recorded unit_type_desc is BUS.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_coach_rows || 0), label: 'Motor coach', title: 'Sightings whose recorded unit_type_desc is MOTOR COACH.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_van_rows || 0), label: 'Passenger van', title: 'Sightings whose recorded unit_type_desc is PASSENGER VAN.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_limo_rows || 0), label: 'Limousine', title: 'Sightings whose recorded unit_type_desc is LIMOUSINE.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_other_rows || 0), label: 'Other', title: 'Sightings whose recorded unit_type_desc is OTHER.' },
+      { group: 'Unit 1 types', value: grouped(pulse.unit1_blank_type_rows || 0), label: 'Type blank', title: 'Unit 1 type missing or blank.' },
+      { group: 'Unit 2 types', value: grouped(pulse.unit2_semi_rows || 0), label: 'Semi-trailer', title: 'Sightings whose recorded unit_type_desc2 is SEMI-TRAILER.' },
+      { group: 'Unit 2 types', value: grouped(pulse.unit2_chassis_rows || 0), label: 'Intermodal chassis', title: 'Sightings whose recorded unit_type_desc2 is INTERMODAL CHASSIS.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_tractor || 0), label: '≥1 tractor', share: share(pulse.dots_tractor || 0, pulse.roadside_dots), title: 'USDOTs with at least one TRUCK TRACTOR on unit 1 or unit 2.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_straight || 0), label: '≥1 straight truck', share: share(pulse.dots_straight || 0, pulse.roadside_dots), title: 'USDOTs with at least one STRAIGHT TRUCK on unit 1 or unit 2.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_tractor_and_straight || 0), label: 'Tractor and straight', title: 'USDOTs with at least one tractor and at least one straight truck.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_passenger || 0), label: '≥1 passenger unit', title: 'USDOTs with a bus, school bus, motor coach, limousine, or passenger van.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_school || 0), label: '≥1 school bus', title: 'USDOTs with at least one SCHOOL BUS.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_bus || 0), label: '≥1 bus', title: 'USDOTs with at least one BUS.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_coach || 0), label: '≥1 motor coach', title: 'USDOTs with at least one MOTOR COACH.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_tractor_and_passenger || 0), label: 'Tractor and passenger', title: 'USDOTs with at least one tractor and at least one passenger unit.' },
+      { group: 'Companies seen', value: grouped(pulse.dots_trailer || 0), label: '≥1 trailer or chassis', title: 'USDOTs with a recorded type containing TRAILER or INTERMODAL CHASSIS.' },
+      { group: 'Unique VINs by type', value: grouped(pulse.distinct_tractor_vin || 0), label: 'Tractor VINs', title: 'Distinct 17-character unit 1 VINs recorded as TRUCK TRACTOR.' },
+      { group: 'Unique VINs by type', value: grouped(pulse.distinct_straight_vin || 0), label: 'Straight-truck VINs', title: 'Distinct 17-character unit 1 VINs recorded as STRAIGHT TRUCK.' },
+      { group: 'Unique VINs by type', value: grouped(pulse.distinct_passenger_vin || 0), label: 'Passenger VINs', title: 'Distinct 17-character unit 1 VINs recorded as a passenger type.' },
+      { group: 'Unique VINs by type', value: grouped(pulse.distinct_trailer_vin || 0), label: 'Trailer or chassis VINs', title: 'Distinct 17-character VINs whose recorded type contains TRAILER or is INTERMODAL CHASSIS, unit 1 or unit 2.' }
+    )
+  }
+  rows.push(
+    { group: 'Parser on unit 1', value: grouped(pulse.wmi_hit), label: 'WMI in the card map', share: share(pulse.wmi_hit, pulse.vin1_17), title: '17-character unit 1 VINs whose positions 1–3 are in the browser WMI map.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.vds_hit), label: 'VDS in the model map', share: share(pulse.vds_hit, pulse.vin1_17), title: '17-character unit 1 VINs whose positions 4–7 are in the 18-code browser VDS map. An unmapped VDS is Series plus those characters.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.year_hit), label: 'Year code mapped', share: share(pulse.year_hit, pulse.vin1_17), title: '17-character unit 1 VINs whose character 10 is in the browser year map. The map has no T or W.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.year_t), label: 'Year code T, unmapped', title: 'Character 10 is T. The browser year map does not name that code.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.year_w), label: 'Year code W, unmapped', title: 'Character 10 is W. The browser year map does not name that code.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.vds_mmmm), label: 'VDS MMMM', title: 'Positions 4–7 are MMMM. A placeholder-looking VDS, not a model name.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.recorded_norm_hit), label: 'Make text in the card map', share: share(pulse.recorded_norm_hit, pulse.roadside_rows), title: 'Recorded unit_make text that the browser NORM_MAP rewrites.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.recorded_blank), label: 'Make text blank', title: 'unit_make missing or blank.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.distinct_recorded_makes), label: 'Distinct make strings', title: 'Distinct nonblank recorded unit_make strings.' },
+    { group: 'Parser on unit 1', value: grouped(pulse.wmi_recorded_disagree), label: 'WMI vs make disagree', title: 'Both the WMI map and the recorded-make map named a make, and the two names differ.' },
+    { group: 'Filed vs seen', value: grouped(pulse.filed_pu_sum), label: 'Filed power units, 1–9999', title: 'Sum of MCS-150 power_units on A+P filings whose filed count is 1 through 9999. Larger filed counts are left out of this sum.' },
+    { group: 'Filed vs seen', value: grouped(pulse.filed_pu_filings), label: 'Filings with 1–9999 PU', title: 'A+P filings with power_units from 1 through 9999.', preset: 'filed_pu_1_9999' },
+    { group: 'Filed vs seen', value: grouped(pulse.filed_pu_ge_10000), label: 'Filings with PU ≥ 10,000', title: 'A+P filings whose filed power_units are 10,000 or more. The filed number stays on the census row.', preset: 'filed_pu_ge_10000' },
+    { group: 'Filed vs seen', value: grouped(pulse.filed_truck_sum), label: 'Filed straight trucks, 1–9999', title: 'Sum of MCS-150 truck_units on filings whose filed count is 1 through 9999.' },
+    { group: 'Filed vs seen', value: grouped(pulse.filed_bus), label: 'Filings with bus units', title: 'A+P filings with bus_units above 0.', preset: 'filed_bus' },
+    { group: 'Filed vs seen', value: grouped(pulse.filed_bus_seen), label: 'Bus filings seen roadside', share: pulse.filed_bus ? share(pulse.filed_bus_seen, pulse.filed_bus) : '', title: 'Those bus filings that also have a roadside row. Seen is not a count of owned buses.', preset: 'filed_bus_seen' },
+  )
+  if (pulse.trailer_dots != null) {
+    rows.push(
+      { group: 'Trailers seen', value: grouped(pulse.trailer_dots), label: 'USDOTs with a trailer VIN', title: 'trailer_seen.parquet rows. Distinct 17-character trailer or chassis VINs per USDOT.' },
+      { group: 'Trailers seen', value: grouped(pulse.trailer_pairs || 0), label: 'DOT–VIN trailer pairs', title: 'Sum of trailer_seen.trailers. A VIN on two USDOTs counts twice. Not ownership.' },
+      { group: 'Trailers seen', value: grouped(pulse.trailer_shared_pairs || 0), label: 'Shared trailer pairs', title: 'Sum of trailer_seen.shared. Those pairs whose VIN also appears on another USDOT.' }
+    )
+  }
+  for (const make of pulse.makes) {
+    rows.push({ group: 'Recorded makes, unit 1', value: grouped(make.n), label: make.make, share: share(make.n, pulse.roadside_rows), title: 'Sightings grouped from the recorded unit_make text. Not a VIN decode and not unique trucks.' })
+  }
+  for (const make of pulse.makes2) {
+    rows.push({ group: 'Recorded makes, unit 2', value: grouped(make.n), label: make.make, share: share(make.n, pulse.roadside_rows), title: 'Sightings of the recorded unit_make2 text, unchanged. Usually the second unit.' })
+  }
+  return rows
+})
+const vehicleWindow = computed(() => {
+  const pulse = vehiclePulse.value
+  if (!pulse?.ymd_min || !pulse.ymd_max) return ''
+  return `${ymdShareDate(pulse.ymd_min)} through ${ymdShareDate(pulse.ymd_max)}`
+})
+const vehiclePulseMeta = computed(() => vehicleWindow.value ? `${vehicleWindow.value} · sightings, not owned trucks` : '')
+const vehiclePulseNote = computed(() => {
+  const pulse = vehiclePulse.value
+  const typeNote = pulse && !pulse.types_present
+    ? ' This generation’s roadside file has no unit type, so tractor, straight truck, bus, and trailer type rows stay off.'
+    : ''
+  return `Counts are roadside sightings or distinct VIN strings on this snapshot.${typeNote} Parser rows use the card WMI, VDS, year, and make maps.`
+})
 
 interface Slice { label: string; value: number; color: string; dash: string; offset: number }
 function donutSlices(parts: { label: string; value: number; color: string }[]): Slice[] {
@@ -499,17 +774,19 @@ function formatHourLabel(h: number): string {
   return `${String(h).padStart(2, '0')}:00`
 }
 
-async function refresh() {
+async function refresh(force = false) {
   loading.value = true
   error.value = ''
+  void loadCensusPulse()
+  void loadVehiclePulse()
   try {
     const [idx, obs] = await Promise.all([
-      loadCompiledStatsIndex(true),
-      loadInspectionAnalytics(true)
+      loadCompiledStatsIndex(force),
+      loadInspectionAnalytics(force)
     ])
     report.value = idx
     inspObs.value = obs
-    selectedEntries.value = await loadStatsScope(selectedState.value, true)
+    selectedEntries.value = await loadStatsScope(selectedState.value, force)
   } catch (err: any) { error.value = err.message || String(err) }
   finally { loading.value = false }
 }
@@ -534,6 +811,9 @@ async function loadSelectedScope(scope: string) {
 }
 async function open(category: string) {
   previousFocus = document.activeElement as HTMLElement
+  if (category === 'file_points') void loadFilePointsBoard()
+  if (category.startsWith('gap_')) void loadGapBoards()
+  if (category === 'clean_run' || category === 'viol_run' || category === 'vclear_run' || category === 'dclear_run') void loadStreakBoards()
   activeCategory.value = category
   await nextTick()
   modal.value?.showModal()
@@ -558,6 +838,7 @@ const SEARCH_LIST: Record<string, string> = {
 const searchListTo = computed(() => {
   const category = activeCategory.value
   if (!category) return null
+  if (isStandoutBoard(category)) return null
   const published = SEARCH_LIST[category]
   if (selectedState.value === 'ALL' && published) return { path: '/', hash: `#${published}` }
   const dots = entries(category)
@@ -567,32 +848,71 @@ const searchListTo = computed(() => {
   if (!dots.length) return null
   return { path: '/', query: { dots: dots.join(',') } }
 })
+function isStandoutBoard(id: string): boolean {
+  return id === 'file_points' || id.startsWith('gap_') || id === 'clean_run' || id === 'viol_run' || id === 'vclear_run' || id === 'dclear_run'
+}
+function boardTied(item: StatLeaderItem): number {
+  const stored = Number(item.tied)
+  if (Number.isFinite(stored) && stored >= 1) return stored
+  const match = String(item.subtext || '').match(/([\d,]+) share this /)
+  if (!match) return 1
+  const parsed = Number((match[1] || '').replace(/,/g, ''))
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
+}
+function tiedStep(item: StatLeaderItem, category: string): BoardStep | null {
+  if (!isStandoutBoard(category) || boardTied(item) <= 1) return null
+  return boardStepFromCategory(category, Number(item.value))
+}
+function tiedShareText(item: StatLeaderItem, category: string): string {
+  const step = tiedStep(item, category)
+  return step ? boardStepShareText(step, boardTied(item)) : ''
+}
 function itemUrl(item: StatLeaderItem, category: string) {
+  const step = tiedStep(item, category)
+  if (step) {
+    const href = boardStepHref(step)
+    return siteUrl(`?${new URLSearchParams(href.query).toString()}`)
+  }
   if (item.dot) return siteUrl(`?dot=${item.dot}`)
   const group = ({ phones: 'phone', emails: 'email', addresses: 'address' } as Record<string, string>)[category]
   return group && item.key ? siteUrl(`?group=${group}&key=${encodeURIComponent(item.key)}`) : null
-}
-function itemMc(item: StatLeaderItem): number | null {
-  if (!item.dot || !inspObs.value?.dot_mc_map) return null
-  return inspObs.value.dot_mc_map[String(item.dot)] ?? null
 }
 function itemLocationText(item: StatLeaderItem): string {
   if (!item.subtext) return ''
   const parts = item.subtext.split(' · ')
   return parts.length > 1 ? parts.slice(1).join(' · ') : (item.dot ? '' : item.subtext)
 }
-function itemKind(item: StatLeaderItem, category: string): 'company' | 'phone' | 'email' | 'address' | 'state' {
-  if (category === 'phones') return 'phone'
-  if (category === 'emails') return 'email'
-  if (category === 'addresses') return 'address'
-  if (category === 'states') return 'state'
-  return 'company'
+/** City and state from the published location. Extra board notes stay in the title. */
+function itemPlace(item: StatLeaderItem): string {
+  if (!item.dot) return ''
+  const loc = itemLocationText(item).split(' · ')[0]?.trim() || ''
+  return loc || String(item.st || '').trim()
+}
+function itemCity(item: StatLeaderItem): string {
+  const place = itemPlace(item)
+  const st = String(item.st || '').trim()
+  if (!place) return ''
+  if (st && place.toUpperCase().endsWith(`, ${st.toUpperCase()}`)) return place.slice(0, place.length - st.length - 2).trim()
+  if (st && place.toUpperCase() === st.toUpperCase()) return ''
+  return place
+}
+function itemTitle(item: StatLeaderItem, category = ''): string {
+  const share = category ? tiedShareText(item, category) : ''
+  if (share) return `${share}. Opens search for every carrier on this step.`
+  const bits = [item.name]
+  if (item.dot) bits.push(`USDOT ${item.dot}`)
+  const place = itemPlace(item)
+  if (place) bits.push(place)
+  const extra = item.dot ? itemLocationText(item).split(' · ').slice(1).join(' · ').trim() : ''
+  if (extra) bits.push(extra)
+  return bits.filter(Boolean).join(' · ')
 }
 function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'changes') {
   primaryTab.value = tab
   if (tab === 'leaderboards') {
     void loadStreakBoards()
     void loadFilePointsBoard()
+    void loadGapBoards()
   }
   const query: Record<string, string | string[]> = {}
   for (const [name, value] of Object.entries(route.query)) {
@@ -644,14 +964,6 @@ onMounted(async () => {
   window.addEventListener('resize', measureStickyOffsets)
   void loadLevelMonths()
   await refresh()
-  try {
-    const res = await fetch(siteUrl('data/processed/truck_analytics.json'))
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    tractorAnalytics.value = await res.json()
-  } catch (e) {
-    tractorAnalyticsError.value = 'Truck analytics data is unavailable.'
-    console.warn('Could not load tractor analytics:', e)
-  }
   const state = params.get('state')
   if (state && report.value?.scopes[state]) {
     selectedState.value = state
@@ -676,7 +988,7 @@ onUnmounted(() => {
   stickyRo = null
   window.removeEventListener('resize', measureStickyOffsets)
 })
-useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'description', content: 'Snapshot-based carrier rankings and shared-value counts, compiled with the FMCSA dataset. Explore Top 100 tables by jurisdiction.' }] })
+useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'description', content: 'National and state counts from this FMCSA snapshot: filings, inspections, crashes, and gaps versus the pool.' }] })
 </script>
 
 <template>
@@ -691,8 +1003,8 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           <div class="insights-eyebrow">
             <BarChart3 :size="13" /> Compiled with the dataset · <span class="insights-dot" /> {{ stamp }}
             <InfoTooltip
-              title="Snapshot Provenance & Honesty Guardrail"
-              text="All statistics are compiled offline from FMCSA MCMIS bulk snapshots. Active, distinct USDOT registrations. Ranks reflect reported volume or exposure, never a safety score."
+              title="Snapshot provenance"
+              text="All statistics are compiled offline from FMCSA MCMIS bulk snapshots. Active, distinct USDOT registrations. Ranks are reported volume or exposure on this snapshot."
               meta="Sources: az4n-8mr2 · fx4q-ay7w · aayw-vxb3"
               align="left"
               position="bottom"
@@ -712,11 +1024,32 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </div>
           </div>
           <button v-if="selectedState !== 'ALL'" class="insights-control" title="Reset to All Jurisdictions" @click="selectState('ALL')">Reset ALL</button>
-          <button class="insights-control insights-refresh" aria-label="Reload compiled insights" :disabled="loading" @click="refresh"><RefreshCw :size="15" :class="{ spinning: loading }" /></button>
+          <button class="insights-control insights-refresh" aria-label="Reload compiled insights" :disabled="loading" @click="refresh(true)"><RefreshCw :size="15" :class="{ spinning: loading }" /></button>
         </div>
       </section>
-      <FleetStepBoard />
-      <div v-if="error" class="insights-notice" role="alert">{{ error }} <button @click="refresh">Try again</button></div>
+      <PulseBoard
+        title="This snapshot"
+        title-id="census-pulse-title"
+        :meta="censusMeta?.dataset_version ? `Census ${censusMeta.dataset_version} · ${censusMeta.generated_at}` : ''"
+        :loading="censusPulseLoading"
+        :error="censusPulseError"
+        loading-text="Reading census coverage…"
+        :rows="censusPulseRows"
+        :note="censusPulseNote"
+        kpi-group="Census"
+      />
+      <PulseBoard
+        title="Roadside fleet"
+        title-id="vehicle-pulse-title"
+        :meta="vehiclePulseMeta"
+        :loading="vehiclePulseLoading"
+        :error="vehiclePulseError"
+        loading-text="Reading roadside fleet…"
+        :rows="vehiclePulseRows"
+        :note="vehiclePulseNote"
+        kpi-group="Roadside file"
+      />
+      <div v-if="error" class="insights-notice" role="alert">{{ error }} <button @click="refresh(true)">Try again</button></div>
       <div v-else-if="loading && !report" class="insights-notice" role="status">Loading compiled insights…</div>
       <!-- UNIFIED PERSPECTIVE SELECTOR -->
       <nav ref="masterNavEl" class="stats-master-nav" role="tablist" aria-label="Dataset perspectives">
@@ -777,7 +1110,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
         </button>
       </nav>
 
-      <div v-show="primaryTab === 'charts'">
+      <div v-if="primaryTab === 'charts'">
         <ChartLabBoard />
       </div>
 
@@ -807,7 +1140,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
 
         <CategoryMonthChart
           title="Inspection levels"
-          note="Inspection rows in the published history, counted by level and by month. A level is the inspection type written on the row. It is not the 24-month safety rollup and not a safety rating."
+          note="Inspection rows in the published history, counted by level and by month. A level is the inspection type written on the row. It is not the 24-month safety rollup."
           unit="inspections"
           :loading="levelLoading"
           :error="levelError"
@@ -1352,20 +1685,19 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
       </div>
 
       <!-- PERSPECTIVE 2: CLASS-8 TRACTORS & VIN DECODER -->
-      <div v-show="primaryTab === 'tractors'">
-        <p v-if="tractorAnalyticsError" role="status">{{ tractorAnalyticsError }}</p>
-        <TruckAnalytics v-else />
+      <div v-if="primaryTab === 'tractors'">
+        <TruckAnalytics />
       </div>
 
       <!-- PERSPECTIVE 3: FLEET & CARRIER LEADERBOARDS -->
-      <div v-show="primaryTab === 'leaderboards'">
+      <div v-if="primaryTab === 'leaderboards'" class="insights-ranks">
         <div class="insights-section-head">
         <div class="insights-head-inline">
           <span class="insights-eyebrow-pill"><Trophy :size="12" /> Snapshot Rankings</span>
           <h2>Top Carrier &amp; Registration Leaderboards</h2>
           <InfoTooltip
             title="Snapshot Leaderboards"
-            text="Top 100 ordinal rankings per category. Contact details are normalised join keys from az4n-8mr2; fleet counts are as filed in MCS-150."
+            text="Top 100 ordinal rankings per category. Contact details are normalised join keys from az4n-8mr2; fleet counts are as filed in MCS-150. The two increase boards rank the latest positive power-unit or CDL step per USDOT in the last 180 days of the change ledger."
             meta="Stable order: value DESC, dot ASC"
             align="left"
           />
@@ -1373,6 +1705,7 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
       </div>
       <div class="insights-category-tabs" role="group" aria-label="Leaderboard categories"><button v-for="tab in [{id:'all',label:'All insights'},{id:'scale',label:'Fleet & workforce'},{id:'safety',label:'Inspections & safety'},{id:'shared',label:'Shared details'},{id:'geography',label:'Geography'}]" :key="tab.id" :class="{selected:categoryGroup === tab.id}" :aria-pressed="categoryGroup === tab.id" @click="categoryGroup = tab.id">{{ tab.label }}</button></div>
       <section v-if="report" class="insights-grid">
+        <FleetStepBoard v-if="categoryGroup === 'all' || categoryGroup === 'scale'" />
         <article v-for="category in categories" :key="category.id" class="insights-card" :id="`insight-${category.id}`">
           <header>
             <div>
@@ -1396,8 +1729,8 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
           <ol v-if="entries(category.id).length && meterCategory(category.id)" class="insights-meters">
             <li v-for="(item, index) in entries(category.id).slice(0, 12)" :key="`${item.dot || item.name}-${index}`">
               <span class="insights-position" :class="{ podium: index < 3 }">{{ String(index + 1).padStart(2, '0') }}</span>
-              <a v-if="itemUrl(item, category.id)" class="insights-meter-name" :href="itemUrl(item, category.id)">{{ item.name }}</a>
-              <span v-else class="insights-meter-name">{{ item.name }}</span>
+              <a v-if="itemUrl(item, category.id)" class="insights-meter-name" :href="itemUrl(item, category.id)" :title="item.name">{{ item.name }}</a>
+              <span v-else class="insights-meter-name" :title="item.name">{{ item.name }}</span>
               <div class="insights-meter" :title="`${number(item.value)} ${category.label}. Bar length is this row against #1 in the published list.`">
                 <i :style="{ width: meterWidth(category.id, item.value) + '%' }" />
               </div>
@@ -1405,41 +1738,27 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
             </li>
           </ol>
           <ol v-else-if="entries(category.id).length" class="insights-list">
-            <li v-for="(item, index) in entries(category.id).slice(0, 10)" :key="`${item.dot || item.name}-${index}`">
+            <li v-for="(item, index) in entries(category.id).slice(0, 10)" :key="`${item.dot || item.name}-${index}`" class="insights-rank-row" :class="{ 'is-tied': !!tiedStep(item, category.id) }">
               <span class="insights-position" :class="{ podium: index < 3 }">{{ String(index + 1).padStart(2, '0') }}</span>
-              <div class="insights-identity">
-                <!-- Carrier ranking: standardized CarrierIdentity with name, location and USDOT/MC badges -->
-                <CarrierIdentity
-                  v-if="item.dot"
-                  :name="item.name"
-                  :dot="item.dot"
-                  :mc="itemMc(item)"
-                  :state="item.st"
-                  :location="itemLocationText(item)"
-                  :href="itemUrl(item, category.id)"
-                  compact
-                />
-
-                <!-- Shared identifier / Geography: Single clean chip -->
-                <div v-else class="insights-shared-block">
-                  <EntityChip
-                    :kind="itemKind(item, category.id)"
-                    :value="item.name"
-                    :href="itemUrl(item, category.id)"
-                    compact
-                  />
-                  <small v-if="itemLocationText(item)" class="insights-subtext-line">{{ itemLocationText(item) }}</small>
-                </div>
-              </div>
-              <strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
+              <a v-if="tiedStep(item, category.id) && itemUrl(item, category.id)" class="insights-rank-name" :href="itemUrl(item, category.id)!" :title="itemTitle(item, category.id)">{{ tiedShareText(item, category.id) }}</a>
+              <a v-else-if="itemUrl(item, category.id)" class="insights-rank-name" :href="itemUrl(item, category.id)" :title="itemTitle(item, category.id)">{{ item.name }}</a>
+              <span v-else class="insights-rank-name" :title="itemTitle(item, category.id)">{{ item.name }}</span>
+              <span v-if="!tiedStep(item, category.id)" class="insights-rank-place">
+                <span>{{ itemCity(item) }}</span>
+                <b>{{ item.st }}</b>
+              </span>
+              <strong class="insights-value">{{ isGap(category.id) ? signedPoints(item.value) : number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong>
             </li>
           </ol>
           <p v-if="category.id === 'file_points' && filePointsLoading" class="insights-empty">Averaging the vehicle row and the driver row on the safety file…</p>
           <p v-else-if="category.id === 'file_points' && filePointsError" class="insights-empty" role="alert">{{ filePointsError }}</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakLoading" class="insights-empty">Counting runs in the inspection history…</p>
           <p v-else-if="(category.id === 'clean_run' || category.id === 'viol_run' || category.id === 'vclear_run' || category.id === 'dclear_run') && streakError" class="insights-empty" role="alert">{{ streakError }}</p>
-          <p v-else class="insights-empty">No eligible records in this snapshot / jurisdiction.</p>
+          <p v-else-if="isGap(category.id) && gapLoading" class="insights-empty">Ranking this gap against the file…</p>
+          <p v-else-if="isGap(category.id) && gapError" class="insights-empty" role="alert">{{ gapError }}</p>
+          <p v-else-if="!entries(category.id).length" class="insights-empty">No eligible records in this snapshot / jurisdiction.</p>
           <footer v-if="category.id === 'reported_miles'">Top {{ Math.min(10, entries(category.id).length) }} of {{ entries(category.id).length }} · {{ milesWindow === 'recent' ? `mileage year ${milesYearLabel}` : 'any mileage year on file' }} · miles above 0 · active registrations <span>{{ selectedState === 'ALL' ? 'All jurisdictions' : selectedState }}</span></footer>
+          <footer v-else-if="gapBoard(category.id)">{{ gapBoard(category.id)?.topTied.toLocaleString('en-US') }} on {{ signedPoints(gapBoard(category.id)?.max) }} · lowest step shown {{ signedPoints(gapBoard(category.id)?.min) }} · mean of these steps {{ signedPoints(gapBoard(category.id)?.mean) }} <span>All jurisdictions</span></footer>
           <footer v-else>Top {{ Math.min(meterCategory(category.id) ? 12 : 10, entries(category.id).length) }} of {{ entries(category.id).length }} published <span>{{ selectedState === 'ALL' ? 'All jurisdictions' : selectedState }}</span></footer>
         </article>
       </section>
@@ -1449,13 +1768,14 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
         <CarrierChangesTimeline @navigate-carrier="openChangedCarrier" />
       </div>
 
-      <aside class="insights-notice"><strong>Context matters.</strong> Shared phone, email or address values do not establish common ownership or wrongdoing. Crash and violation counts reflect exposure and reporting, not fault, and they are not a safety rating. Fleet and driver values are as reported to FMCSA, not independently verified; source outliers are retained.</aside>
+      <aside class="insights-notice"><strong>What these counts are.</strong> A shared phone, email, or address is a contact match on the census. Crash and violation counts are rows in the 24-month file. Fleet and driver values are the MCS-150 filing.</aside>
     </main>
     <dialog ref="modal" class="insights-dialog" @close="onClose" @click="($event.target === modal) && close()">
       <div class="insights-dialog-heading">
         <div>
           <p class="insights-eyebrow"><Trophy :size="13" /> {{ selectedState === 'ALL' ? 'All jurisdictions (National)' : selectedState }} · Snapshot ranking</p>
           <h2>{{ active?.title }}</h2>
+          <p v-if="gapBoard(activeCategory)" class="insights-eyebrow">{{ gapBoard(activeCategory)?.topTied.toLocaleString('en-US') }} on {{ signedPoints(gapBoard(activeCategory)?.max) }} · lowest step shown {{ signedPoints(gapBoard(activeCategory)?.min) }} · mean of these steps {{ signedPoints(gapBoard(activeCategory)?.mean) }}</p>
           <div v-if="activeCategory === 'reported_miles'" class="insights-window miles-window" role="tablist" aria-label="Reported miles year">
             <button type="button" role="tab" :class="{ selected: milesWindow === 'recent' }" :aria-selected="milesWindow === 'recent'" @click="milesWindow = 'recent'">{{ milesYearLabel }}</button>
             <button type="button" role="tab" :class="{ selected: milesWindow === 'any' }" :aria-selected="milesWindow === 'any'" @click="milesWindow = 'any'">Any year on file</button>
@@ -1464,44 +1784,31 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
         <button aria-label="Close Top 100" class="insights-control" @click="close"><X :size="16" /></button>
       </div>
       <div class="insights-dialog-body">
-        <table class="obs-table">
+        <table class="obs-table insights-rank-table">
           <thead>
             <tr>
               <th>Rank</th>
-              <th>Record / Identifiers</th>
-              <th v-if="activeCategory !== 'states'">Location</th>
+              <th>{{ activeCategory === 'states' ? 'Jurisdiction' : 'Name' }}</th>
+              <th v-if="activeCategory !== 'states'">Place</th>
               <th class="num">{{ active?.label }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(item, index) in entries(activeCategory)" :key="`${item.dot || item.name}-${index}`">
-              <td class="obs-rank">{{ index + 1 }}</td>
+              <td class="obs-rank">{{ String(index + 1).padStart(2, '0') }}</td>
               <td>
-                <CarrierIdentity
-                  v-if="item.dot"
-                  :name="item.name"
-                  :dot="item.dot"
-                  :mc="itemMc(item)"
-                  :href="itemUrl(item, activeCategory)"
-                  :show-location="false"
-                  compact
-                />
-                <div v-else class="insights-modal-entity">
-                  <EntityChip
-                    :kind="itemKind(item, activeCategory)"
-                    :value="item.name"
-                    :href="itemUrl(item, activeCategory)"
-                  />
-                </div>
+                <a v-if="tiedStep(item, activeCategory) && itemUrl(item, activeCategory)" class="insights-rank-name" :href="itemUrl(item, activeCategory)!" :title="itemTitle(item, activeCategory)">{{ tiedShareText(item, activeCategory) }}</a>
+                <a v-else-if="itemUrl(item, activeCategory)" class="insights-rank-name" :href="itemUrl(item, activeCategory)" :title="itemTitle(item, activeCategory)">{{ item.name }}</a>
+                <span v-else class="insights-rank-name" :title="itemTitle(item, activeCategory)">{{ item.name }}</span>
               </td>
               <td v-if="activeCategory !== 'states'">
-                <div v-if="item.st || itemLocationText(item)" class="flex items-center gap-1.5 flex-wrap">
-                  <EntityChip v-if="item.st" kind="state" :value="item.st" compact :interactive="false" />
-                  <span v-if="itemLocationText(item)" class="obs-inline-muted">{{ itemLocationText(item) }}</span>
-                </div>
+                <span v-if="!tiedStep(item, activeCategory) && (item.st || itemCity(item))" class="insights-rank-place">
+                  <span>{{ itemCity(item) }}</span>
+                  <b>{{ item.st }}</b>
+                </span>
                 <span v-else class="obs-inline-muted">—</span>
               </td>
-              <td class="num"><strong class="insights-value">{{ number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong></td>
+              <td class="num"><strong class="insights-value">{{ isGap(activeCategory) ? signedPoints(item.value) : number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong></td>
             </tr>
           </tbody>
         </table>
@@ -1834,5 +2141,100 @@ useHead({ title: 'Dataset Insights — TransparentDOT', meta: [{ name: 'descript
   .obs-quad { grid-template-columns: 1fr; }
   .obs-two-col { grid-template-columns: 1fr; }
   .obs-weight-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important; }
+  .insights-hero { flex-direction: column; align-items: stretch; }
+  .insights-controls { flex-wrap: wrap; width: 100%; }
+  .insights-control { max-width: 100%; }
+  .obs-stations .obs-table-wrap.obs-scroll-gate { overflow-x: auto !important; overflow-y: auto !important; }
+  .obs-stations .obs-table { table-layout: auto; min-width: 680px; }
+  .obs-stations .obs-table th.col-carrier,
+  .obs-stations .obs-table td.col-carrier { width: auto; min-width: 160px; }
+}
+
+/* Compact leaderboard ranks: name, place, count. USDOT stays on the link title. */
+.insights-ranks .insights-section-head { margin: 10px 0 8px; }
+.insights-ranks .insights-head-inline h2 { font-size: 15px; }
+.insights-ranks .insights-category-tabs { gap: 5px; margin: 0 0 8px; }
+.insights-ranks .insights-category-tabs button { padding: 4px 8px; font-size: 10.5px; }
+.insights-ranks .insights-grid { gap: 8px; }
+.insights-ranks .insights-card { border-radius: 8px; box-shadow: none; }
+.insights-ranks .insights-card > header { padding: 7px 8px 6px; gap: 8px; }
+.insights-ranks .insights-card header p { margin: 0 0 1px; font-size: 9px; letter-spacing: .07em; }
+.insights-ranks .insights-card h2 { font-size: 12.5px; }
+.insights-ranks .insights-card header button { min-height: 24px; padding: 2px 6px; font-size: 10px; border-radius: 5px; }
+.insights-ranks .insights-list { padding: 0; }
+.insights-ranks .insights-list li.insights-rank-row,
+.insights-rank-table td { vertical-align: baseline; }
+.insights-ranks .insights-list li.insights-rank-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto minmax(3.4rem, auto);
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  min-height: 20px;
+  border-bottom: 1px solid #f1f5f6;
+}
+.insights-ranks .insights-list li.insights-rank-row.is-tied {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+}
+.insights-ranks :deep(.insights-step-row) {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  min-height: 20px;
+  border-bottom: 1px solid #f1f5f6;
+}
+.insights-ranks .insights-position { min-width: 18px; font-size: 10px; }
+.insights-rank-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: #142d3b;
+}
+.insights-rank-place {
+  display: grid;
+  grid-template-columns: minmax(0, auto) 2.2ch;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  color: #617680;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.insights-rank-place b {
+  font-weight: 750;
+  letter-spacing: .03em;
+  color: #3d5564;
+  text-align: right;
+}
+.insights-rank-place span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.insights-ranks .insights-value { min-width: 3.4rem; font-size: 11px; text-align: right; }
+.insights-ranks .insights-card > footer { padding: 4px 8px; font-size: 9.5px; }
+.insights-ranks .insights-meters { padding: 2px 0; }
+.insights-ranks .insights-meters li { padding: 2px 8px; gap: 6px; grid-template-columns: 18px minmax(0, 1.2fr) minmax(36px, 0.7fr) auto; }
+.insights-ranks .insights-meter-name { font-size: 11.5px; }
+.insights-ranks .insights-meter { height: 5px; }
+.insights-ranks .insights-state-ring { padding: 6px 8px 2px; gap: 8px; }
+.insights-ranks .insights-empty { padding: 12px 8px; }
+.insights-dialog .insights-rank-table :is(th, td) { padding: 4px 10px; }
+.insights-dialog .insights-rank-table td { font-size: 12px; }
+.insights-dialog .insights-rank-table .insights-rank-name { font-size: 12px; }
+.insights-dialog .insights-rank-table .obs-rank { font: 650 11px ui-monospace, monospace; color: #6c808a; width: 36px; }
+@media (max-width: 650px) {
+  .insights-ranks .insights-list li.insights-rank-row { grid-template-columns: 18px minmax(0, 1fr) auto minmax(3.2rem, auto); }
+  .insights-ranks .insights-list li.insights-rank-row.is-tied { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .insights-ranks .insights-value { min-width: 3.2rem; }
 }
 </style>

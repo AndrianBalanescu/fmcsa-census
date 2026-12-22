@@ -50,7 +50,7 @@ onMounted(async () => {
     <p>
       Places 1 through {{ LIMIT }} on this safety file, highest AVG first. AVG is the average of the vehicle row and the driver row. A tie breaks on USDOT.
       <template v-if="fromPlace"> Opened from place {{ fromPlace.toLocaleString('en-US') }}.</template>
-      Both rows have at least one inspection. This list is not a safety rating.
+      Both rows have at least one inspection.
     </p>
     <p v-if="loading">Ranking AVG on this safety file…</p>
     <p v-else-if="failed" class="is-error" role="alert">The AVG ranking failed.</p>

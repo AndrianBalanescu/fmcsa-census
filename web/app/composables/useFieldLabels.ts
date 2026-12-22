@@ -17,6 +17,33 @@ export function operationLabel(raw: string | null | undefined): string {
   return OPERATION_LABELS[code] || `Code ${code}`
 }
 
+// Census CARSHIP is one or more letters, semicolon-separated on this snapshot:
+//   C Carrier, S Shipper, B Broker, R Registrant, F Freight forwarder,
+//   I Intermodal equipment provider, T Cargo tank.
+// A filing can hold several letters (C;B). A blank stays blank.
+const CARSHIP_LABELS: Record<string, string> = {
+  C: 'Carrier',
+  S: 'Shipper',
+  B: 'Broker',
+  R: 'Registrant',
+  F: 'Freight forwarder',
+  I: 'Intermodal equipment',
+  T: 'Cargo tank'
+}
+
+export function carshipLabel(raw: string | null | undefined): string {
+  if (!raw) return 'Not on filing'
+  const letters = String(raw).trim().toUpperCase().split(';').map(part => part.trim()).filter(Boolean)
+  if (!letters.length) return 'Not on filing'
+  return letters.map(letter => CARSHIP_LABELS[letter] || `Code ${letter}`).join(' · ')
+}
+
+export function carshipLetterLabel(letter: string): string {
+  const code = letter.trim().toUpperCase()
+  if (code === 'BLANK') return 'Not on filing'
+  return CARSHIP_LABELS[code] || `Code ${code}`
+}
+
 // SAFETY_RATING in the census file is a single letter:
 //   S = Satisfactory, C = Conditional, U = Unsatisfactory, null = never rated.
 const SAFETY_LABELS: Record<string, string> = {

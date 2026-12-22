@@ -11,9 +11,8 @@
 import { ref, watch, onMounted } from 'vue'
 import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuckDB'
 import { fetchInspectionReports, fetchTractorsForDates, type DocketInspectionReport, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
-import { fetchCarrierGroupMonths, fetchCarrierViolations, type CarrierViolationRecord, type MonthCountRow } from '~/composables/useCarrierViolations'
+import { fetchInspectionViolations, type InspectionViolationRecord } from '~/composables/useCarrierViolations'
 import InspectionDocket from '~/components/dash/InspectionDocket.vue'
-import CategoryMonthChart from '~/components/CategoryMonthChart.vue'
 
 const props = withDefaults(defineProps<{
   carrier: CarrierSearchResult
@@ -24,41 +23,46 @@ const props = withDefaults(defineProps<{
   focusToken?: number
   windowStart?: number | null
   windowEnd?: number | null
+  inspectionTotal?: number
+  inspectionPage?: number
+  inspectionPageSize?: number
+  inspectionQuery?: string
+  inspectionFilters?: { oosOnly?: boolean; violationsOnly?: boolean; level?: number | null; state?: string }
+  inspectionStates?: string[]
+  inspectionStatesError?: string
 }>(), {
   inspLoading: false,
   focusQuery: '',
   focusYmd: null,
   focusToken: 0,
   windowStart: null,
-  windowEnd: null
+  windowEnd: null,
+  inspectionTotal: 0,
+  inspectionPage: 1,
+  inspectionPageSize: 25,
+  inspectionQuery: '',
+  inspectionFilters: () => ({}),
+  inspectionStates: () => [],
+  inspectionStatesError: ''
 })
 
 interface DocketExtra {
-  violations: CarrierViolationRecord[]
+  violations: InspectionViolationRecord[]
   tractors: RoadsideTractorRecord[]
   reports: DocketInspectionReport[]
 }
 const emit = defineEmits<{
   (e: 'select-window', range: { start: number; end: number } | null): void
+  (e: 'docket-page', page: number): void
+  (e: 'docket-query', query: string): void
+  (e: 'docket-filters', filters: { oosOnly?: boolean; violationsOnly?: boolean; level?: number | null; state?: string }): void
 }>()
 const extraCache = new Map<number, DocketExtra>()
-const violations = ref<CarrierViolationRecord[]>([])
+const violations = ref<InspectionViolationRecord[]>([])
 const violationsError = ref('')
 const docketTractors = ref<RoadsideTractorRecord[]>([])
 const docketReports = ref<DocketInspectionReport[]>([])
 const loadingViolations = ref(false)
-const groupRows = ref<MonthCountRow[] | null>(null)
-const groupsLoading = ref(false)
-const groupsError = ref('')
-
-async function loadGroups(dot: number) {
-  groupsLoading.value = true
-  groupsError.value = ''
-  const rows = await fetchCarrierGroupMonths(dot)
-  groupsLoading.value = false
-  if (!rows) groupsError.value = 'This snapshot does not include the citation file.'
-  else groupRows.value = rows
-}
 
 async function loadExtras(dot: number) {
   const hit = extraCache.get(dot)
@@ -73,10 +77,16 @@ async function loadExtras(dot: number) {
   violationsError.value = ''
   try {
     const dates = props.inspections.map(i => String(i.date))
-    // Citations first (docket chips). Roadside units share the connection pool with
+    const ids = props.inspections.map(i => i.inspectionId || '').filter(Boolean)
+    // MCMIS violation lines first. Roadside units share the connection pool with
     // inspections_history — do not open both large companions at once.
-    const v = await fetchCarrierViolations(dot)
-    violations.value = v
+    const v = await fetchInspectionViolations(dot, ids)
+    if (v == null) {
+      violations.value = []
+      violationsError.value = 'This generation has no inspection violation file.'
+    } else {
+      violations.value = v
+    }
     const reportsOnFile = props.inspections.some(i => i.report)
     const t = await fetchTractorsForDates(dot, dates)
     const reports = reportsOnFile ? [] : await fetchInspectionReports(dot, dates)
@@ -91,12 +101,7 @@ async function loadExtras(dot: number) {
 }
 
 onMounted(() => {
-  // Docket chips before the group chart. Both read violations.parquet.
-  if (props.inspections.length) {
-    void loadExtras(props.carrier.dot).then(() => { void loadGroups(props.carrier.dot) })
-  } else {
-    void loadGroups(props.carrier.dot)
-  }
+  if (props.inspections.length) void loadExtras(props.carrier.dot)
 })
 
 // If the card expanded before its lazy inspections landed, fetch extras then.
@@ -109,14 +114,6 @@ watch(() => props.inspections.map(row => `${row.date}|${row.st}|${row.report ?? 
 
 <template>
   <div class="text-xs">
-    <CategoryMonthChart
-      title="Violation groups"
-      note="Citation rows for this USDOT, counted by the group written on the violation file and by the inspection month. A citation is not an inspection, and a group is not a safety rating."
-      unit="citations"
-      :loading="groupsLoading"
-      :error="groupsError"
-      :rows="groupRows"
-    />
     <InspectionDocket
       :inspections="inspections"
       :violations="violations"
@@ -130,7 +127,17 @@ watch(() => props.inspections.map(row => `${row.date}|${row.st}|${row.report ?? 
       :focus-token="focusToken"
       :window-start="windowStart"
       :window-end="windowEnd"
+      :total="inspectionTotal"
+      :page="inspectionPage"
+      :page-size="inspectionPageSize"
+      :query="inspectionQuery"
+      :filters="inspectionFilters"
+      :states="inspectionStates"
+      :states-error="inspectionStatesError"
       @select-window="emit('select-window', $event)"
+      @select-page="emit('docket-page', $event)"
+      @search-query="emit('docket-query', $event)"
+      @select-filters="emit('docket-filters', $event)"
     />
   </div>
 </template>

@@ -32,7 +32,7 @@ const steps = [
     link: { href: 'https://mobile.fmcsa.dot.gov/QCDevsite/docs/apiAccess', label: 'API access documentation' }
   },
   {
-    title: 'Paste the key in TransparentDOT',
+    title: 'Paste the key in OhMyCarrier',
     body: 'Open any carrier, expand it, and paste the key into the “Official API check” box. Choose “keep in this browser” only if you are on a device you control.',
     link: { href: siteUrl(''), label: 'Open carrier search' }
   }
@@ -93,13 +93,12 @@ const endpoints = [
         <KeyRound class="w-4 h-4" /> Own key · your browser · official answer
       </div>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
-        Verify “Allowed to operate” against FMCSA — with your own free key.
+        Compare a carrier with your own QCMobile key.
       </h1>
       <p class="text-slate-600 leading-relaxed text-sm sm:text-base">
-        Bulk FMCSA datasets publish no operating permission, so this site shows
-        <strong class="text-slate-800">Unverified</strong> until an official answer exists. Bring your own free
-        FMCSA QCMobile web key and the record is compared field-by-field against the live API — identity-matched,
-        with a timestamp. The key never touches our servers; there are none in the request path.
+        The record already shows the registration and the out-of-service order. Paste your free
+        FMCSA QCMobile web key and the same fields line up against the live response. The compare
+        also shows the live flag from that call, with a timestamp. The key stays in this browser.
       </p>
     </div>
 
@@ -127,9 +126,9 @@ const endpoints = [
       <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-2">
         <h2 class="text-base font-bold text-slate-900 flex items-center gap-1.5"><ShieldCheck class="w-4 h-4 text-emerald-600" /> What the key can do</h2>
         <ul class="text-xs sm:text-sm text-slate-600 space-y-1.5 list-disc list-inside">
-          <li>Read one carrier's official snapshot at a time, exactly as FMCSA serves it.</li>
-          <li>Fill in <code>allowedToOperate</code> (Y/N) plus <code>oosDate</code> for that USDOT.</li>
-          <li>Cross-check the profile and safety fields the API returns against the live record.</li>
+          <li>Confirm this cut against one live carrier response.</li>
+          <li>Show the live allowed-to-operate flag beside the order already on the record.</li>
+          <li>Cross-check the profile and safety fields the API returns.</li>
         </ul>
       </div>
       <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-2">
@@ -161,10 +160,9 @@ const endpoints = [
     <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 text-xs sm:text-sm text-emerald-950 space-y-2">
       <h2 class="font-bold text-base flex items-center gap-1.5"><CheckCircle2 class="w-4 h-4" /> What you see after a check</h2>
       <p class="leading-relaxed">
-        <strong>Unverified</strong> → <strong>Allowed (Official)</strong> or <strong>Not Allowed (Official)</strong>,
-        with the exact fetch timestamp in the tooltip and in the expanded Status box. Only an identity-matched answer —
-        official <code>dotNumber</code> equal to the requested USDOT and a value of exactly <code>Y</code> or <code>N</code> —
-        replaces Unverified. Anything else stays Unverified.
+        A live <code>Y</code> shows <strong>Allowed (Official)</strong>. A live <code>N</code> shows <strong>Not Allowed (Official)</strong>,
+        with the fetch time. No compare means no permission badge. The registration and the order stay on the record either way.
+        Only an identity-matched answer — official <code>dotNumber</code> equal to the requested USDOT and a value of exactly <code>Y</code> or <code>N</code> — is shown.
       </p>
       <p class="text-emerald-900/80">
         Storage: <code>sessionStorage</code> by default (cleared when the tab closes) or <code>localStorage</code> only if you tick

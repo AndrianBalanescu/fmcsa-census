@@ -520,10 +520,10 @@ function formatDateOnly(isoStr: string | null): string {
         </div>
       </div>
 
-      <!-- 3. TransparentDOT Observation Timestamp -->
+      <!-- 3. Observation Timestamp -->
       <div
         class="flex items-start gap-1.5 p-1.5 rounded bg-slate-50/60 border border-slate-100"
-        title="When TransparentDOT ingestion pipeline observed and recorded this change diff."
+        title="When the OhMyCarrier ingestion pipeline observed and recorded this change diff."
       >
         <Eye class="w-3.5 h-3.5 text-emerald-600 mt-0.5 shrink-0" />
         <div class="min-w-0">

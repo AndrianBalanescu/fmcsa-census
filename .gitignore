@@ -2,6 +2,8 @@
 /data/
 # Local symlink used to run the app against the archive parquet. Not a commit.
 web/public/data
+# Dev-only compiled violation bites. The published generation stays the source.
+web/dev-bites/
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

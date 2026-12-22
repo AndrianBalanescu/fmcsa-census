@@ -25,6 +25,9 @@ const DATASET_FILES = [
   'broker_bonds.parquet'
 ] as const
 const REGISTERED_PREFIX = 'omc_cache_'
+// A locked or unreadable local copy must not keep failing this tab. The next
+// resolve reads the published file. The saved copy stays on disk.
+let preferRemote = false
 
 type DatasetFile = (typeof DATASET_FILES)[number]
 
@@ -46,7 +49,13 @@ async function writeTextFile(dir: any, name: string, text: string): Promise<void
   await writable.close()
 }
 
-interface CacheManifest { sha256?: Record<string, string>; bytes?: Record<string, number> }
+interface CacheManifest {
+  sha256?: Record<string, string>
+  bytes?: Record<string, number>
+  row_counts?: Record<string, number>
+  dataset_version?: string
+  generated_at?: string
+}
 let manifestRequest: Promise<CacheManifest | null> | null = null
 let manifestCheckedAt = 0
 function remoteMeta(refresh = false): Promise<CacheManifest | null> {
@@ -90,7 +99,7 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // vin_plate_index.parquet is fetched on demand for VIN/plate search but is not
 // part of DATASET_FILES (the offline bulk download set) — accept it here
 // without changing the offline plan.
-type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet'
+type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'inspection_violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet'
 
 const parquetProbe = new Map<string, Promise<ParquetProbe>>()
 
@@ -175,7 +184,7 @@ export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: Resolv
     }
 
     const dir = await cacheDir()
-    if (!dir) return remote
+    if (!dir || preferRemote) return remote
     const localHash = await readHash(dir, filename)
     const manifest = await remoteMeta()
     const expectedHash = manifest?.sha256?.[fileKey(filename)]
@@ -194,7 +203,18 @@ export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: Resolv
         return remote
       }
       const { DuckDBDataProtocol } = await import('@duckdb/duckdb-wasm')
-      await db.registerFileHandle(localName, handle, DuckDBDataProtocol.BROWSER_FSACCESS, true)
+      try {
+        await db.registerFileHandle(localName, handle, DuckDBDataProtocol.BROWSER_FSACCESS, true)
+      } catch (err) {
+        // Exclusive OPFS handles fail when another tab, a leftover worker, or a
+        // download still holds the file. The published copy is the recovery path.
+        if (isLocalDatasetFailure(err)) {
+          preferRemote = true
+          console.warn('Local dataset file is locked or unreadable, using network:', err)
+          return remote
+        }
+        throw err
+      }
       files.add(localName)
     }
     return localName
@@ -203,24 +223,47 @@ export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: Resolv
       console.warn('Local dataset cache unavailable, using network:', err)
       return remote
     }
+    if (isLocalDatasetFailure(err)) {
+      preferRemote = true
+      console.warn('Local dataset cache failed, using network:', err)
+      return remote
+    }
     throw err
   }
+}
+
+function isLocalDatasetFailure(err: unknown): boolean {
+  const msg = String((err as { message?: string })?.message || err || '')
+  const name = String((err as { name?: string })?.name || '')
+  return msg.includes(REGISTERED_PREFIX)
+    || /createSyncAccessHandle|Access Handle|FileSystemFileHandle|Writable stream/i.test(msg)
+    || ((name === 'InvalidStateError' || name === 'NoModificationAllowedError' || name === 'NotReadableError')
+      && /parquet|opfs|cache|handle|file/i.test(msg))
 }
 
 /**
  * Purge the cached dataset files entirely (e.g. after DuckDB reports a cached
  * copy is unreadable). The next resolveDataSource goes back to the network.
  */
-export async function purgeDatasetCache(): Promise<void> {
+async function releaseLocalHandles(): Promise<void> {
   // FSACCESS holds an exclusive sync handle in the worker. Drop it before
-  // deleting OPFS entries, and only forget registrations that were released.
+  // another read, and forget only the registrations that were released.
   for (const [db, files] of registered) {
-    for (const name of files) {
-      await db.dropFile(name)
+    for (const name of [...files]) {
+      try {
+        await db.dropFile(name)
+      } catch (err) {
+        console.warn('Could not release a local dataset handle:', err)
+      }
       files.delete(name)
     }
     registered.delete(db)
   }
+}
+
+export async function purgeDatasetCache(): Promise<void> {
+  preferRemote = false
+  await releaseLocalHandles()
   const dir = await cacheDir()
   if (dir) {
     for (const filename of [...DATASET_FILES, 'vin_plate_index.parquet']) {
@@ -230,28 +273,35 @@ export async function purgeDatasetCache(): Promise<void> {
 }
 
 /**
- * Run a data-facing query fn; if it fails on a corrupt OPFS cache copy
- * (the classic "File 'omc_cache_...' too small to be a Parquet file"), purge
- * the cache and retry once against the network path.
+ * Run a data-facing query fn. A failed local copy — locked handle, truncated
+ * file, or unreadable Parquet — releases this tab's handles and retries once
+ * from the published files. The saved copy is deleted only when the file itself
+ * is corrupt. A second failure stays an error, not an empty result.
  */
 export async function withDatasetCacheFallback<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn()
   } catch (err: any) {
+    if (!isLocalDatasetFailure(err)) throw err
     const msg = String(err?.message || err || '')
-    if (!msg.includes(REGISTERED_PREFIX)) throw err
-    const looksCorrupt = msg.includes('too small') || msg.includes('Parquet') || msg.includes('invalid input') || msg.toLowerCase().includes('magic bytes')
-    if (!looksCorrupt) throw err
+    const looksCorrupt = msg.includes('too small') || msg.includes('invalid input') || msg.toLowerCase().includes('magic bytes')
+      || (msg.includes(REGISTERED_PREFIX) && msg.includes('Parquet') && !/Access Handle|createSyncAccessHandle/i.test(msg))
+    preferRemote = true
     try {
-      await purgeDatasetCache()
-    } catch (purgeError) {
-      console.warn('Could not purge corrupt dataset cache:', purgeError)
-      throw err
+      if (looksCorrupt) await purgeDatasetCache()
+      else await releaseLocalHandles()
+      preferRemote = true
+    } catch (releaseError) {
+      console.warn('Could not release the local dataset copy:', releaseError)
     }
     try {
       return await fn()
-    } catch {
-      throw err
+    } catch (retryErr) {
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false
+      if (!online) {
+        throw new Error('The saved dataset copy is locked by another tab or a download. Close the other tab, or reconnect and search again.')
+      }
+      throw retryErr instanceof Error ? retryErr : err
     }
   }
 }
@@ -324,6 +374,69 @@ async function downloadDataset(onProgress?: (progress: OfflineDownloadProgress) 
     completedBytes += expectedBytes
   }
   onProgress?.({ phase: 'done', completedBytes, totalBytes: plan.downloadBytes, message: `Offline dataset ready (${formatBytes(completedBytes)} downloaded).` })
+}
+
+export interface BrowserDatasetCopy {
+  filename: string
+  publishedBytes: number | null
+  publishedRows: number | null
+  localBytes: number | null
+  savedAt: string | null
+  matchesPublication: boolean
+}
+
+export interface BrowserDatasetInventory {
+  storage: 'available' | 'unavailable'
+  datasetVersion: string | null
+  generatedAt: string | null
+  publishedFileCount: number | null
+  copies: BrowserDatasetCopy[]
+}
+
+/** The six files an explicit offline download writes. Search does not call this. */
+export async function listBrowserDatasetCopies(): Promise<BrowserDatasetInventory> {
+  const manifest = await remoteMeta(true)
+  const dir = await cacheDir()
+  const copies: BrowserDatasetCopy[] = []
+  for (const filename of DATASET_FILES) {
+    const key = fileKey(filename)
+    const publishedBytes = manifest?.bytes?.[key]
+    const publishedRows = manifest?.row_counts?.[key]
+    const expectedHash = manifest?.sha256?.[key] ?? null
+    let localBytes: number | null = null
+    let savedAt: string | null = null
+    let matchesPublication = false
+    if (dir) {
+      try {
+        const file = await (await dir.getFileHandle(filename)).getFile()
+        localBytes = file.size
+        savedAt = new Date(file.lastModified).toISOString()
+        const localHash = await readHash(dir, filename)
+        matchesPublication = expectedHash != null
+          && typeof publishedBytes === 'number'
+          && localHash === expectedHash
+          && file.size === publishedBytes
+      } catch {
+        /* This browser has no copy of the file. */
+      }
+    }
+    copies.push({
+      filename,
+      publishedBytes: typeof publishedBytes === 'number' ? publishedBytes : null,
+      publishedRows: typeof publishedRows === 'number' ? publishedRows : null,
+      localBytes,
+      savedAt,
+      matchesPublication
+    })
+  }
+  const publishedFileCount = manifest?.sha256 ? Object.keys(manifest.sha256).length : null
+  return {
+    storage: dir ? 'available' : 'unavailable',
+    datasetVersion: manifest?.dataset_version ?? null,
+    generatedAt: manifest?.generated_at ?? null,
+    publishedFileCount,
+    copies
+  }
 }
 
 export function formatDatasetBytes(bytes: number): string {

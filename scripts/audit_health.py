@@ -515,8 +515,16 @@ def audit_zero_false_positives(con):
 
         print(f"  ✅ changes.parquet invariants verified (zero null DOTs, zero malformed change events)")
 
+def live_check_deferred():
+    return os.environ.get("QCMOBILE_DEFER", "").strip().lower() in ("1", "true", "yes")
+
+
 def audit_live_fmcsa_api_parity(con):
     print("\n=== 3. Live FMCSA API Reconciliation (Werner Enterprises, DOT 53467) ===")
+
+    if live_check_deferred():
+        print("  ⚠️ Live QCMobile check deferred to the async post-harvest job.")
+        return {"status": "SKIPPED", "error": "deferred to async QCMobile job"}
 
     try:
         webkey = require_webkey()
@@ -700,6 +708,10 @@ def audit_api_parity_sample(con):
     gap_pop_max = int(os.environ.get("PARITY_KNOWN_GAP_POP_MAX", "100"))
     date_disagree_max = int(os.environ.get("PARITY_DATE_DISAGREE_MAX", "10"))
     print(f"\n=== 4. Stratified API Parity Sweep ({sample_size} carriers vs QCMobile) ===")
+
+    if live_check_deferred():
+        print("  ⚠️ Stratified QCMobile sweep deferred to the async post-harvest job.")
+        return {"status": "SKIPPED", "error": "deferred to async QCMobile job"}
 
     try:
         webkey = require_webkey()

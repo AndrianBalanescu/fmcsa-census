@@ -265,11 +265,12 @@ jobs:
       - name: Run integrity and parity audit after complete staging
         env:
           FMCSA_WEBKEY: ${{ secrets.FMCSA_WEBKEY }}
+          QCMOBILE_DEFER: "1"
         run: |
           set -euo pipefail
           rc=0
           python scripts/audit_health.py || rc=$?
-          if [ "$rc" -eq 2 ]; then echo '::warning::Offline invariants passed; live FMCSA parity is unverified (FMCSA_WEBKEY absent).'; exit 0; fi
+          if [ "$rc" -eq 2 ]; then echo '::warning::Offline invariants passed; live FMCSA parity is unverified (QCMobile check is deferred).'; exit 0; fi
           if [ "$rc" -ne 0 ]; then exit "$rc"; fi
 
       - name: Decide publication path
@@ -430,7 +431,9 @@ jobs:
             data/export/broker_bonds.parquet
             data/export/vin_plate_index.parquet
             data/export/violations.parquet
+            data/export/inspection_violations.parquet
             data/export/violation_codes.json
+            data/export/violation_code_tops.json
             data/export/authority_history.parquet
             data/export/roadside_units.parquet
             data/export/insurance_filings.parquet

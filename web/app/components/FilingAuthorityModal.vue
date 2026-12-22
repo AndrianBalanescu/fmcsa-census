@@ -9,6 +9,8 @@ import {
 } from '~/composables/useCarrierPresentation'
 import { authorityLabel, flagLabel, operationLabel, safetyRatingLabel } from '~/composables/useFieldLabels'
 import { useDeskSettings } from '~/composables/useDeskSettings'
+import { filingStepMatchesCurrent } from '~/composables/useCarrierChanges'
+import { CENSUS_COMPANY_FIELDS, CENSUS_CARGO_KEYS, CENSUS_EQUIPMENT_KEYS } from '~/composables/useCensusCompanyFields'
 
 const props = defineProps<{
   carrier: CarrierSearchResult
@@ -108,18 +110,21 @@ function filingWas(raw: string | null): string {
 
 function diffFor(key: string | undefined): CarrierChange | null {
   if (!key) return null
-  return diffs.value.find(row => row.change_type === key) ?? null
+  const row = diffs.value.find(item => item.change_type === key) ?? null
+  if (!row || !filingStepMatchesCurrent(row, props.carrier)) return null
+  return row
 }
 
 function stepText(row: CarrierChange | null): string {
   if (!row) return ''
-  if (row.category !== 'fleet') return `${filingWas(row.old_value)} → ${filingWas(row.new_value)}`
+  if (row.category !== 'fleet' || row.change_type === 'mcs150_mileage_year_changed') return `${filingWas(row.old_value)} → ${filingWas(row.new_value)}`
   const oldN = Number(row.old_value)
   const newN = Number(row.new_value)
   if (!Number.isFinite(oldN) || !Number.isFinite(newN)) return '—'
   const delta = newN - oldN
   if (delta === 0) return '0'
-  return delta > 0 ? `+${delta}` : String(delta)
+  const grouped = Math.abs(delta).toLocaleString('en-US')
+  return delta > 0 ? `+${grouped}` : `-${grouped}`
 }
 
 function stepTitle(row: CarrierChange | null): string {
@@ -135,6 +140,30 @@ const groups = computed(() => {
   const review = c.review_date
     ? `${formatDate(c.review_date)}${c.review_type ? ` (${c.review_type})` : ''}`
     : 'NOT ON FILE'
+  const mailingMissing = c.mailing_cols_present === false
+  const mailingText = (value: string | null | undefined) => mailingMissing ? 'Not in this snapshot' : (value || 'NOT ON FILE')
+  const mailingTone = (value: string | null | undefined) => mailingMissing ? 'absent' : toneFor(value || 'NOT ON FILE')
+  const profileMissing = c.census_profile_cols_present === false
+  const extraText = (field: typeof CENSUS_COMPANY_FIELDS[number]) => {
+    if (profileMissing) return 'Not in this snapshot'
+    const value = c[field.key]
+    if (field.kind !== 'text') return value == null ? 'NOT ON FILE' : formatCount(Number(value))
+    if (field.key.startsWith('crgo_') && field.key !== 'crgo_cargoothr_desc') return flagLabel(value == null ? null : String(value))
+    return value == null || value === '' ? 'NOT ON FILE' : String(value)
+  }
+  const extraCells = (keys: readonly string[]) => CENSUS_COMPANY_FIELDS
+    .filter(field => keys.includes(field.key))
+    .map(field => ({
+      key: field.key,
+      label: field.label,
+      title: profileMissing ? 'This snapshot has no extra census company columns.' : PROVENANCE.census,
+      text: extraText(field),
+      tone: profileMissing ? 'absent' : toneFor(extraText(field), field.kind === 'text' ? '' : 'mono'),
+      gitKey: `${field.key}_changed`
+    }))
+  const otherExtraKeys = CENSUS_COMPANY_FIELDS
+    .filter(field => !CENSUS_CARGO_KEYS.includes(field.key) && !CENSUS_EQUIPMENT_KEYS.includes(field.key))
+    .map(field => field.key)
   const cells: Record<string, FilingCell[]> = {
     authority: [
       { key: 'common', label: 'Common', title: PROVENANCE.auth, text: authorityLabel(c.common_auth), tone: toneFor(authorityLabel(c.common_auth), c.common_auth === 'A' ? 'accent' : ''), gitKey: 'common_auth_changed' },
@@ -143,44 +172,57 @@ const groups = computed(() => {
       { key: 'property', label: 'Property', title: 'FMCSA 6eyk-hxee property_chk. Yes is the checkbox on the authority row kept for this DOT. It is not a grant date.', text: flagLabel(c.property_chk), tone: toneFor(flagLabel(c.property_chk)), gitKey: 'property_chk_changed' },
       { key: 'passenger', label: 'Passenger', title: 'FMCSA 6eyk-hxee passenger_chk on the same authority row.', text: flagLabel(c.passenger_chk), tone: toneFor(flagLabel(c.passenger_chk)), gitKey: 'passenger_chk_changed' },
       { key: 'hhg', label: 'Household goods', title: 'FMCSA 6eyk-hxee hhg_chk. A property grant is not a household-goods grant.', text: flagLabel(c.hhg_chk), tone: toneFor(flagLabel(c.hhg_chk)), gitKey: 'hhg_chk_changed' },
-      { key: 'private', label: 'Private', title: 'FMCSA 6eyk-hxee private_auth_chk on the same authority row.', text: flagLabel(c.private_auth_chk), tone: toneFor(flagLabel(c.private_auth_chk)) },
-      { key: 'enterprise', label: 'Enterprise', title: 'FMCSA 6eyk-hxee enterprise_chk on the same authority row.', text: flagLabel(c.enterprise_chk), tone: toneFor(flagLabel(c.enterprise_chk)) },
+      { key: 'private', label: 'Private', title: 'FMCSA 6eyk-hxee private_auth_chk on the same authority row.', text: flagLabel(c.private_auth_chk), tone: toneFor(flagLabel(c.private_auth_chk)), gitKey: 'private_auth_chk_changed' },
+      { key: 'enterprise', label: 'Enterprise', title: 'FMCSA 6eyk-hxee enterprise_chk on the same authority row.', text: flagLabel(c.enterprise_chk), tone: toneFor(flagLabel(c.enterprise_chk)), gitKey: 'enterprise_chk_changed' },
       { key: 'revocations', label: 'Revocation orders', title: 'Count of revocation rows in FMCSA wb4f-neki for this USDOT. The history table below is the served-date record.', text: formatCount(c.auth_revocations, 'NOT ON FILE'), tone: toneFor(formatCount(c.auth_revocations, 'NOT ON FILE'), 'mono') },
       { key: 'oos', label: 'OOS order', title: oosMissing ? 'This snapshot has no oos_date column, so a blank here is not "no order".' : `${PROVENANCE.oos}${c.oos_reason ? `\n${c.oos_reason}` : ''}`, text: oosText, tone: oosTone, sub: c.oos_date && c.oos_reason ? c.oos_reason : undefined },
       { key: 'rescinded', label: 'OOS rescinded', title: PROVENANCE.oos, text: c.oos_rescinded_date ? formatDate(c.oos_rescinded_date) : 'NOT ON FILE', tone: toneFor(c.oos_rescinded_date ? formatDate(c.oos_rescinded_date) : 'NOT ON FILE', 'mono') }
     ],
     insurance: [
       { key: 'bipd', label: 'BIPD on file', title: `${PROVENANCE.auth} BIPD amount on the authority filing. Not a coverage opinion.`, text: formatInsurance(c.bipd_on_file), tone: toneFor(formatInsurance(c.bipd_on_file), 'mono'), gitKey: 'bipd_on_file_changed' },
-      { key: 'bipdmin', label: 'BIPD minimum', title: 'FMCSA 6eyk-hxee MIN_COV_AMOUNT. BIPD minimum on the authority row.', text: formatInsurance(c.bipd_required_amount), tone: toneFor(formatInsurance(c.bipd_required_amount), 'mono') },
+      { key: 'bipdmin', label: 'BIPD minimum', title: 'FMCSA 6eyk-hxee MIN_COV_AMOUNT. BIPD minimum on the authority row.', text: formatInsurance(c.bipd_required_amount), tone: toneFor(formatInsurance(c.bipd_required_amount), 'mono'), gitKey: 'bipd_required_amount_changed' },
       { key: 'forms', label: 'Form rows', title: 'Count of Motus insurance form rows for this DOT on c5y8-a4uz. Open the table for company, form, policy, and effective date.', text: formatCount(c.insurance_filings, 'NOT ON FILE'), tone: toneFor(formatCount(c.insurance_filings, 'NOT ON FILE'), 'mono'), action: 'insurance' },
       { key: 'cargo', label: 'Cargo', title: `${PROVENANCE.auth} Cargo filing.`, text: flagLabel(c.cargo_on_file), tone: toneFor(flagLabel(c.cargo_on_file)), gitKey: 'cargo_file_changed' },
-      { key: 'cargoReq', label: 'Cargo required', title: PROVENANCE.auth, text: flagLabel(c.cargo_required), tone: toneFor(flagLabel(c.cargo_required)) },
+      { key: 'cargoReq', label: 'Cargo required', title: PROVENANCE.auth, text: flagLabel(c.cargo_required), tone: toneFor(flagLabel(c.cargo_required)), gitKey: 'cargo_required_changed' },
       { key: 'bond', label: 'Bond / trust', title: `${PROVENANCE.auth} Bond / trust.`, text: flagLabel(c.bond_on_file), tone: toneFor(flagLabel(c.bond_on_file)), gitKey: 'bond_on_file_changed' },
-      { key: 'bondReq', label: 'Bond required', title: PROVENANCE.auth, text: flagLabel(c.bond_required), tone: toneFor(flagLabel(c.bond_required)) }
+      { key: 'bondReq', label: 'Bond required', title: PROVENANCE.auth, text: flagLabel(c.bond_required), tone: toneFor(flagLabel(c.bond_required)), gitKey: 'bond_required_changed' }
     ],
     record: [
-      { key: 'operation', label: 'Operation', title: PROVENANCE.census, text: operationLabel(c.op_type), tone: toneFor(operationLabel(c.op_type)) },
-      { key: 'structure', label: 'Structure', title: PROVENANCE.census, text: c.business_org_desc || 'NOT ON FILE', tone: toneFor(c.business_org_desc || 'NOT ON FILE') },
-      { key: 'mc', label: 'MC / docket', title: PROVENANCE.auth, text: c.mc != null ? String(c.mc) : 'NOT ON FILE', tone: toneFor(c.mc != null ? String(c.mc) : 'NOT ON FILE', 'mono') },
-      { key: 'dba', label: 'DBA', title: c.dba ? `${PROVENANCE.census}\nFull trade name: ${c.dba}` : PROVENANCE.census, text: c.dba ? truncateTradeName(c.dba, 72) : 'NOT ON FILE', tone: toneFor(c.dba ? truncateTradeName(c.dba, 72) : 'NOT ON FILE'), full: c.dba || undefined },
-      { key: 'carship', label: 'Carrier/shipper', title: PROVENANCE.census, text: c.carship || 'NOT ON FILE', tone: toneFor(c.carship || 'NOT ON FILE', 'mono') },
-      { key: 'added', label: 'Census add', title: 'Day this USDOT was added to the census. The year count is from that day to today. It is not an authority grant and it is not continuous active authority.', text: formatDate(c.add_date, 'NOT ON FILE'), tone: toneFor(formatDate(c.add_date, 'NOT ON FILE'), 'mono'), sub: censusTenure(c.add_date) },
-      { key: 'miles', label: 'Reported miles', title: 'FMCSA census az4n-8mr2 mcs150_mileage for mcs150_mileage_year. The current census row stores this pair. The year can be older than the MCS-150 date. It is not an odometer.', text: c.mcs150_mileage == null ? 'NOT ON FILE' : formatCount(c.mcs150_mileage), tone: toneFor(c.mcs150_mileage == null ? 'NOT ON FILE' : formatCount(c.mcs150_mileage), 'mono'), sub: c.mcs150_mileage_year ? `MCS-150 year ${c.mcs150_mileage_year}` : undefined },
-      { key: 'mcs', label: 'MCS-150 filed', title: PROVENANCE.census, text: formatDate(c.mcs150_date, 'NOT ON FILE'), tone: toneFor(formatDate(c.mcs150_date, 'NOT ON FILE'), 'mono'), sub: c.mcs150_outdated === 'Y' ? 'Filing older than 24 months' : undefined },
-      { key: 'status', label: 'Status code', title: 'Census status. I is inactive registration. It is not an out-of-service order and it is not a revoked authority.', text: c.status || 'NOT ON FILE', tone: toneFor(c.status || 'NOT ON FILE', 'mono') },
+      { key: 'operation', label: 'Operation', title: PROVENANCE.census, text: operationLabel(c.op_type), tone: toneFor(operationLabel(c.op_type)), gitKey: 'op_type_changed' },
+      { key: 'legal', label: 'Legal name', title: PROVENANCE.census, text: c.name || 'NOT ON FILE', tone: toneFor(c.name || 'NOT ON FILE'), gitKey: 'name_changed' },
+      { key: 'structure', label: 'Structure', title: PROVENANCE.census, text: c.business_org_desc || 'NOT ON FILE', tone: toneFor(c.business_org_desc || 'NOT ON FILE'), gitKey: 'business_org_desc_changed' },
+      { key: 'mc', label: 'MC / docket', title: PROVENANCE.auth, text: c.mc != null ? String(c.mc) : 'NOT ON FILE', tone: toneFor(c.mc != null ? String(c.mc) : 'NOT ON FILE', 'mono'), gitKey: 'mc_changed' },
+      { key: 'dba', label: 'DBA', title: c.dba ? `${PROVENANCE.census}\nFull trade name: ${c.dba}` : PROVENANCE.census, text: c.dba ? truncateTradeName(c.dba, 72) : 'NOT ON FILE', tone: toneFor(c.dba ? truncateTradeName(c.dba, 72) : 'NOT ON FILE'), full: c.dba || undefined, gitKey: 'dba_changed' },
+      { key: 'carship', label: 'Carrier/shipper', title: PROVENANCE.census, text: c.carship || 'NOT ON FILE', tone: toneFor(c.carship || 'NOT ON FILE', 'mono'), gitKey: 'carship_changed' },
+      { key: 'added', label: 'Census add', title: 'Day this USDOT was added to the census. The year count is from that day to today. It is not an authority grant and it is not continuous active authority.', text: formatDate(c.add_date, 'NOT ON FILE'), tone: toneFor(formatDate(c.add_date, 'NOT ON FILE'), 'mono'), sub: censusTenure(c.add_date), gitKey: 'add_date_changed' },
+      { key: 'miles', label: 'Reported miles', title: 'FMCSA census az4n-8mr2 mcs150_mileage for mcs150_mileage_year. The current census row stores this pair. The year can be older than the MCS-150 date. It is not an odometer.', text: c.mcs150_mileage == null ? 'NOT ON FILE' : formatCount(c.mcs150_mileage), tone: toneFor(c.mcs150_mileage == null ? 'NOT ON FILE' : formatCount(c.mcs150_mileage), 'mono'), sub: c.mcs150_mileage_year ? `MCS-150 year ${c.mcs150_mileage_year}` : undefined, gitKey: 'mcs150_mileage_changed' },
+      { key: 'milesYear', label: 'Mileage year', title: 'FMCSA census mcs150_mileage_year. The year can be older than the MCS-150 date.', text: c.mcs150_mileage_year || 'NOT ON FILE', tone: toneFor(c.mcs150_mileage_year || 'NOT ON FILE', 'mono'), gitKey: 'mcs150_mileage_year_changed' },
+      { key: 'mcs', label: 'MCS-150 filed', title: PROVENANCE.census, text: formatDate(c.mcs150_date, 'NOT ON FILE'), tone: toneFor(formatDate(c.mcs150_date, 'NOT ON FILE'), 'mono'), sub: c.mcs150_outdated === 'Y' ? 'Filing older than 24 months' : undefined, gitKey: 'mcs150_date_changed' },
+      { key: 'status', label: 'Status code', title: 'Census status. I is inactive registration. It is not an out-of-service order and it is not a revoked authority.', text: c.status || 'NOT ON FILE', tone: toneFor(c.status || 'NOT ON FILE', 'mono'), gitKey: 'status_changed' },
       { key: 'rating', label: 'Safety rating', title: PROVENANCE.insp, text: safetyRatingLabel(c.safety_rating), tone: '', gitKey: 'safety_rating_changed' },
-      { key: 'rated', label: 'Rating date', title: PROVENANCE.insp, text: formatDate(c.safety_rating_date, 'NOT ON FILE'), tone: toneFor(formatDate(c.safety_rating_date, 'NOT ON FILE'), 'mono') },
-      { key: 'review', label: 'Compliance review', title: PROVENANCE.insp, text: review, tone: toneFor(review, 'mono') },
-      { key: 'hazmat', label: 'Hazmat', title: PROVENANCE.census, text: flagLabel(c.hazmat_indicator), tone: toneFor(flagLabel(c.hazmat_indicator)) },
-      { key: 'freight', label: 'General freight', title: PROVENANCE.census, text: flagLabel(c.general_freight), tone: toneFor(flagLabel(c.general_freight)) }
+      { key: 'rated', label: 'Rating date', title: PROVENANCE.insp, text: formatDate(c.safety_rating_date, 'NOT ON FILE'), tone: toneFor(formatDate(c.safety_rating_date, 'NOT ON FILE'), 'mono'), gitKey: 'safety_rating_date_changed' },
+      { key: 'review', label: 'Compliance review', title: PROVENANCE.insp, text: review, tone: toneFor(review, 'mono'), gitKey: 'review_date_changed' },
+      { key: 'reviewType', label: 'Review type', title: PROVENANCE.insp, text: c.review_type || 'NOT ON FILE', tone: toneFor(c.review_type || 'NOT ON FILE', 'mono'), gitKey: 'review_type_changed' },
+      { key: 'hazmat', label: 'Hazmat', title: PROVENANCE.census, text: flagLabel(c.hazmat_indicator), tone: toneFor(flagLabel(c.hazmat_indicator)), gitKey: 'hazmat_indicator_changed' },
+      { key: 'freight', label: 'General freight', title: PROVENANCE.census, text: flagLabel(c.general_freight), tone: toneFor(flagLabel(c.general_freight)), gitKey: 'general_freight_changed' }
     ],
     contact: [
-      { key: 'street', label: 'Street', title: PROVENANCE.contact, text: c.street || 'NOT ON FILE', tone: toneFor(c.street || 'NOT ON FILE') },
-      { key: 'city', label: 'City / state / ZIP', title: PROVENANCE.contact, text: formatCityState(c.city, c.st, c.zip, c.country) || 'NOT ON FILE', tone: toneFor(formatCityState(c.city, c.st, c.zip, c.country) || 'NOT ON FILE') },
-      { key: 'phone', label: 'Telephone', title: PROVENANCE.contact, text: c.phone ? formatPhoneDisplay(c.phone) : 'NOT ON FILE', tone: toneFor(c.phone ? formatPhoneDisplay(c.phone) : 'NOT ON FILE', 'mono') },
-      { key: 'email', label: 'Email', title: PROVENANCE.contact, text: c.email || 'NOT ON FILE', tone: toneFor(c.email || 'NOT ON FILE') },
-      { key: 'officer1', label: 'Officer 1', title: PROVENANCE.contact, text: c.officer_1 || 'NOT ON FILE', tone: toneFor(c.officer_1 || 'NOT ON FILE') },
-      { key: 'officer2', label: 'Officer 2', title: PROVENANCE.contact, text: c.officer_2 || 'NOT ON FILE', tone: toneFor(c.officer_2 || 'NOT ON FILE') },
+      { key: 'street', label: 'Street', title: PROVENANCE.contact, text: c.street || 'NOT ON FILE', tone: toneFor(c.street || 'NOT ON FILE'), gitKey: 'street_changed' },
+      { key: 'city', label: 'City', title: PROVENANCE.contact, text: c.city || 'NOT ON FILE', tone: toneFor(c.city || 'NOT ON FILE'), gitKey: 'city_changed' },
+      { key: 'state', label: 'State', title: PROVENANCE.contact, text: c.st || 'NOT ON FILE', tone: toneFor(c.st || 'NOT ON FILE', 'mono'), gitKey: 'st_changed' },
+      { key: 'zip', label: 'ZIP', title: PROVENANCE.contact, text: c.zip || 'NOT ON FILE', tone: toneFor(c.zip || 'NOT ON FILE', 'mono'), gitKey: 'zip_changed' },
+      { key: 'country', label: 'Country', title: PROVENANCE.contact, text: c.country || 'NOT ON FILE', tone: toneFor(c.country || 'NOT ON FILE', 'mono'), gitKey: 'country_changed' },
+      { key: 'mailStreet', label: 'Mailing street', title: mailingMissing ? 'This snapshot has no mailing columns.' : PROVENANCE.contact, text: mailingText(c.mail_street), tone: mailingTone(c.mail_street), gitKey: 'mail_street_changed' },
+      { key: 'mailCity', label: 'Mailing city', title: mailingMissing ? 'This snapshot has no mailing columns.' : PROVENANCE.contact, text: mailingText(c.mail_city), tone: mailingTone(c.mail_city), gitKey: 'mail_city_changed' },
+      { key: 'mailState', label: 'Mailing state', title: mailingMissing ? 'This snapshot has no mailing columns.' : PROVENANCE.contact, text: mailingText(c.mail_st), tone: mailingMissing ? 'absent mono' : toneFor(c.mail_st || 'NOT ON FILE', 'mono'), gitKey: 'mail_st_changed' },
+      { key: 'mailZip', label: 'Mailing ZIP', title: mailingMissing ? 'This snapshot has no mailing columns.' : PROVENANCE.contact, text: mailingText(c.mail_zip), tone: mailingMissing ? 'absent mono' : toneFor(c.mail_zip || 'NOT ON FILE', 'mono'), gitKey: 'mail_zip_changed' },
+      { key: 'mailCountry', label: 'Mailing country', title: mailingMissing ? 'This snapshot has no mailing columns.' : PROVENANCE.contact, text: mailingText(c.mail_country), tone: mailingMissing ? 'absent mono' : toneFor(c.mail_country || 'NOT ON FILE', 'mono'), gitKey: 'mail_country_changed' },
+      { key: 'phone', label: 'Telephone', title: PROVENANCE.contact, text: c.phone ? formatPhoneDisplay(c.phone) : 'NOT ON FILE', tone: toneFor(c.phone ? formatPhoneDisplay(c.phone) : 'NOT ON FILE', 'mono'), gitKey: 'phone_changed' },
+      { key: 'fax', label: 'Fax', title: mailingMissing ? 'This snapshot has no fax column.' : PROVENANCE.contact, text: mailingMissing ? 'Not in this snapshot' : (c.fax ? formatPhoneDisplay(c.fax) : 'NOT ON FILE'), tone: mailingMissing ? 'absent mono' : toneFor(c.fax ? formatPhoneDisplay(c.fax) : 'NOT ON FILE', 'mono'), gitKey: 'fax_changed' },
+      { key: 'cell', label: 'Cell phone', title: mailingMissing ? 'This snapshot has no cell phone column.' : PROVENANCE.contact, text: mailingMissing ? 'Not in this snapshot' : (c.cell_phone ? formatPhoneDisplay(c.cell_phone) : 'NOT ON FILE'), tone: mailingMissing ? 'absent mono' : toneFor(c.cell_phone ? formatPhoneDisplay(c.cell_phone) : 'NOT ON FILE', 'mono'), gitKey: 'cell_phone_changed' },
+      { key: 'email', label: 'Email', title: PROVENANCE.contact, text: c.email || 'NOT ON FILE', tone: toneFor(c.email || 'NOT ON FILE'), gitKey: 'email_changed' },
+      { key: 'officer1', label: 'Officer 1', title: PROVENANCE.contact, text: c.officer_1 || 'NOT ON FILE', tone: toneFor(c.officer_1 || 'NOT ON FILE'), gitKey: 'officer_1_changed' },
+      { key: 'officer2', label: 'Officer 2', title: PROVENANCE.contact, text: c.officer_2 || 'NOT ON FILE', tone: toneFor(c.officer_2 || 'NOT ON FILE'), gitKey: 'officer_2_changed' },
       { key: 'addrShare', label: 'Address shared', title: 'Active count is distinct status A filings on this address. The inactive count, when shown, is status I filings on the same key.', text: sharedLabel(c.address_carrier_count, c.address_inactive_count), tone: toneFor(sharedLabel(c.address_carrier_count, c.address_inactive_count), 'mono') },
       { key: 'phoneShare', label: 'Phone shared', title: 'Active count is distinct status A filings on this phone. The inactive count, when shown, is status I filings on the same key.', text: sharedLabel(c.phone_carrier_count, c.phone_inactive_count), tone: toneFor(sharedLabel(c.phone_carrier_count, c.phone_inactive_count), 'mono') },
       { key: 'emailShare', label: 'Email shared', title: 'Active count is distinct status A filings on this email. The inactive count, when shown, is status I filings on the same key.', text: sharedLabel(c.email_carrier_count, c.email_inactive_count), tone: toneFor(sharedLabel(c.email_carrier_count, c.email_inactive_count), 'mono') }
@@ -190,7 +232,10 @@ const groups = computed(() => {
     { id: 'authority', label: 'Authority & orders', rows: cells.authority },
     { id: 'insurance', label: 'Insurance', rows: cells.insurance },
     { id: 'record', label: 'Registration & rating', rows: cells.record },
-    { id: 'contact', label: 'Contact on the filing', rows: cells.contact }
+    { id: 'contact', label: 'Contact on the filing', rows: cells.contact },
+    { id: 'census', label: 'Other census filing fields', rows: extraCells(otherExtraKeys) },
+    { id: 'cargoTypes', label: 'Cargo types on the filing', rows: extraCells(CENSUS_CARGO_KEYS) },
+    { id: 'equipment', label: 'Owned, term-leased, and trip-leased equipment', rows: extraCells(CENSUS_EQUIPMENT_KEYS) }
   ]
 })
 
@@ -219,7 +264,7 @@ async function loadSideFiles(dot: number) {
   insuranceRows.value = []
   insuranceState.value = 'idle'
   insuranceError.value = ''
-  void getCarrierChanges({ dot, windowDays: null, limit: 10 })
+  void getCarrierChanges({ dot, windowDays: null, limit: 500 })
     .then(rows => { if (props.carrier.dot === dot) diffs.value = rows })
     .catch(() => { if (props.carrier.dot === dot) diffs.value = [] })
   try {
@@ -551,7 +596,8 @@ watch(() => props.carrier.dot, dot => { void loadSideFiles(dot) })
 .filing-table .step {
   width: 28%;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 500;
   color: #0b645b;
   white-space: nowrap;
 }

@@ -342,8 +342,9 @@ const safetyStats = computed<SafetyStat[]>(() => {
           />
 
           <CarrierField
+            v-if="verifiedStatus?.allowedToOperate === 'Y' || verifiedStatus?.allowedToOperate === 'N'"
             label="QCMobile allowedToOperate"
-            tooltip="Live, identity-matched value returned by official FMCSA QCMobile. Not the Census registration or SAFER operation-specific authority field."
+            tooltip="The live flag from your QCMobile compare. The registration and the out-of-service order stay on the record either way."
           >
             <CarrierOperatingStatus
               :status="verifiedStatus?.allowedToOperate"
@@ -381,6 +382,13 @@ const safetyStats = computed<SafetyStat[]>(() => {
             </div>
           </CarrierField>
 
+          <CarrierField
+            v-if="carrier.mailing_cols_present !== false && (carrier.mail_street || carrier.mail_city || carrier.mail_st || carrier.mail_zip)"
+            label="Mailing address"
+            :value="[carrier.mail_street, formatCityState(carrier.mail_city, carrier.mail_st, carrier.mail_zip, carrier.mail_country)].filter(Boolean).join(', ')"
+            empty-label="Not on filing"
+          />
+
           <div v-if="carrier.insight_address_key && carrier.address_carrier_count && carrier.address_carrier_count > 1" class="pt-0.5">
             <button
               type="button"
@@ -413,6 +421,20 @@ const safetyStats = computed<SafetyStat[]>(() => {
               <span v-else class="text-slate-400 italic">Not on filing</span>
             </CarrierField>
 
+            <CarrierField
+              v-if="carrier.mailing_cols_present !== false"
+              label="Fax on File"
+              :value="carrier.fax"
+              empty-label="Not on filing"
+              mono
+            />
+            <CarrierField
+              v-if="carrier.mailing_cols_present !== false"
+              label="Cell phone on File"
+              :value="carrier.cell_phone"
+              empty-label="Not on filing"
+              mono
+            />
             <CarrierField
               label="Email Endpoint"
               :value="carrier.email"
@@ -719,7 +741,7 @@ const safetyStats = computed<SafetyStat[]>(() => {
           <div class="leading-snug">
             <template v-if="!hasKey">
               <div class="text-slate-600 mb-1.5 text-[11px]">
-                Verify “Allowed to operate” live from official FMCSA infrastructure (requires free web key).
+                Compare this record with the live QCMobile response. Your key confirms the cut and stays in this browser.
               </div>
               <QcKeyGuide />
               <input

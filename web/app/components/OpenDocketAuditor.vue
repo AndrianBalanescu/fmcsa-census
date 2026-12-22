@@ -292,7 +292,7 @@ function printDossier() {
   printWindow.document.write(`
     <html>
       <head>
-        <title>Channel Correspondence Dossier — TransparentDOT</title>
+        <title>Channel Correspondence Dossier — OhMyCarrier</title>
         <style>
           body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre-wrap; padding: 28px; font-size: 11px; line-height: 1.55; color: #0f172a; }
           h1, h2 { color: #0284c7; }

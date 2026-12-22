@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useHead } from '#imports'
+import DeskSelect from '~/components/DeskSelect.vue'
 import QcKeyGuide from '~/components/QcKeyGuide.vue'
 import {
   AUTHORITY_OPTIONS,
@@ -14,7 +15,7 @@ import { useQcMobile } from '~/composables/useQcMobile'
 useHead({
   title: 'Settings — OhMyCarrier',
   meta: [
-    { name: 'description', content: 'Browser settings: your FMCSA QCMobile web key, the search field and filters that open with the page, and the inactive-filing display.' }
+        { name: 'description', content: 'Browser settings: the six search files stored on this browser, your FMCSA QCMobile web key, the search field and filters that open with the page, and the inactive-filing display.' }
   ]
 })
 
@@ -90,7 +91,7 @@ async function onFile(event: Event) {
     <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
       <h2 class="text-lg font-bold text-slate-900">FMCSA QCMobile web key</h2>
       <p class="text-sm text-slate-600 leading-relaxed">
-        This is your key from FMCSA, not a key this site issues. The browser sends it only to mobile.fmcsa.dot.gov when you compare one carrier. A saved key is what the live “Allowed to operate” check uses.
+        This is your key from FMCSA. The browser sends it only to mobile.fmcsa.dot.gov when you compare one carrier. The compare confirms this cut against the live response, and shows what that call returns beside the filing already on the page.
       </p>
       <QcKeyGuide />
       <p v-if="hasKey" class="text-sm font-semibold text-emerald-800">
@@ -122,23 +123,23 @@ async function onFile(event: Event) {
       </p>
       <label class="block text-sm font-semibold text-slate-800">
         Search field
-        <select
-          class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"
-          :value="defaultSearchField"
-          @change="setDefaultSearchField(($event.target as HTMLSelectElement).value as DeskSearchField)"
-        >
-          <option v-for="option in SEARCH_FIELD_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
+        <DeskSelect
+          class="mt-1 w-full"
+          :model-value="defaultSearchField"
+          :options="[...SEARCH_FIELD_OPTIONS]"
+          aria-label="Search field"
+          @update:model-value="setDefaultSearchField((Array.isArray($event) ? $event[0] : $event) as DeskSearchField)"
+        />
       </label>
       <label class="block text-sm font-semibold text-slate-800">
         Authority letter
-        <select
-          class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"
-          :value="defaultAuthority"
-          @change="setDefaultAuthority(($event.target as HTMLSelectElement).value as DeskAuthority)"
-        >
-          <option v-for="option in AUTHORITY_OPTIONS" :key="option.value || 'none'" :value="option.value">{{ option.label }}</option>
-        </select>
+        <DeskSelect
+          class="mt-1 w-full"
+          :model-value="defaultAuthority"
+          :options="AUTHORITY_OPTIONS.map(option => ({ value: option.value, label: option.label }))"
+          aria-label="Authority letter"
+          @update:model-value="setDefaultAuthority((Array.isArray($event) ? $event[0] : $event) as DeskAuthority)"
+        />
       </label>
       <label class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
         <input type="checkbox" class="mt-1" :checked="defaultHazmatOnFile" @change="setDefaultHazmatOnFile(($event.target as HTMLInputElement).checked)">
@@ -173,6 +174,8 @@ async function onFile(event: Event) {
         </span>
       </label>
     </section>
+
+    <BrowserDatasetPanel />
 
     <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-3">
       <h2 class="text-lg font-bold text-slate-900">Saved on this browser</h2>

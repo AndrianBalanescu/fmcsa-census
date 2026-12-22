@@ -89,6 +89,9 @@ header a, header button {
 .board-modal-card :deep(ol a small) { display: block; color: #64748b; font-size: 11px; }
 .board-modal-card :deep(ol a:hover strong) { color: #008938; }
 .board-modal-card :deep(.step) { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.board-modal-card :deep(.step .was) { color: #64748b; text-decoration: line-through; }
+.board-modal-card :deep(.step .arrow) { color: #94a3b8; }
+.board-modal-card :deep(.step .now) { font-weight: 750; color: #172b3a; }
 .board-modal-card :deep(.step b) { padding: 2px 6px; border-radius: 999px; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; font-size: 12px; }
 .board-modal-card :deep(.step b.marked) { background: #f6e4e6; color: #9f1239; border-color: #f3c3ce; }
 .board-modal-card :deep(p) { margin: 8px 0 12px; font-size: 12px; color: #64748b; }

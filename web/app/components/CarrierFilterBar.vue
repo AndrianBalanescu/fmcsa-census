@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
-import { ChevronDown, X } from 'lucide-vue-next'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { X } from 'lucide-vue-next'
 import CarrierFilterComposer from '~/components/CarrierFilterComposer.vue'
+import DeskSelect from '~/components/DeskSelect.vue'
 import {
-  FILTER_CATALOG, OP_CHOICES, RATING_CHOICES, SORT_OPTIONS, STATE_CODES, STATUS_CHOICES,
+  CARSHIP_CHOICES, FILTER_CATALOG, FLAG_CHOICES, LETTER_CHOICES, OP_CHOICES, RATING_CHOICES, SORT_OPTIONS, STATE_CODES, STATUS_CHOICES,
   catalogItem, draftFromPredicate, emptyDraft, predicateCacheKey, predicateFromDraft, predicateLabel, sortToken, upsertPredicate,
-  type CarrierPredicate, type CatalogItem, type DeskSort, type FilterDraft
+  type CarrierPredicate, type CarshipLetter, type CatalogItem, type DeskSort, type FilterDraft
 } from '~/composables/useCarrierFilters'
 
 const props = defineProps<{
   predicates: CarrierPredicate[]
+  presetLabel?: string
   sort: DeskSort | null
   menuOpen: boolean
 }>()
@@ -18,11 +20,11 @@ const emit = defineEmits<{
   'update:predicates': [list: CarrierPredicate[]]
   'update:sort': [sort: DeskSort | null]
   'open-menu': []
+  'clear-preset': []
   reset: []
 }>()
 
 type Slot = 'deskCount' | 'deskText' | 'moreCount' | 'moreFlag' | 'moreAuth' | 'moreText' | 'date' | 'age'
-type MultiKey = 'states' | 'op' | 'rating' | 'status'
 
 const deskCountIds = new Set(['power_units', 'drivers', 'total_cdl', 'insp_total', 'crash_total'])
 const deskTextIds = new Set(['city', 'zip'])
@@ -31,8 +33,9 @@ const deskAuthIds = new Set(['common_authority_status'])
 const DESK_IDS = new Set([
   'states', 'city', 'zip',
   'power_units', 'drivers', 'total_cdl', 'insp_total', 'crash_total',
-  'op', 'any-authority', 'common_authority_status',
-  'hazmat_indicator', 'safety_rating', 'status', 'oos'
+  'op', 'carship',
+  'hazmat_indicator', 'oos',
+  'last_insp_date', 'last_crash_date'
 ])
 
 function byEditor(editor: CatalogItem['editor'] | CatalogItem['editor'][], skip: Set<string>) {
@@ -76,31 +79,52 @@ const active = reactive<Record<Slot, string>>({
 })
 
 let ownKey = ''
-const openMenu = ref<MultiKey | null>(null)
-const stateQuery = ref('')
 const moreOpen = ref(false)
 const moreDialog = ref<HTMLDialogElement | null>(null)
 
-const stateMatches = computed(() => {
-  const q = stateQuery.value.trim().toUpperCase()
-  return STATE_CODES.filter(code => !q || code.includes(q))
-})
-
 const setIds = computed(() => props.predicates.map(predicate => predicate.id))
+const deskCountSetIds = computed(() => {
+  const ids = [...setIds.value]
+  if (ids.includes('last_insp_date') && !ids.includes('insp_total')) ids.push('insp_total')
+  if (ids.includes('last_crash_date') && !ids.includes('crash_total')) ids.push('crash_total')
+  return ids
+})
+const deskAgeId = computed(() => {
+  if (active.deskCount === 'insp_total') return 'last_insp_date'
+  if (active.deskCount === 'crash_total') return 'last_crash_date'
+  return ''
+})
+const deskAgeLabel = computed(() => deskAgeId.value === 'last_insp_date' ? 'Last inspection' : deskAgeId.value === 'last_crash_date' ? 'Last crash' : '')
 const moreLive = computed(() => props.predicates.filter(predicate => !DESK_IDS.has(predicate.id)).length)
 
-const multiSummary = computed(() => ({
-  states: summaryList(drafts.states?.states ?? [], 'Any'),
-  op: summaryList((drafts.op?.op ?? []).map(value => value === 'blank' ? '—' : value), 'Any'),
-  rating: summaryList((drafts.safety_rating?.rating ?? []).map(value => value === 'unrated' ? 'Unrated' : value), 'Any'),
-  status: summaryList(drafts.status?.status ?? [], 'Any')
-}))
+const sortOptions = SORT_OPTIONS.map(option => ({ value: option.token, label: option.label }))
+const stateOptions = STATE_CODES.map(code => ({ value: code, label: code }))
+const hazmatOptions = [{ value: '', label: 'Any' }, ...FLAG_CHOICES]
+const oosOptions = [
+  { value: '', label: 'Any' },
+  { value: 'present', label: 'Date on file' },
+  { value: 'absent', label: 'Blank' }
+]
+const authorityOptions = [
+  { value: '', label: 'Any filing' },
+  { value: 'any', label: 'Active on file' }
+]
+const commonOptions = [{ value: '', label: 'Any' }, ...LETTER_CHOICES]
+const ratingOptions = RATING_CHOICES
+const statusOptions = STATUS_CHOICES
+const opOptions = OP_CHOICES
+const typeOptions = CARSHIP_CHOICES
 
-function summaryList(values: string[], empty: string) {
-  if (!values.length) return empty
-  if (values.length <= 3) return values.join(', ')
-  return `${values.slice(0, 2).join(', ')} +${values.length - 2}`
-}
+const carshipValues = computed(() => drafts.carship?.carship ?? [])
+const hasCarrier = computed(() => carshipValues.value.includes('C'))
+const hasBroker = computed(() => carshipValues.value.includes('B'))
+
+const scope = computed<'any' | 'interstate' | 'intrastate'>(() => {
+  const values = drafts.op?.op ?? []
+  if (values.length === 1 && values[0] === 'A') return 'interstate'
+  if (values.length && values.every(value => value === 'B' || value === 'C')) return 'intrastate'
+  return 'any'
+})
 
 function syncDrafts() {
   for (const item of FILTER_CATALOG) {
@@ -118,10 +142,7 @@ watch(() => predicateCacheKey(props.predicates), (key) => {
 }, { immediate: true })
 
 watch(() => props.menuOpen, (open) => {
-  if (!open) {
-    moreOpen.value = false
-    openMenu.value = null
-  }
+  if (!open) moreOpen.value = false
 })
 
 watch(moreOpen, async (open) => {
@@ -130,23 +151,6 @@ watch(moreOpen, async (open) => {
   if (!dialog) return
   if (open && !dialog.open) dialog.showModal()
   if (!open && dialog.open) dialog.close()
-})
-
-function onDocPointer(event: Event) {
-  const target = event.target
-  if (!(target instanceof Element)) return
-  if (target.closest('.fx-multi')) return
-  openMenu.value = null
-}
-
-watch(openMenu, (open) => {
-  if (typeof window === 'undefined') return
-  if (open) window.addEventListener('pointerdown', onDocPointer, true)
-  else window.removeEventListener('pointerdown', onDocPointer, true)
-})
-
-onUnmounted(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('pointerdown', onDocPointer, true)
 })
 
 function pred(id: string): CarrierPredicate | undefined {
@@ -168,6 +172,7 @@ function cleared(item: CatalogItem): boolean {
     case 'range':
     case 'min': return !draft.min.trim() && !draft.max.trim() && !draft.yearMin.trim() && !draft.yearMax.trim()
     case 'op': return draft.op.length === 0
+    case 'carship': return draft.carship.length === 0
     case 'authority': return draft.letter === ''
     case 'flag': return draft.flag === ''
     case 'rating': return draft.rating.length === 0
@@ -213,7 +218,46 @@ function focusInput(slot: Slot) {
   })
 }
 
+function applyDeskCount(slot: Slot, quiet: boolean): boolean {
+  const item = catalogItem(active[slot])
+  const draft = item ? drafts[item.id] : undefined
+  if (!item || !draft) return false
+  const next = predicateFromDraft(item, draft)
+  const ageId = companionAgeId(slot)
+  const ageItem = ageId ? catalogItem(ageId) : undefined
+  const ageDraft = ageId ? drafts[ageId] : undefined
+  if (ageDraft) ageDraft.ageOp = 'within'
+  const ageReady = !!ageDraft?.days.trim()
+  const ageNext = ageItem && ageDraft && ageReady ? predicateFromDraft(ageItem, ageDraft) : null
+  if (!next && !cleared(item)) {
+    if (!quiet) notes[slot] = noteFor(item)
+    return false
+  }
+  if (ageReady && !ageNext) {
+    if (!quiet) notes[slot] = 'Enter the number of days, or leave Within blank.'
+    return false
+  }
+  if (!next && !pred(item.id) && !ageReady && !(ageId && pred(ageId))) {
+    if (!quiet) notes[slot] = ''
+    return true
+  }
+  let list = props.predicates
+  if (next) list = upsertPredicate(list, next)
+  else if (cleared(item)) list = list.filter(predicate => predicate.id !== item.id)
+  if (ageId) {
+    if (ageNext) list = upsertPredicate(list, ageNext)
+    else if (!ageReady) list = list.filter(predicate => predicate.id !== ageId)
+  }
+  notes[slot] = ''
+  writeList(list)
+  return true
+}
+
 function commitIfReady(slot: Slot) {
+  if (slot === 'deskCount') {
+    applyDeskCount(slot, true)
+    return
+  }
   const item = catalogItem(active[slot])
   const draft = item ? drafts[item.id] : undefined
   if (!item || !draft) return
@@ -239,7 +283,19 @@ function advance(slot: Slot) {
   focusInput(slot)
 }
 
+function companionAgeId(slot: Slot): string {
+  if (slot !== 'deskCount') return ''
+  if (active.deskCount === 'insp_total') return 'last_insp_date'
+  if (active.deskCount === 'crash_total') return 'last_crash_date'
+  return ''
+}
+
 function addSlot(slot: Slot) {
+  if (slot === 'deskCount') {
+    if (!applyDeskCount(slot, false)) return
+    advance(slot)
+    return
+  }
   const item = catalogItem(active[slot])
   const draft = item ? drafts[item.id] : undefined
   if (!item || !draft) return
@@ -263,8 +319,14 @@ function clearSlot(slot: Slot) {
   const fresh = emptyDraft()
   if (item.editor === 'age') fresh.days = ''
   drafts[item.id] = fresh
+  const ageId = companionAgeId(slot)
+  if (ageId) {
+    const ageFresh = emptyDraft()
+    ageFresh.days = ''
+    drafts[ageId] = ageFresh
+  }
   notes[slot] = ''
-  writeList(props.predicates.filter(predicate => predicate.id !== item.id))
+  writeList(props.predicates.filter(predicate => predicate.id !== item.id && predicate.id !== ageId))
 }
 
 function patchSlot(slot: Slot, patch: Partial<FilterDraft>) {
@@ -272,6 +334,14 @@ function patchSlot(slot: Slot, patch: Partial<FilterDraft>) {
   if (!draft) return
   Object.assign(draft, patch)
   notes[slot] = ''
+}
+
+function patchDeskAge(patch: Partial<FilterDraft>) {
+  const ageId = deskAgeId.value
+  const draft = ageId ? drafts[ageId] : undefined
+  if (!draft) return
+  Object.assign(draft, patch)
+  notes.deskCount = ''
 }
 
 function slotFor(id: string): Slot | null {
@@ -283,98 +353,105 @@ function slotFor(id: string): Slot | null {
 
 function focusPredicate(predicate: CarrierPredicate) {
   emit('open-menu')
+  if (!DESK_IDS.has(predicate.id)) moreOpen.value = true
   const slot = slotFor(predicate.id)
   if (!slot) return
   if (slot !== 'deskCount' && slot !== 'deskText') moreOpen.value = true
   pickSlot(slot, predicate.id)
 }
 
-function toggleMenu(key: MultiKey) {
-  openMenu.value = openMenu.value === key ? null : key
-  if (openMenu.value === 'states') stateQuery.value = ''
+function onSort(token: string | string[]) {
+  const value = Array.isArray(token) ? token[0] ?? '' : token
+  emit('update:sort', SORT_OPTIONS.find(option => option.token === value)?.sort ?? null)
 }
 
-function toggleState(code: string) {
+function onStates(values: string | string[]) {
   const draft = drafts.states
   const item = catalogItem('states')
   if (!draft || !item) return
-  draft.states = draft.states.includes(code)
-    ? draft.states.filter(value => value !== code)
-    : [...draft.states, code]
+  draft.states = Array.isArray(values) ? values : []
   commitItem(item)
 }
 
-function addTypedState() {
-  const code = stateMatches.value[0]
-  if (!code || drafts.states?.states.includes(code)) {
-    stateQuery.value = ''
-    return
-  }
-  toggleState(code)
-  stateQuery.value = ''
+function onCarship(values: string | string[]) {
+  const draft = drafts.carship
+  const item = catalogItem('carship')
+  if (!draft || !item) return
+  const allowed: CarshipLetter[] = ['C', 'S', 'B', 'R', 'F', 'I', 'T', 'blank']
+  draft.carship = (Array.isArray(values) ? values : []).filter((value): value is CarshipLetter => allowed.includes(value as CarshipLetter))
+  commitItem(item)
 }
 
-function toggleOp(value: 'A' | 'B' | 'C' | 'blank') {
+function toggleCarship(letter: 'C' | 'B') {
+  const current = [...carshipValues.value]
+  const next = current.includes(letter) ? current.filter(value => value !== letter) : [...current, letter]
+  onCarship(next)
+}
+
+function onOp(values: string | string[]) {
   const draft = drafts.op
   const item = catalogItem('op')
   if (!draft || !item) return
-  draft.op = draft.op.includes(value) ? draft.op.filter(entry => entry !== value) : [...draft.op, value]
+  draft.op = (Array.isArray(values) ? values : []).filter((value): value is 'A' | 'B' | 'C' | 'blank' =>
+    value === 'A' || value === 'B' || value === 'C' || value === 'blank')
   commitItem(item)
 }
 
-function toggleRating(value: 'S' | 'C' | 'U' | 'unrated') {
+function setScope(next: 'any' | 'interstate' | 'intrastate') {
+  if (next === 'any') onOp([])
+  else if (next === 'interstate') onOp(['A'])
+  else onOp(['B', 'C'])
+}
+
+function onHazmat(value: string | string[]) {
+  const item = catalogItem('hazmat_indicator')
+  const draft = drafts.hazmat_indicator
+  const next = Array.isArray(value) ? value[0] ?? '' : value
+  if (!item || !draft) return
+  draft.flag = next === 'Y' || next === 'N' || next === 'blank' ? next : ''
+  commitItem(item)
+}
+
+function onOos(value: string | string[]) {
+  const item = catalogItem('oos')
+  const draft = drafts.oos
+  const next = Array.isArray(value) ? value[0] ?? '' : value
+  if (!item || !draft) return
+  draft.oos = next === 'present' || next === 'absent' ? next : ''
+  commitItem(item)
+}
+
+function onRating(values: string | string[]) {
   const draft = drafts.safety_rating
   const item = catalogItem('safety_rating')
   if (!draft || !item) return
-  draft.rating = draft.rating.includes(value) ? draft.rating.filter(entry => entry !== value) : [...draft.rating, value]
+  draft.rating = (Array.isArray(values) ? values : []).filter((value): value is 'S' | 'C' | 'U' | 'unrated' =>
+    value === 'S' || value === 'C' || value === 'U' || value === 'unrated')
   commitItem(item)
 }
 
-function toggleStatus(value: 'A' | 'P') {
+function onStatus(values: string | string[]) {
   const draft = drafts.status
   const item = catalogItem('status')
   if (!draft || !item) return
-  draft.status = draft.status.includes(value) ? draft.status.filter(entry => entry !== value) : [...draft.status, value]
+  draft.status = (Array.isArray(values) ? values : []).filter((value): value is 'A' | 'P' => value === 'A' || value === 'P')
   commitItem(item)
 }
 
-function onSort(event: Event) {
-  const token = event.target instanceof HTMLSelectElement ? event.target.value : ''
-  emit('update:sort', SORT_OPTIONS.find(option => option.token === token)?.sort ?? null)
-}
-
-function onFlagSelect(id: 'hazmat_indicator', event: Event) {
-  const item = catalogItem(id)
-  const draft = drafts[id]
-  const value = event.target instanceof HTMLSelectElement ? event.target.value : ''
-  if (!item || !draft) return
-  draft.flag = value === 'Y' || value === 'N' || value === 'blank' ? value : ''
-  commitItem(item)
-}
-
-function onOos(event: Event) {
-  const item = catalogItem('oos')
-  const draft = drafts.oos
-  const value = event.target instanceof HTMLSelectElement ? event.target.value : ''
-  if (!item || !draft) return
-  draft.oos = value === 'present' || value === 'absent' ? value : ''
-  commitItem(item)
-}
-
-function onCommon(event: Event) {
+function onCommon(value: string | string[]) {
   const item = catalogItem('common_authority_status')
   const draft = drafts.common_authority_status
-  const value = event.target instanceof HTMLSelectElement ? event.target.value : ''
+  const next = Array.isArray(value) ? value[0] ?? '' : value
   if (!item || !draft) return
-  draft.letter = value === 'A' || value === 'I' || value === 'blank' ? value : ''
+  draft.letter = next === 'A' || next === 'I' || next === 'blank' ? next : ''
   commitItem(item)
 }
 
-function onAny(event: Event) {
-  const value = event.target instanceof HTMLSelectElement ? event.target.value : ''
+function onAny(value: string | string[]) {
+  const next = Array.isArray(value) ? value[0] ?? '' : value
   const on = props.predicates.some(predicate => predicate.id === 'any-authority')
-  if (value === 'any' && !on) writeList(upsertPredicate(props.predicates, { id: 'any-authority', kind: 'anyAuthority' }))
-  if (value !== 'any' && on) writeList(props.predicates.filter(predicate => predicate.id !== 'any-authority'))
+  if (next === 'any' && !on) writeList(upsertPredicate(props.predicates, { id: 'any-authority', kind: 'anyAuthority' }))
+  if (next !== 'any' && on) writeList(props.predicates.filter(predicate => predicate.id !== 'any-authority'))
 }
 
 function closeMore() {
@@ -387,126 +464,94 @@ function onMoreClick(event: MouseEvent) {
 </script>
 
 <template>
-  <div v-if="menuOpen || predicates.length || sort" id="carrier-filters" class="filter-bar">
-    <div v-if="predicates.length || (sort && !menuOpen)" class="filter-chips">
+  <div v-if="menuOpen || predicates.length || presetLabel || sort" id="carrier-filters" class="filter-bar">
+    <div v-if="predicates.length || presetLabel || (sort && !menuOpen)" class="filter-chips">
+      <span v-if="presetLabel" class="filter-chip">
+        <span class="filter-chip-label">{{ presetLabel }}</span>
+        <button type="button" class="filter-chip-x" :aria-label="`Remove ${presetLabel}`" @click="emit('clear-preset')"><X class="w-3 h-3" /></button>
+      </span>
       <span v-for="predicate in predicates" :key="predicate.id" class="filter-chip">
         <button type="button" class="filter-chip-label" @click="focusPredicate(predicate)">{{ predicateLabel(predicate) }}</button>
         <button type="button" class="filter-chip-x" :aria-label="`Remove ${predicateLabel(predicate)}`" @click="writeList(predicates.filter(item => item.id !== predicate.id))"><X class="w-3 h-3" /></button>
       </span>
-      <label v-if="!menuOpen" class="filter-sort">
-        Sort
-        <select :value="sortToken(sort)" aria-label="Sort results" @change="onSort">
-          <option v-for="option in SORT_OPTIONS" :key="option.token || 'relevance'" :value="option.token">{{ option.label }}</option>
-        </select>
-      </label>
+      <DeskSelect
+        v-if="!menuOpen"
+        dense
+        label="Sort"
+        :model-value="sortToken(sort)"
+        :options="sortOptions"
+        aria-label="Sort results"
+        @update:model-value="onSort"
+      />
     </div>
 
     <div v-if="menuOpen" class="filter-desk" @keydown.enter.prevent>
       <div class="fx-row">
-        <label class="fx" :class="{ on: !!sort }">
-          <span>Sort</span>
-          <select :value="sortToken(sort)" aria-label="Sort results" @change="onSort">
-            <option v-for="option in SORT_OPTIONS" :key="option.token || 'relevance'" :value="option.token">{{ option.label }}</option>
-          </select>
-        </label>
+        <DeskSelect
+          dense
+          label="Sort"
+          :model-value="sortToken(sort)"
+          :options="sortOptions"
+          aria-label="Sort results"
+          @update:model-value="onSort"
+        />
 
-        <div class="fx fx-multi" :class="{ on: !!drafts.states?.states.length }">
-          <span>State</span>
-          <button type="button" class="fx-btn" :aria-expanded="openMenu === 'states'" aria-haspopup="listbox" :aria-label="`State, ${multiSummary.states}`" @click.stop="toggleMenu('states')">
-            <em>{{ multiSummary.states }}</em>
-            <ChevronDown class="w-3.5 h-3.5" />
-          </button>
-          <div v-if="openMenu === 'states'" class="fx-pop fx-pop-states" role="listbox" aria-label="States" aria-multiselectable="true">
-            <input v-model="stateQuery" type="text" aria-label="Find a state" placeholder="IL" maxlength="2" @keydown.enter.prevent="addTypedState" />
-            <div class="fx-states">
-              <button
-                v-for="code in stateMatches"
-                :key="code"
-                type="button"
-                role="option"
-                :class="{ on: drafts.states?.states.includes(code) }"
-                :aria-selected="drafts.states?.states.includes(code)"
-                @click="toggleState(code)"
-              >{{ code }}</button>
-            </div>
-          </div>
+        <DeskSelect
+          dense
+          multiple
+          searchable
+          layout="grid"
+          label="State"
+          :model-value="drafts.states?.states ?? []"
+          :options="stateOptions"
+          placeholder="Any"
+          aria-label="State"
+          @update:model-value="onStates"
+        />
+
+        <div class="fx-scope" role="group" aria-label="Interstate or intrastate">
+          <button type="button" :class="{ on: scope === 'any' }" :aria-pressed="scope === 'any'" @click="setScope('any')">Any</button>
+          <button type="button" :class="{ on: scope === 'interstate' }" :aria-pressed="scope === 'interstate'" title="Census operation letter A" @click="setScope('interstate')">Interstate</button>
+          <button type="button" :class="{ on: scope === 'intrastate' }" :aria-pressed="scope === 'intrastate'" title="Census operation letter B or C" @click="setScope('intrastate')">Intrastate</button>
         </div>
 
-        <div class="fx fx-multi" :class="{ on: !!drafts.op?.op.length }">
-          <span>Operation</span>
-          <button type="button" class="fx-btn" :aria-expanded="openMenu === 'op'" aria-haspopup="listbox" :aria-label="`Operation, ${multiSummary.op}`" @click.stop="toggleMenu('op')">
-            <em>{{ multiSummary.op }}</em>
-            <ChevronDown class="w-3.5 h-3.5" />
-          </button>
-          <div v-if="openMenu === 'op'" class="fx-pop" role="listbox" aria-label="Operation" aria-multiselectable="true">
-            <button v-for="choice in OP_CHOICES" :key="choice.value" type="button" role="option" :class="{ on: drafts.op?.op.includes(choice.value) }" :aria-selected="drafts.op?.op.includes(choice.value)" @click="toggleOp(choice.value)">{{ choice.label }}</button>
-          </div>
-        </div>
+        <button type="button" class="fx-check" :class="{ on: hasCarrier }" :aria-pressed="hasCarrier" title="Census carship letter C, including C;B" @click="toggleCarship('C')">Carrier</button>
+        <button type="button" class="fx-check" :class="{ on: hasBroker }" :aria-pressed="hasBroker" title="Census carship letter B, including C;B" @click="toggleCarship('B')">Broker</button>
 
-        <div class="fx fx-multi" :class="{ on: !!drafts.safety_rating?.rating.length }">
-          <span>Rating</span>
-          <button type="button" class="fx-btn" :aria-expanded="openMenu === 'rating'" aria-haspopup="listbox" :aria-label="`Rating, ${multiSummary.rating}`" @click.stop="toggleMenu('rating')">
-            <em>{{ multiSummary.rating }}</em>
-            <ChevronDown class="w-3.5 h-3.5" />
-          </button>
-          <div v-if="openMenu === 'rating'" class="fx-pop" role="listbox" aria-label="Safety rating" aria-multiselectable="true">
-            <button v-for="choice in RATING_CHOICES" :key="choice.value" type="button" role="option" :class="{ on: drafts.safety_rating?.rating.includes(choice.value) }" :aria-selected="drafts.safety_rating?.rating.includes(choice.value)" @click="toggleRating(choice.value)">{{ choice.label }}</button>
-          </div>
-        </div>
+        <DeskSelect
+          dense
+          multiple
+          label="Type"
+          :model-value="carshipValues"
+          :options="typeOptions"
+          placeholder="Any"
+          aria-label="Company type"
+          @update:model-value="onCarship"
+        />
 
-        <div class="fx fx-multi" :class="{ on: !!drafts.status?.status.length }">
-          <span>Registration</span>
-          <button type="button" class="fx-btn" :aria-expanded="openMenu === 'status'" aria-haspopup="listbox" :aria-label="`Registration, ${multiSummary.status}`" @click.stop="toggleMenu('status')">
-            <em>{{ multiSummary.status }}</em>
-            <ChevronDown class="w-3.5 h-3.5" />
-          </button>
-          <div v-if="openMenu === 'status'" class="fx-pop" role="listbox" aria-label="Registration" aria-multiselectable="true">
-            <button v-for="choice in STATUS_CHOICES" :key="choice.value" type="button" role="option" :class="{ on: drafts.status?.status.includes(choice.value) }" :aria-selected="drafts.status?.status.includes(choice.value)" @click="toggleStatus(choice.value)">{{ choice.label }}</button>
-          </div>
-        </div>
+        <DeskSelect
+          dense
+          label="Hazmat"
+          :model-value="drafts.hazmat_indicator?.flag ?? ''"
+          :options="hazmatOptions"
+          aria-label="Hazmat"
+          @update:model-value="onHazmat"
+        />
 
-        <label class="fx" :class="{ on: !!drafts.hazmat_indicator?.flag }">
-          <span>Hazmat</span>
-          <select :value="drafts.hazmat_indicator?.flag ?? ''" aria-label="Hazmat" @change="onFlagSelect('hazmat_indicator', $event)">
-            <option value="">Any</option>
-            <option value="Y">Yes</option>
-            <option value="N">No</option>
-            <option value="blank">Not on filing</option>
-          </select>
-        </label>
-
-        <label class="fx" :class="{ on: !!drafts.oos?.oos }">
-          <span>OOS order</span>
-          <select :value="drafts.oos?.oos ?? ''" aria-label="OOS order date" @change="onOos">
-            <option value="">Any</option>
-            <option value="present">Date on file</option>
-            <option value="absent">Blank</option>
-          </select>
-        </label>
-
-        <label class="fx" :class="{ on: !!pred('any-authority') }">
-          <span>Authority</span>
-          <select :value="pred('any-authority') ? 'any' : ''" aria-label="Any active authority" @change="onAny">
-            <option value="">Any filing</option>
-            <option value="any">Active on file</option>
-          </select>
-        </label>
-
-        <label class="fx" :class="{ on: !!drafts.common_authority_status?.letter }">
-          <span>Common</span>
-          <select :value="drafts.common_authority_status?.letter ?? ''" aria-label="Common authority" @change="onCommon">
-            <option value="">Any</option>
-            <option value="A">Active</option>
-            <option value="I">Inactive</option>
-            <option value="blank">No filing</option>
-          </select>
-        </label>
+        <DeskSelect
+          dense
+          label="OOS order"
+          :model-value="drafts.oos?.oos ?? ''"
+          :options="oosOptions"
+          aria-label="OOS order date"
+          @update:model-value="onOos"
+        />
 
         <button type="button" class="fx-more" :class="{ on: moreLive > 0 }" @click="moreOpen = true">
           More
           <span v-if="moreLive">{{ moreLive }}</span>
         </button>
-        <button v-if="predicates.length" type="button" class="filter-reset" @click="emit('reset')">Reset</button>
+        <button v-if="predicates.length || presetLabel" type="button" class="filter-reset" @click="emit('reset')">Reset</button>
       </div>
 
       <CarrierFilterComposer
@@ -515,11 +560,14 @@ function onMoreClick(event: MouseEvent) {
         kind="range"
         :active-id="active.deskCount"
         :draft="draftOf(active.deskCount)"
-        :set-ids="setIds"
+        :set-ids="deskCountSetIds"
         :note="notes.deskCount"
         input-id="fx-deskCount"
+        :age-draft="deskAgeId ? draftOf(deskAgeId) : undefined"
+        :age-label="deskAgeLabel"
         @pick="pickSlot('deskCount', $event)"
         @patch="patchSlot('deskCount', $event)"
+        @patch-age="patchDeskAge"
         @add="addSlot('deskCount')"
         @clear="clearSlot('deskCount')"
       />
@@ -543,11 +591,54 @@ function onMoreClick(event: MouseEvent) {
       <header class="filter-more-head">
         <div>
           <h2 id="filter-more-title">More filters</h2>
-          <p>Pick a label, set the value, add the chip, then the next label.</p>
+          <p>Rating, registration, authority, and the rest of the filing.</p>
         </div>
         <button type="button" class="filter-more-close" @click="closeMore">Close</button>
       </header>
       <div class="filter-more-body">
+        <div class="fx-row">
+          <DeskSelect
+            multiple
+            label="Rating"
+            :model-value="drafts.safety_rating?.rating ?? []"
+            :options="ratingOptions"
+            placeholder="Any"
+            aria-label="Safety rating"
+            @update:model-value="onRating"
+          />
+          <DeskSelect
+            multiple
+            label="Registration"
+            :model-value="drafts.status?.status ?? []"
+            :options="statusOptions"
+            placeholder="Any"
+            aria-label="Registration"
+            @update:model-value="onStatus"
+          />
+          <DeskSelect
+            label="Authority"
+            :model-value="pred('any-authority') ? 'any' : ''"
+            :options="authorityOptions"
+            aria-label="Any active authority"
+            @update:model-value="onAny"
+          />
+          <DeskSelect
+            label="Common"
+            :model-value="drafts.common_authority_status?.letter ?? ''"
+            :options="commonOptions"
+            aria-label="Common authority"
+            @update:model-value="onCommon"
+          />
+          <DeskSelect
+            multiple
+            label="Operation"
+            :model-value="drafts.op?.op ?? []"
+            :options="opOptions"
+            placeholder="Any"
+            aria-label="Operation letter"
+            @update:model-value="onOp"
+          />
+        </div>
         <CarrierFilterComposer
           kicker="Other counts"
           :items="moreCounts"

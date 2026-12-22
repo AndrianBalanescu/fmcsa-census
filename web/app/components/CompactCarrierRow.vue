@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { requestVinSeen, trailerSeenMark, vinSeenMark } from '~/composables/useVinSeen'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { useCopyFlash } from '~/composables/useCopyFlash'
 import { getHistoryMix, type CarrierSearchResult, type HistoryMix, type MeanFilePointPlace, type SnapshotOosMarket } from '~/composables/useDuckDB'
@@ -9,12 +8,20 @@ import CarrierOosBadge from '~/components/CarrierOosBadge.vue'
 import LastInspPill from '~/components/LastInspPill.vue'
 import InspectionPulse from '~/components/InspectionPulse.vue'
 import HazmatMark from '~/components/HazmatMark.vue'
-import { carrierHeadline, formatDate, formatFitCount, formatInsurance, highlightMatch } from '~/composables/useCarrierPresentation'
-import { FILE_POINTS_FLOOR, filePoints, shrunkShare } from '~/composables/useFilePoints'
+import CarrierScoreCompact from '~/components/CarrierScoreCompact.vue'
+import StatColumnKey from '~/components/StatColumnKey.vue'
+import StatGlyph from '~/components/StatGlyph.vue'
+import UnsafeDrivingMark from '~/components/UnsafeDrivingMark.vue'
+import HoursOfServiceMark from '~/components/HoursOfServiceMark.vue'
+import VehicleMaintenanceMark from '~/components/VehicleMaintenanceMark.vue'
+import DrugsMark from '~/components/DrugsMark.vue'
+import HazmatGapMark from '~/components/HazmatGapMark.vue'
+import DriverFitnessMark from '~/components/DriverFitnessMark.vue'
 import { categoryCells } from '~/composables/useCategoryGaps'
+import { statLabelsOn } from '~/composables/useStatLabelsFlash'
+import { carrierHeadline, formatDate, formatInsurance, highlightMatch } from '~/composables/useCarrierPresentation'
 import { flagLabel } from '~/composables/useFieldLabels'
 import { ChevronDown, ExternalLink, User } from 'lucide-vue-next'
-import SkeuoTrophy from '~/components/SkeuoTrophy.vue'
 
 const { showInactiveFilings } = useDeskSettings()
 const props = defineProps<{
@@ -23,9 +30,10 @@ const props = defineProps<{
   market?: SnapshotOosMarket | null
   top?: MeanFilePointPlace | null
   open: boolean
-  wide?: boolean
   caps?: boolean
   query?: string
+  sortColumn?: 'carrier' | 'dot' | 'mc' | 'fleet' | 'drivers' | 'cdl' | 'add_date' | 'mcs150' | 'crash' | 'safety' | 'filepoints' | 'last_insp' | null
+  sortDirection?: 'asc' | 'desc'
 }>()
 
 const emit = defineEmits<{
@@ -33,6 +41,7 @@ const emit = defineEmits<{
   (e: 'open-group', payload: { type: 'phone' | 'email' | 'address'; key: string }): void
   (e: 'open-top'): void
   (e: 'open-event', payload: { kind: 'inspection' | 'crash'; date: string }): void
+  (e: 'sort', col: 'fleet' | 'drivers' | 'cdl' | 'crash' | 'safety' | 'filepoints'): void
 }>()
 
 function shared(count: number | null | undefined, key: string | null | undefined): string | null {
@@ -53,7 +62,7 @@ function carrierTip(c: CarrierSearchResult): string {
     authActive(c.common_auth) ? 'Common' : '',
     authActive(c.contract_auth) ? 'Contract' : '',
   ].filter(Boolean)
-  return `${parts.join(' and ')} authority is Active on the filing. This is not an operating verdict.`
+  return `${parts.join(' and ')} authority is Active on the filing.`
 }
 
 function bipdPill(c: CarrierSearchResult): string {
@@ -66,29 +75,12 @@ function bipdPill(c: CarrierSearchResult): string {
 const showFilingPills = (c: CarrierSearchResult) =>
   authActive(c.common_auth) || authActive(c.contract_auth) || authActive(c.broker_auth) || !!bipdPill(c) || !!c.oos_date?.trim() || (c.oos_unknown_date_orders ?? 0) > 0 || c.oos_col_present === false
 
-function count(value: number | null | undefined): string {
-  return formatFitCount(value)
-}
-
-function exactCount(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
-  return Number(value).toLocaleString('en-US')
-}
-
 function openPulseEvent(kind: 'inspection' | 'crash') {
   const raw = kind === 'inspection' ? props.carrier.last_insp_date : props.carrier.last_crash_date
   const date = formatDate(raw, '')
   if (!date) return
   emit('open-event', { kind, date })
 }
-
-function figChars(text: string): Record<string, string> {
-  return { '--ch': String(Math.max(1, text.length)) }
-}
-
-watch(() => props.carrier.dot, dot => { if (dot) requestVinSeen(dot) }, { immediate: true })
-const vinMark = computed(() => vinSeenMark(props.carrier.dot, props.carrier.power_units))
-const trailerMark = computed(() => trailerSeenMark(props.carrier.dot))
 
 /** History mix under Last inspection — only while this row is open so closed list rows stay cheap. */
 const historyMix = ref<HistoryMix | null>(null)
@@ -103,73 +95,6 @@ watch(
   },
   { immediate: true }
 )
-
-const topLabel = computed(() => {
-  const place = props.top?.place
-  if (place == null || place > 1000) return ''
-  return `TOP ${place.toLocaleString('en-US')}`
-})
-
-function signedPoints(n: number): string {
-  if (n === 0) return '0.0'
-  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
-}
-
-const avgLabel = computed(() => {
-  const top = props.top
-  if (!top || !topLabel.value) return ''
-  return `AVG ${signedPoints(top.points)}`
-})
-
-const topTitle = computed(() => {
-  const top = props.top
-  if (!top || !topLabel.value) return ''
-  const tie = top.tied > 1 ? ` ${top.tied.toLocaleString('en-US')} carriers share this place.` : ''
-  return `Place ${top.place.toLocaleString('en-US')} of ${top.carriers.toLocaleString('en-US')} by AVG on this safety file.${tie} AVG is ${signedPoints(top.points)}, the average of the vehicle row and the driver row. It exists only when both rows have at least one inspection. Click to open places 1 through 50. It is not a safety rating.`
-})
-
-function marketDelta(kind: 'vehicle' | 'driver'): { text: string; tone: 'clean' | 'marked' | 'same' | 'none'; title: string } {
-  const market = props.market
-  const inspections = kind === 'driver' ? props.carrier.driver_insp : props.carrier.vehicle_insp
-  const rate = kind === 'driver' ? props.carrier.driver_oos_rate : props.carrier.vehicle_oos_rate
-  const marketRate = kind === 'driver' ? market?.driverRate : market?.vehicleRate
-  const base = kind === 'driver' ? market?.driverInsp : market?.vehicleInsp
-  const label = kind === 'driver' ? 'Driver' : 'Vehicle'
-  if (!market || marketRate == null) {
-    return { text: '—', tone: 'none', title: 'The pooled rate for this safety file is not loaded.' }
-  }
-  const n = inspections ?? 0
-  if (n < 1) {
-    return { text: '—', tone: 'none', title: `No ${kind} inspections in this safety file. There is no share to compare.` }
-  }
-  const oosField = kind === 'driver' ? props.carrier.driver_oos : props.carrier.vehicle_oos
-  const oosCount = oosField == null ? (Number(rate) / 100) * n : Number(oosField)
-  const small = n < FILE_POINTS_FLOOR
-  const share = small ? shrunkShare(n, oosCount, marketRate) : Number(rate)
-  const cleanPoints = filePoints(n, oosCount, rate, marketRate)
-  if (cleanPoints == null) {
-    return { text: '—', tone: 'none', title: 'File points need a pooled share and a finite recorded share.' }
-  }
-  const text = cleanPoints === 0 ? '0.0' : `${cleanPoints > 0 ? '+' : '−'}${Math.abs(cleanPoints).toFixed(1)}`
-  const tone = cleanPoints > 0 ? 'clean' : cleanPoints < 0 ? 'marked' : 'same'
-  const who = kind === 'driver' ? "this company's driver inspections" : "this company's vehicle inspections"
-  const cleanOf = kind === 'driver' ? 'a driver out-of-service mark' : 'a vehicle out-of-service mark'
-  const direction = cleanPoints > 0
-    ? `More of ${who} were clean of ${cleanOf} than the file in this 24-month window.`
-    : cleanPoints < 0
-      ? `Fewer of ${who} were clean of ${cleanOf} than the file in this 24-month window.`
-      : `About the same share of ${who} were clean of ${cleanOf} as the file in this window.`
-  const method = small
-    ? `Fewer than ${FILE_POINTS_FLOOR} inspections, so ${FILE_POINTS_FLOOR - n} ${FILE_POINTS_FLOOR - n === 1 ? 'inspection' : 'inspections'} at this file's pooled share are included and the denominator is ${FILE_POINTS_FLOOR}. The adjusted share is ${share.toFixed(1)}%.`
-    : `The recorded share is ${Number(rate).toFixed(1)}%.`
-  return {
-    text,
-    tone,
-    title: `${label} row. ${oosCount.toLocaleString('en-US')} with the mark, ${n.toLocaleString('en-US')} inspections. This file's pooled share is ${marketRate.toFixed(1)}% across ${(base ?? 0).toLocaleString('en-US')} inspections. ${method} The signed number is this file's pooled share minus the company's share: ${text}. ${direction} AVG averages this row with the other inspection row. It is not a safety rating.`,
-  }
-}
-
-const gaps = computed(() => categoryCells(props.carrier, props.market))
 
 function showHazmat(c: CarrierSearchResult): boolean {
   return flagLabel(c.hazmat_indicator) === 'Yes' || (c.hazmat_insp ?? 0) > 0 || (c.hazmat_oos ?? 0) > 0
@@ -202,6 +127,7 @@ async function copyOfficer(slot: 1 | 2, name: string) {
 }
 
 const headline = computed(() => carrierHeadline(props.carrier.name, props.carrier.dba))
+const cats = computed(() => categoryCells(props.carrier, props.market))
 
 function copyName() {
   copyNameText(headline.value.primaryFull || props.carrier.name || '')
@@ -216,14 +142,19 @@ const officers = computed(() => {
   return rows
 })
 
+const crowHost = ref<HTMLElement | null>(null)
+const toolsHost = ref<HTMLElement | null>(null)
 const pulseHost = ref<HTMLElement | null>(null)
 const pulseSeen = ref(false)
+const expandOnPulse = ref(false)
+const expandStyle = ref<Record<string, string> | undefined>(undefined)
 let pulseObserver: IntersectionObserver | undefined
+let fitObserver: ResizeObserver | undefined
 
 function armPulse(el: HTMLElement | null) {
   pulseObserver?.disconnect()
   pulseObserver = undefined
-  if (!el || pulseSeen.value || !props.wide) return
+  if (!el || pulseSeen.value) return
   pulseObserver = new IntersectionObserver((entries) => {
     if (!entries.some(entry => entry.isIntersecting)) return
     pulseSeen.value = true
@@ -232,9 +163,68 @@ function armPulse(el: HTMLElement | null) {
   pulseObserver.observe(el)
 }
 
-watch([pulseHost, () => props.wide], () => armPulse(pulseHost.value))
+watch(pulseHost, () => armPulse(pulseHost.value))
+
+function toolsNeededWidth(tools: HTMLElement): number {
+  const kids = [...tools.children] as HTMLElement[]
+  if (!kids.length) return 0
+  const style = getComputedStyle(tools)
+  const gap = Number.parseFloat(style.columnGap || style.gap || '0') || 0
+  return kids.reduce((sum, kid) => {
+    if (kid.classList.contains('insp-block')) {
+      const last = kid.querySelector('.last-insp')
+      const mix = kid.querySelector('.history-mix')
+      return sum + Math.max(last?.scrollWidth ?? 0, mix?.scrollWidth ?? 0)
+    }
+    return sum + kid.offsetWidth
+  }, 0) + gap * (kids.length - 1)
+}
+
+function placeExpand() {
+  const crow = crowHost.value
+  const tools = toolsHost.value
+  const pulse = pulseHost.value
+  if (!crow || !tools) return
+  const fits = toolsNeededWidth(tools) <= tools.clientWidth + 1
+  expandOnPulse.value = !fits
+  if (fits || !pulse) {
+    expandStyle.value = undefined
+    return
+  }
+  const chart = pulse.querySelector('.inspection-pulse') ?? pulse
+  const crowBox = crow.getBoundingClientRect()
+  const chartBox = chart.getBoundingClientRect()
+  expandStyle.value = {
+    position: 'absolute',
+    left: `${chartBox.left - crowBox.left + chartBox.width / 2}px`,
+    top: `${chartBox.top - crowBox.top + chartBox.height / 2}px`,
+    transform: 'translate(-50%, -50%)',
+    zIndex: '4',
+  }
+}
+
+function armFit() {
+  fitObserver?.disconnect()
+  fitObserver = undefined
+  const crow = crowHost.value
+  const tools = toolsHost.value
+  if (!crow || !tools || typeof ResizeObserver === 'undefined') {
+    placeExpand()
+    return
+  }
+  fitObserver = new ResizeObserver(() => { placeExpand() })
+  fitObserver.observe(crow)
+  fitObserver.observe(tools)
+  if (pulseHost.value) fitObserver.observe(pulseHost.value)
+  placeExpand()
+}
+
+watch([crowHost, toolsHost, pulseHost, pulseSeen, historyMix, () => props.open], () => {
+  void nextTick(() => armFit())
+})
 onBeforeUnmount(() => {
   pulseObserver?.disconnect()
+  fitObserver?.disconnect()
   clearTimeout(copyTimer)
 })
 
@@ -245,7 +235,7 @@ const censusUrl = computed(() =>
 </script>
 
 <template>
-  <div class="crow omc-list" :class="{ open }">
+  <div ref="crowHost" class="crow omc-list" :class="{ open, 'expand-on-pulse': expandOnPulse }">
     <div class="who-wrap">
       <div class="who">
         <span class="who-name">
@@ -267,8 +257,8 @@ const censusUrl = computed(() =>
         <span v-if="scopeChip || showFilingPills(carrier) || showHazmat(carrier)" class="pills">
           <span v-if="scopeChip" class="pill scope" :class="scopeChip.tone" :title="scopeChip.title">{{ scopeChip.text }}</span>
           <span v-if="authActive(carrier.common_auth) || authActive(carrier.contract_auth)" class="pill carrier" :title="carrierTip(carrier)">Carrier</span>
-          <span v-if="authActive(carrier.broker_auth)" class="pill broker" title="Broker authority is Active on the filing. This is not an operating verdict.">Broker</span>
-          <span v-if="bipdPill(carrier)" class="pill ins" title="BIPD amount on the authority filing. Not a coverage opinion.">{{ bipdPill(carrier) }}</span>
+          <span v-if="authActive(carrier.broker_auth)" class="pill broker" title="Broker authority is Active on the filing.">Broker</span>
+          <span v-if="bipdPill(carrier)" class="pill ins" title="BIPD amount posted on the authority filing.">{{ bipdPill(carrier) }}</span>
           <HazmatMark v-if="showHazmat(carrier)" :indicator="carrier.hazmat_indicator" :inspections="carrier.hazmat_insp" :oos="carrier.hazmat_oos" />
           <CarrierOosBadge :date="carrier.oos_date" :reason="carrier.oos_reason" :vintage="vintage" :unknown-date-orders="carrier.oos_unknown_date_orders" :oos-load-failed="carrier.oos_col_present === false" />
         </span>
@@ -298,49 +288,60 @@ const censusUrl = computed(() =>
     <span class="stack contact" @click.stop>
       <span v-if="carrier.phone" class="cell phone">
         <EntityChip kind="phone" compact :navigate="false" :value="carrier.phone" :query="query" />
-        <button v-if="shared(carrier.phone_carrier_count, carrier.insight_phone_key)" type="button" class="more" :aria-label="`${carrier.phone_carrier_count} carriers list this phone`" :title="`${carrier.phone_carrier_count} active carriers list this phone. A shared phone is not affiliation.`" @click="emit('open-group', { type: 'phone', key: carrier.insight_phone_key! })">×{{ carrier.phone_carrier_count }}<template v-if="showInactiveFilings && carrier.phone_inactive_count != null"> · {{ carrier.phone_inactive_count }} inactive</template></button>
+        <button v-if="shared(carrier.phone_carrier_count, carrier.insight_phone_key)" type="button" class="more" :aria-label="`${carrier.phone_carrier_count} carriers list this phone`" :title="`${carrier.phone_carrier_count} active carriers list this phone on the census filing.`" @click="emit('open-group', { type: 'phone', key: carrier.insight_phone_key! })">×{{ carrier.phone_carrier_count }}<template v-if="showInactiveFilings && carrier.phone_inactive_count != null"> · {{ carrier.phone_inactive_count }} inactive</template></button>
       </span>
       <span v-if="carrier.email" class="cell email">
         <EntityChip kind="email" compact :navigate="false" :value="carrier.email" :query="query" />
-        <button v-if="shared(carrier.email_carrier_count, carrier.insight_email_key)" type="button" class="more" :aria-label="`${carrier.email_carrier_count} carriers list this email`" :title="`${carrier.email_carrier_count} active carriers list this email. A shared email is not affiliation.`" @click="emit('open-group', { type: 'email', key: carrier.insight_email_key! })">×{{ carrier.email_carrier_count }}<template v-if="showInactiveFilings && carrier.email_inactive_count != null"> · {{ carrier.email_inactive_count }} inactive</template></button>
+        <button v-if="shared(carrier.email_carrier_count, carrier.insight_email_key)" type="button" class="more" :aria-label="`${carrier.email_carrier_count} carriers list this email`" :title="`${carrier.email_carrier_count} active carriers list this email on the census filing.`" @click="emit('open-group', { type: 'email', key: carrier.insight_email_key! })">×{{ carrier.email_carrier_count }}<template v-if="showInactiveFilings && carrier.email_inactive_count != null"> · {{ carrier.email_inactive_count }} inactive</template></button>
       </span>
     </span>
     </div>
     <span class="cell addr" @click.stop>
       <EntityChip v-if="carrier.street || carrier.city" kind="address" compact :navigate="false" :value="addressKey(carrier)" :query="query" />
-      <button v-if="shared(carrier.address_carrier_count, carrier.insight_address_key)" type="button" class="more" :aria-label="`${carrier.address_carrier_count} carriers list this address`" :title="`${carrier.address_carrier_count} active carriers list this address. A shared address is not affiliation.`" @click="emit('open-group', { type: 'address', key: carrier.insight_address_key! })">×{{ carrier.address_carrier_count }}<template v-if="showInactiveFilings && carrier.address_inactive_count != null"> · {{ carrier.address_inactive_count }} inactive</template></button>
+      <button v-if="shared(carrier.address_carrier_count, carrier.insight_address_key)" type="button" class="more" :aria-label="`${carrier.address_carrier_count} carriers list this address`" :title="`${carrier.address_carrier_count} active carriers list this address on the census filing.`" @click="emit('open-group', { type: 'address', key: carrier.insight_address_key! })">×{{ carrier.address_carrier_count }}<template v-if="showInactiveFilings && carrier.address_inactive_count != null"> · {{ carrier.address_inactive_count }} inactive</template></button>
     </span>
     <span class="omc-counts" @click.stop>
-      <span class="omc-n omc-n-trucks"><span v-if="caps" class="omc-cap"><StatGlyph kind="truck" />Fleet</span><span class="omc-fleet"><VinSeenChip v-if="vinMark" :mark="vinMark" /><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(count(carrier.power_units))" :title="`Fleet. Power units on the MCS-150 filing, including tractors, straight trucks, and buses. ${exactCount(carrier.power_units)}`">{{ count(carrier.power_units) }}</span></span></span></span>
-      <span class="omc-n omc-n-drivers" :title="`Total drivers on the MCS-150 filing. ${exactCount(carrier.drivers)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="driver" />Drivers</span><span class="omc-pair"><StatGlyph kind="driver" /><span class="omc-fig" :style="figChars(count(carrier.drivers))">{{ count(carrier.drivers) }}</span></span></span>
-      <span class="omc-n omc-n-cdl" :title="`CDL holders on the MCS-150 filing. ${exactCount(carrier.total_cdl)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="cdl" />CDL</span><span class="omc-pair"><StatGlyph kind="cdl" /><span class="omc-fig" :style="figChars(count(carrier.total_cdl))">{{ count(carrier.total_cdl) }}</span></span></span>
-      <span class="omc-n omc-n-trl" :title="trailerMark?.title"><span v-if="trailerMark" class="omc-pair"><StatGlyph kind="trailer" /><span class="omc-fig">{{ trailerMark.text }}</span></span></span>
-      <span class="omc-n omc-n-vinsp" :title="`Vehicle inspections (levels 1, 2, 5, 6): ${exactCount(carrier.vehicle_insp)}. Vehicle out-of-service results: ${exactCount(carrier.vehicle_oos)}.`"><span v-if="caps" class="omc-cap"><StatGlyph kind="insp" />Insp</span><span class="omc-pair"><StatGlyph kind="insp" /><span class="omc-fig" :style="figChars(count(carrier.vehicle_insp))">{{ count(carrier.vehicle_insp) }}</span></span></span>
-      <span class="omc-n omc-n-dinsp" :title="`Driver inspections (levels 1, 2, 3, 6): ${exactCount(carrier.driver_insp)}. Driver out-of-service results: ${exactCount(carrier.driver_oos)}.`"><span v-if="caps" class="omc-cap"><StatGlyph kind="insp" />Insp</span><span class="omc-pair"><StatGlyph kind="insp" /><span class="omc-fig" :style="figChars(count(carrier.driver_insp))">{{ count(carrier.driver_insp) }}</span></span></span>
-      <span class="omc-n omc-n-crash" :title="`Reported crash involvements. No fault determination. ${exactCount(carrier.crash_total)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="crash" />Crash</span><span class="omc-pair"><StatGlyph kind="crash" /><span class="omc-fig" :style="figChars(count(carrier.crash_total))">{{ count(carrier.crash_total) }}</span></span></span>
-      <span class="omc-n omc-n-viol" :title="`All violation counts in the 24-month inspection file. One inspection can carry several violations. ${exactCount(carrier.viol_total)}`"><span v-if="caps" class="omc-cap"><StatGlyph kind="viol" />Viol</span><span class="omc-pair"><StatGlyph kind="viol" /><span class="omc-fig" :style="figChars(count(carrier.viol_total))">{{ count(carrier.viol_total) }}</span></span></span>
-      <span class="omc-expand-wrap">
-        <button type="button" class="omc-expand" :aria-expanded="open" :aria-label="open ? 'Collapse this carrier record' : 'Open this carrier record'" @click="emit('toggle')">
-          <span>{{ open ? 'Collapse' : 'Expand' }}</span>
-          <ChevronDown class="w-3 h-3" />
-        </button>
-        <slot name="sheet" />
+      <span class="counts-swap">
+        <CarrierScoreCompact
+          class="counts-live"
+          :class="{ 'is-away': statLabelsOn }"
+          :inert="statLabelsOn || undefined"
+          :aria-hidden="statLabelsOn || undefined"
+          :carrier="carrier"
+          :market="market"
+          :top="top"
+          :ranks="false"
+          @open-top="emit('open-top')"
+        />
+        <StatColumnKey
+          v-if="statLabelsOn"
+          class="counts-key"
+          :sort-column="sortColumn"
+          :sort-direction="sortDirection"
+          @sort="emit('sort', $event)"
+        />
       </span>
     </span>
     <span ref="pulseHost" class="row-pulse" @click.stop>
-      <div v-if="wide" class="pulse-scores">
-        <div class="pulse-market">
-          <button v-if="topLabel" type="button" class="omc-trophy pulse-trophy" :title="topTitle" :aria-label="`${topLabel}, ${avgLabel}, open the top 50`" @click="emit('open-top')"><SkeuoTrophy />{{ topLabel }}<span class="omc-avg">{{ avgLabel }}</span></button>
-          <span class="omc-n omc-n-vmkt" :class="marketDelta('vehicle').tone" :title="marketDelta('vehicle').title"><span class="omc-pair"><StatGlyph kind="truck" /><span class="omc-fig" :style="figChars(marketDelta('vehicle').text)">{{ marketDelta('vehicle').text }}</span></span></span>
-          <span class="omc-n omc-n-dmkt" :class="marketDelta('driver').tone" :title="marketDelta('driver').title"><span class="omc-pair"><StatGlyph kind="driver" /><span class="omc-fig" :style="figChars(marketDelta('driver').text)">{{ marketDelta('driver').text }}</span></span></span>
-        </div>
-        <span class="omc-basics" aria-label="Category gaps versus the pool">
-          <span v-for="gap in gaps" :key="gap.n" class="omc-basic" :class="gap.tone" :title="gap.title"><span class="omc-basic-top"><UnsafeDrivingMark v-if="gap.n === 1" /><StatGlyph v-else-if="gap.n === 2" kind="crash" /><HoursOfServiceMark v-else-if="gap.n === 3" /><VehicleMaintenanceMark v-else-if="gap.n === 4" /><DrugsMark v-else-if="gap.n === 5" /><HazmatGapMark v-else-if="gap.n === 6" /><DriverFitnessMark v-else-if="gap.n === 7" /><b>{{ gap.n }}</b></span><span>{{ gap.text }}</span></span>
+      <span class="omc-basics" :class="{ labels: statLabelsOn }" :aria-label="statLabelsOn ? 'Category labels' : 'Category counts and gaps'">
+        <span v-for="gap in cats" :key="gap.n" class="omc-basic" :class="[gap.tone, { labeled: statLabelsOn }]" :title="gap.title">
+          <span class="omc-basic-top">
+            <UnsafeDrivingMark v-if="gap.n === 1" />
+            <StatGlyph v-else-if="gap.n === 2" kind="crash" />
+            <HoursOfServiceMark v-else-if="gap.n === 3" />
+            <VehicleMaintenanceMark v-else-if="gap.n === 4" />
+            <DrugsMark v-else-if="gap.n === 5" />
+            <HazmatGapMark v-else-if="gap.n === 6" />
+            <DriverFitnessMark v-else-if="gap.n === 7" />
+          </span>
+          <span class="omc-basic-n">{{ gap.countText }}</span>
+          <span class="omc-basic-gap">{{ gap.text }}</span>
+          <span v-if="statLabelsOn" class="omc-basic-label">{{ gap.label }}</span>
         </span>
-      </div>
-      <InspectionPulse v-if="wide && pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" />
+      </span>
+      <InspectionPulse v-if="pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
     </span>
-    <div class="row-tools" @click.stop>
+    <div ref="toolsHost" class="row-tools" @click.stop>
       <slot name="watch" />
       <div class="insp-block">
         <LastInspPill :date="carrier.last_insp_date" />
@@ -352,15 +353,29 @@ const censusUrl = computed(() =>
           History file: <b>{{ historyMix.states.toLocaleString('en-US') }}</b> states · <b>{{ historyMix.scaleRows.toLocaleString('en-US') }}</b> scale · <b>{{ historyMix.roadRows.toLocaleString('en-US') }}</b> roadside.
         </p>
       </div>
+      <button
+        type="button"
+        class="omc-expand"
+        :class="{ 'on-pulse': expandOnPulse }"
+        :style="expandStyle"
+        :aria-expanded="open"
+        :aria-label="open ? 'Collapse this carrier record' : 'Open this carrier record'"
+        @click="emit('toggle')"
+      >
+        <span>{{ open ? 'Collapse' : 'Expand' }}</span>
+        <ChevronDown class="w-3 h-3" />
+      </button>
       <a :href="saferUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Open official FMCSA SAFER carrier snapshot">SAFER <ExternalLink class="w-2.5 h-2.5" /></a>
       <a :href="censusUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Raw census JSON for this USDOT">census <ExternalLink class="w-2.5 h-2.5" /></a>
       <slot name="tools" />
     </div>
+    <slot name="sheet" />
   </div>
 </template>
 
 <style scoped>
 .crow {
+  position: relative;
   width: 100%;
   min-height: 52px;
   padding: 2px 8px 6px;
@@ -383,6 +398,9 @@ const censusUrl = computed(() =>
 }
 .insp-block :deep(.last-insp) {
   margin-top: -2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.05;
 }
 .history-mix {
@@ -406,16 +424,22 @@ const censusUrl = computed(() =>
   font-size: 11px; font-weight: 650; color: #059669; text-decoration: none; line-height: 1.2;
 }
 .row-link:hover { text-decoration: underline; }
-.row-tools :deep(button:not(.share-item)) {
+.row-tools :deep(button:not(.share-item):not(.omc-expand)) {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; min-width: 22px; min-height: 0;
   padding: 0; border: 0; background: transparent; color: #126c61; cursor: pointer;
   box-shadow: none; flex: none;
 }
+.row-tools .omc-expand {
+  flex: none;
+}
+.row-tools .omc-expand.on-pulse {
+  margin: 0;
+}
 .row-tools :deep(> button:first-child) {
   width: 16px; height: 16px; min-width: 16px; justify-content: flex-start;
 }
-.row-tools :deep(button:not(.share-item):hover) { background: #e7f3f1; border-radius: 6px; box-shadow: none; }
+.row-tools :deep(button:not(.share-item):not(.omc-expand):hover) { background: #e7f3f1; border-radius: 6px; box-shadow: none; }
 .row-tools :deep(.share-menu) { position: relative; flex: none; }
 .row-tools :deep(.share-pop) {
   position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 6;
@@ -531,59 +555,102 @@ const censusUrl = computed(() =>
 .who :deep(.carrier-oos-badge) { padding: 1px 5px; border-radius: 999px; font-size: 10px; gap: 3px; }
 .who :deep(.carrier-oos-badge svg) { width: 11px; height: 11px; }
 .who :deep(.last-insp) { max-width: none; }
-.row-pulse { min-width: 0; min-height: 70px; display: flex; flex-direction: column; gap: 4px; }
+.row-pulse { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.row-pulse:has(.inspection-pulse) { min-height: 70px; }
 .row-pulse :deep(.inspection-pulse) { border-top: 0; background: transparent; padding: 0; }
 .pulse-scores { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.pulse-market {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
+.counts-swap {
+  position: relative;
+  width: 100%;
+  height: 100%;
   min-width: 0;
+  flex: 1 1 auto;
 }
-.pulse-market .omc-n {
-  display: inline-flex;
-  align-items: center;
+.omc-counts { height: 100%; }
+.counts-live { height: 100%; }
+.counts-live.is-away {
+  visibility: hidden;
+  pointer-events: none;
+}
+.counts-swap :deep(.counts-key.omc-counts),
+.counts-swap :deep(.omc-counts.counts-key) {
+  position: absolute;
+  inset: 0;
+  grid-column: auto;
+  grid-row: auto;
+  width: 100%;
+  height: 100%;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 750;
-  line-height: 16px;
-  padding: 0 3px;
-  border-radius: 4px;
+  max-width: none;
 }
-.pulse-market .omc-n.clean { color: #14532d; background: #cfe6b8; }
-.pulse-market .omc-n.marked { color: #9f1239; background: #f6e4e6; }
-.pulse-market .omc-n.same { color: #334155; background: #e2e8f0; }
-.pulse-market .omc-n.none { color: #64748b; background: transparent; }
-.pulse-market .omc-pair { display: inline-flex; align-items: center; gap: 2px; }
-.pulse-market .omc-fig { font-variant-numeric: tabular-nums; }
-.row-pulse .omc-basics {
+.omc-basics {
   display: flex;
-  gap: 2px;
+  gap: 3px;
   width: 100%;
   min-width: 0;
 }
-.row-pulse .omc-basic {
+.omc-basic {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   line-height: 1.05;
-  font-size: 9px;
+  font-size: 9.5px;
   color: #334155;
   background: #e2e8f0;
   border-radius: 2px;
   padding: 1px 0;
 }
-.row-pulse .omc-basic b { font-weight: 650; font-size: 8px; }
-.row-pulse .omc-basic-top { display: flex; align-items: center; gap: 1px; }
-.row-pulse .omc-basic-top :deep(svg),
-.row-pulse .omc-basic-top :deep(.stat-glyph) { width: 14px; height: 14px; flex: none; }
-.row-pulse .omc-basic.clean { color: #14532d; background: #cfe6b8; }
-.row-pulse .omc-basic.marked { color: #9f1239; background: #f6e4e6; }
-.row-pulse .omc-basic.same { color: #334155; background: #e2e8f0; }
-.row-pulse .omc-basic.none { color: #64748b; background: transparent; }
+.omc-basic-n,
+.omc-basic-gap {
+  max-width: 100%;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.omc-basic-gap { font-weight: 750; }
+.omc-basic.labeled .omc-basic-top,
+.omc-basic.labeled .omc-basic-n { visibility: hidden; }
+.omc-basic-label {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 1px;
+  bottom: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 6.5px;
+  font-weight: 750;
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+}
+.omc-basic-top { display: flex; align-items: center; gap: 1px; }
+.omc-basic-top :deep(svg),
+.omc-basic-top :deep(.stat-glyph) { width: 15px; height: 15px; flex: none; }
+.omc-basic-top :deep(svg.drugs-pair) { width: 21px; }
+.omc-basic.clean { color: #14532d; background: #cfe6b8; }
+.omc-basic.marked { color: #9f1239; background: #f6e4e6; }
+.omc-basic.same { color: #334155; background: #e2e8f0; }
+.omc-basic.none { color: #64748b; background: transparent; }
+@container desk (max-width: 900px) {
+  .omc-basic-top :deep(svg),
+  .omc-basic-top :deep(.stat-glyph) { width: 15px; height: 15px; }
+}
+@container desk (max-width: 480px) {
+  .omc-basics { gap: 1px; }
+  .omc-basic { font-size: 8.5px; }
+  .omc-basic-top :deep(svg),
+  .omc-basic-top :deep(.stat-glyph) { width: 13px; height: 13px; }
+  .omc-basic-top :deep(svg.drugs-pair) { width: 18px; }
+}
 .stack { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; min-width: 0; }
 .cell { overflow: hidden; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .cell :deep(.ec-addr-text) {

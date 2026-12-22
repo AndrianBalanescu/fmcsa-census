@@ -324,6 +324,25 @@ export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[
   return res.toArray().map(mapFleetRow)
 }
 
+/** Roadside units for one USDOT, optionally inside an inclusive YYYYMMDD span.
+ *  Docket search uses this so a make token can match the decoded VIN make. */
+export async function fetchRoadsideUnitsForSearch(dotNumber: number, start?: number | null, end?: number | null): Promise<RoadsideTractorRecord[]> {
+  const cleanDot = Math.floor(Number(dotNumber))
+  if (!cleanDot || cleanDot <= 0) return []
+  const located = await unitSource()
+  if (!located) return []
+  const { conn, source } = located
+  const span = start != null && end != null && Number.isInteger(start) && Number.isInteger(end)
+    ? ` AND ymd >= ${start} AND ymd <= ${end}`
+    : ''
+  const res = await conn.query(`
+    SELECT ${UNIT_COLUMNS}
+    FROM '${source}'
+    WHERE dot = ${cleanDot}${span}
+  `)
+  return res.toArray().map(mapFleetRow)
+}
+
 export interface DocketInspectionReport {
   report: string
   st: string

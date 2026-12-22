@@ -23,13 +23,13 @@ The first build of the day died in the MC audit before upload. Five USDOTs each 
 
 `profile_history.parquet` is written on the publisher VM (46 KB, 11,510 steps, after the 2026-12-03 rebuild). It is not in the browser file list. The carrier row reads filing steps from `changes.parquet`.
 
-When the file is published, a number field shows the net and the step count. A text field shows a count that opens the existing Changes view for that DOT and field.
+The ledger now compares the same company identity and contact columns, plus the remaining census company filing columns. A column that is new on the next snapshot is a baseline for that field. The published ledger does not contain those rows until that harvest finishes.
 
-Contact columns (name, DBA, street, city, state, ZIP, phone, email, officers) were absent on the Nov 26 snapshot used as the baseline. They are compared on the next harvest, not invented for the first wide snapshot.
+When the file is published, a number field shows the net and the step count. A text field shows a count that opens the existing Changes view for that DOT and field.
 
 ## QCMobile sample on the publisher
 
-`scripts/qcmobile_sample.py` runs at the end of a full harvest only when `FMCSA_WEBKEY` is set. The key belongs in the publisher environment file, not in the site. The public pages do not describe this sample. There is no ledger row yet.
+`scripts/qcmobile_sample.py` starts after a harvest, in its own job, only when a publisher QCMobile key is set. The key belongs in `/etc/fmcsa-census.env`, not in the site. On 2026-12-21 that file had no `FMCSA_WEBKEY`, so the live check was skipped and no ledger row was written. The public pages do not describe this sample.
 
 ## Query service
 

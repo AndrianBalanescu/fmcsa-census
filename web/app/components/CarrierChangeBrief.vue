@@ -34,10 +34,12 @@ function show(name: 'identity' | 'filing') {
 }
 
 function fleetStep(change: CarrierChange): string {
-  if (change.category !== 'fleet') return '—'
+  const was = change.old_value == null || change.old_value.trim() === '' ? '—' : change.old_value
+  const now = change.new_value == null || change.new_value.trim() === '' ? '—' : change.new_value
+  if (change.category !== 'fleet' || change.change_type === 'mcs150_mileage_year_changed') return `${was} → ${now}`
   const oldN = Number(change.old_value)
   const newN = Number(change.new_value)
-  if (!Number.isFinite(oldN) || !Number.isFinite(newN)) return '—'
+  if (!Number.isFinite(oldN) || !Number.isFinite(newN)) return `${was} → ${now}`
   const delta = newN - oldN
   if (delta === 0) return '0'
   return delta > 0 ? `+${delta}` : String(delta)
@@ -71,6 +73,7 @@ function filingValue(change: CarrierChange, raw: string | null): string {
   if (
     change.change_type === 'hazmat_indicator_changed'
     || change.change_type === 'general_freight_changed'
+    || (change.change_type.startsWith('crgo_') && change.change_type !== 'crgo_cargoothr_desc_changed')
     || change.change_type.includes('bond_on_file')
     || change.change_type.includes('cargo_file')
   ) return flagLabel(raw)
@@ -90,16 +93,16 @@ function filingValue(change: CarrierChange, raw: string | null): string {
 
     <div class="brief-lanes" role="tablist" aria-label="Change lanes">
       <button type="button" :aria-pressed="lane === 'all'" :class="{ on: lane === 'all' }" @click="lane = 'all'">All</button>
-      <button type="button" :aria-pressed="lane === 'identity'" :class="{ on: lane === 'identity' }" @click="lane = 'identity'">Name, phone, email <span>{{ identityRows.length }}</span></button>
+      <button type="button" :aria-pressed="lane === 'identity'" :class="{ on: lane === 'identity' }" @click="lane = 'identity'">Company and contact <span>{{ identityRows.length }}</span></button>
       <button type="button" :aria-pressed="lane === 'filing'" :class="{ on: lane === 'filing' }" @click="lane = 'filing'">Filing <span>{{ filingRows.length }}</span></button>
     </div>
 
     <section v-if="show('identity')" class="brief-lane">
       <header>
-        <h3>Name, phone, email</h3>
+        <h3>Company and contact</h3>
       </header>
       <p v-if="identityRows.length === 0" class="brief-empty">
-        Not compared in this feed. Successive snapshots do not store legal name, phone, or email, so this line is not a finding that they stayed the same. The address on the carrier row is the current census filing.
+        This retained ledger has no legal name, DBA, officer, address, phone, fax, cell, or email step for this USDOT. An empty line is not a finding that those fields stayed the same.
       </p>
       <div v-else class="brief-scroll">
         <table>

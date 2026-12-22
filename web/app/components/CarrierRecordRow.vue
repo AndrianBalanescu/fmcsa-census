@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted } from 'vue'
+import type { SnapshotOosMarket } from '~/composables/useDuckDB'
 import SemanticCarrierRow from '~/components/lab/SemanticCarrierRow.vue'
-import { getCarrierInspectionHistory, getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCurrentCleanStreak, withFocusedInspection, type CarrierSearchResult, type InspectionRecord } from '~/composables/useDuckDB'
+import { getCarrierInspectionsOnDate, getCurrentCleanStreak, withFocusedInspection, type CarrierSearchResult, type InspectionRecord } from '~/composables/useDuckDB'
 import { fetchCarrierFleetDNA, type CarrierFleetDNA } from '~/composables/useCarrierFleet'
-const props = withDefaults(defineProps<{ carrier: CarrierSearchResult; vintage?: string | null; focusQuery?: string; headless?: boolean; panel?: boolean; jump?: { kind: 'inspection' | 'crash'; date: string; token: number } | null }>(), {
+import { DOCKET_PAGE_SIZE, listCarrierInspectionStates, loadDocketPage, type DocketFilters } from '~/composables/useDocketInspections'
+const props = withDefaults(defineProps<{ carrier: CarrierSearchResult; vintage?: string | null; market?: SnapshotOosMarket | null; focusQuery?: string; headless?: boolean; panel?: boolean; jump?: { kind: 'inspection' | 'crash'; date: string; token: number } | null }>(), {
   focusQuery: '',
   headless: false,
   panel: false
@@ -16,6 +18,13 @@ const root = ref<HTMLElement | null>(null)
 const inspections = ref<InspectionRecord[]>([])
 const inspectionLoading = ref(true)
 const inspectionError = ref<string | null>(null)
+const inspectionTotal = ref(0)
+const inspectionPage = ref(1)
+const inspectionQuery = ref('')
+const inspectionFilters = ref<DocketFilters>({})
+const inspectionStates = ref<string[]>([])
+const inspectionStatesError = ref('')
+const inspectionRange = ref<{ start: number; end: number } | null>(null)
 const cleanStreak = ref<number | null>(null)
 const fleet = ref<CarrierFleetDNA | null>(null)
 const fleetLoading = ref(false)
@@ -30,18 +39,55 @@ async function loadFleet() {
   catch (error) { fleetError.value = error instanceof Error ? error.message : String(error) }
   finally { fleetLoading.value = false }
 }
-async function loadInspections(range: { start: number; end: number } | null) {
+async function loadInspections(range: { start: number; end: number } | null = inspectionRange.value, page = inspectionPage.value) {
   inspectionLoading.value = true
   inspectionError.value = null
+  inspectionRange.value = range
+  inspectionPage.value = Math.max(1, page)
   try {
-    const history = range
-      ? await getCarrierInspectionsBetween(props.carrier.dot, range.start, range.end)
-      : await getCarrierInspectionHistory(props.carrier.dot, 50)
-    inspections.value = await withFocusedInspection(props.carrier.dot, history, props.focusQuery)
+    const result = await loadDocketPage({
+      dot: props.carrier.dot,
+      page: inspectionPage.value,
+      pageSize: DOCKET_PAGE_SIZE,
+      start: range?.start ?? null,
+      end: range?.end ?? null,
+      query: inspectionQuery.value,
+      focusQuery: props.focusQuery,
+      filters: inspectionFilters.value
+    })
+    inspections.value = result.rows
+    inspectionTotal.value = result.total
+    inspectionPage.value = result.page
   } catch (error) {
     inspectionError.value = error instanceof Error ? error.message : String(error)
   } finally {
     inspectionLoading.value = false
+  }
+}
+function onSelectWindow(range: { start: number; end: number } | null) {
+  inspectionPage.value = 1
+  void loadInspections(range, 1)
+}
+function onDocketPage(page: number) {
+  void loadInspections(inspectionRange.value, page)
+}
+function onDocketQuery(query: string) {
+  inspectionQuery.value = query
+  inspectionPage.value = 1
+  void loadInspections(inspectionRange.value, 1)
+}
+function onDocketFilters(filters: DocketFilters) {
+  inspectionFilters.value = filters
+  inspectionPage.value = 1
+  void loadInspections(inspectionRange.value, 1)
+}
+async function loadInspectionStates() {
+  inspectionStatesError.value = ''
+  try {
+    inspectionStates.value = await listCarrierInspectionStates(props.carrier.dot)
+  } catch (error) {
+    inspectionStates.value = []
+    inspectionStatesError.value = error instanceof Error ? error.message : String(error)
   }
 }
 async function start() {
@@ -49,8 +95,9 @@ async function start() {
   started = true
   try {
     const [, streak] = await Promise.all([
-      loadInspections(null),
-      getCurrentCleanStreak(props.carrier.dot)
+      loadInspections(null, 1),
+      getCurrentCleanStreak(props.carrier.dot),
+      loadInspectionStates()
     ])
     cleanStreak.value = streak
   }
@@ -82,7 +129,7 @@ onUnmounted(() => observer?.disconnect())
 </script>
 <template>
   <div ref="root" class="main-carrier-record">
-    <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :vintage="vintage || null" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" @load-fleet="loadFleet" @select-window="loadInspections" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
+    <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :vintage="vintage || null" :market="market" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="DOCKET_PAGE_SIZE" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" @load-fleet="loadFleet" @select-window="onSelectWindow" @docket-page="onDocketPage" @docket-query="onDocketQuery" @docket-filters="onDocketFilters" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
       <template #watch><slot name="watch" /></template>
       <template #tools><slot name="tools" /></template>
     </SemanticCarrierRow>

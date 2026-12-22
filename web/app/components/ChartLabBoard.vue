@@ -104,8 +104,8 @@ onMounted(async () => {
     const [oos, weeksRes, analytics, index, truckRes] = await Promise.all([
       getSnapshotOosMarket(),
       fetch(siteUrl('data/market_weeks.json'), { cache: 'no-cache' }),
-      loadInspectionAnalytics(true),
-      loadCompiledStatsIndex(true),
+      loadInspectionAnalytics(),
+      loadCompiledStatsIndex(),
       fetch(siteUrl('data/processed/truck_analytics.json'), { cache: 'no-cache' }),
     ])
     market.value = oos
@@ -419,7 +419,7 @@ const punchLines = computed(() => {
     ]),
     weekday: takeLines([
       '📅 Shifts. A quiet day is people who went home. The bar is inspections that weekday.',
-      '📅 The week they worked, not a score. The count is stops that landed on that day.',
+      '📅 The week they worked. The count is stops that landed on that day.',
       '📅 Sunday still has a crew. A short bar is a quieter shift, not a closed road.',
     ]),
     hour: takeLines([

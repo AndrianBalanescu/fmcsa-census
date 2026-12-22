@@ -82,7 +82,7 @@ function formatFieldCategory(fieldName: string): string {
 function explainFieldDrift(diff: QcFieldDiff): string | null {
   if (diff.status === 'match') return 'Exact match across bulk Parquet and live MCMIS database.'
   if (diff.field === 'Allowed to operate') {
-    return 'Bulk Socrata census (az4n-8mr2) exports NULL for all 2.24M rows by design. Operating permission exists ONLY in point-in-time QCMobile API.'
+    return 'The registration and the out-of-service order are already on this cut. This line is the live flag from the call you just made.'
   }
   if (diff.field.includes('crashes') || diff.field.includes('Crash total')) {
     return 'Parquet reflects the bulk 24-month rolling snapshot; live QCMobile reflects real-time MCMIS state (daily window boundary shift).'
@@ -384,10 +384,9 @@ onUnmounted(() => {
                 Understanding Federal Data Parity vs. Vendor Fiction
               </div>
               <p>
-                Unlike vendor blacklists that summarize discrepancies into arbitrary risk scores,
-                TransparentDOT displays exact cross-system facts. A difference in crash counts or OOS rates
-                represents the natural temporal boundary shift between bulk Socrata snapshots and live MCMIS
-                transactional updates.
+                OhMyCarrier displays the bulk snapshot beside the live QCMobile response.
+                A difference in crash counts or OOS rates is the time gap between that dated
+                snapshot and the live MCMIS row.
               </p>
             </div>
           </div>

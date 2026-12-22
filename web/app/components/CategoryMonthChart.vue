@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Chart, ChartConfiguration } from 'chart.js'
 import { CHART_PALETTE, destroyChart, mountChart, replaceChartData } from '~/composables/useChartCanvas'
+import { VIOLATION_BASICS } from '~/composables/useCarrierViolations'
 
 const props = defineProps<{
   title: string
@@ -9,8 +10,14 @@ const props = defineProps<{
   unit: string
   loading: boolean
   error: string
-  rows: { month: number; key: string; n: number }[] | null
+  embedded?: boolean
+  rows: { month: number; key: string; n: number; basic?: string }[] | null
 }>()
+
+function basicRank(name: string): number {
+  const at = (VIOLATION_BASICS as readonly string[]).indexOf(name)
+  return at === -1 ? VIOLATION_BASICS.length : at
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const windowMonths = ref<number | null>(null)
@@ -29,9 +36,17 @@ const view = computed(() => {
   const sliced = windowMonths.value ? months.slice(-windowMonths.value) : months
   const keep = new Set(sliced)
   const totals = new Map<string, number>()
+  const basicOf = new Map<string, Set<string>>()
+  const basicTotals = new Map<string, number>()
   for (const row of rows) {
     if (!keep.has(row.month)) continue
     totals.set(row.key, (totals.get(row.key) || 0) + row.n)
+    if (row.basic) {
+      const names = basicOf.get(row.key) || new Set<string>()
+      names.add(row.basic)
+      basicOf.set(row.key, names)
+      basicTotals.set(row.basic, (basicTotals.get(row.basic) || 0) + row.n)
+    }
   }
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const head = ranked.slice(0, 12)
@@ -51,9 +66,13 @@ const view = computed(() => {
     key,
     points,
     total: points.reduce((sum, n) => sum + n, 0),
-    color: CHART_PALETTE[i % CHART_PALETTE.length] || '#4d6472'
+    color: CHART_PALETTE[i % CHART_PALETTE.length] || '#4d6472',
+    basic: key === 'Other groups' ? '' : [...(basicOf.get(key) || [])].sort().join(', ')
   }))
-  return { months: sliced, series }
+  const basics = [...basicTotals.entries()]
+    .map(([name, n]) => ({ name, n }))
+    .sort((a, b) => basicRank(a.name) - basicRank(b.name) || b.n - a.n || a.name.localeCompare(b.name))
+  return { months: sliced, series, basics }
 })
 
 const shown = computed(() => view.value.series.filter(series => !hidden.value.has(series.key)))
@@ -140,9 +159,9 @@ function hideAll() {
 </script>
 
 <template>
-  <section class="cat-chart" :aria-label="title">
+  <section class="cat-chart" :class="{ embedded }" :aria-label="title">
     <header>
-      <h3>{{ title }}</h3>
+      <h3 v-if="!embedded">{{ title }}</h3>
       <p>{{ note }}</p>
     </header>
     <div class="cat-tools">
@@ -155,7 +174,11 @@ function hideAll() {
     <p v-if="loading" class="cat-state">Reading {{ unit }} by month…</p>
     <p v-else-if="error" class="cat-state" role="alert">{{ error }}</p>
     <p v-else-if="!view.months.length" class="cat-state">No dated {{ unit }} in this file.</p>
-    <div v-else class="cat-plot"><canvas ref="canvas" /></div>
+    <div v-if="!loading && !error && view.basics.length" class="cat-basics" aria-label="Citation rows by BASIC">
+      <span>By BASIC</span>
+      <span v-for="row in view.basics" :key="row.name" class="cat-basic-n">{{ row.name }} <b>{{ row.n.toLocaleString('en-US') }}</b></span>
+    </div>
+    <div v-if="!loading && !error && view.months.length" class="cat-plot"><canvas ref="canvas" /></div>
     <div v-if="view.series.length" class="cat-legend">
       <button type="button" @click="showAll">Select all</button>
       <button type="button" @click="hideAll">Clear all</button>
@@ -170,6 +193,7 @@ function hideAll() {
       >
         <i :style="{ background: series.color }" />
         {{ series.key }}
+        <em v-if="series.basic">{{ series.basic }}</em>
         <b>{{ series.total.toLocaleString('en-US') }}</b>
       </button>
     </div>
@@ -184,6 +208,7 @@ function hideAll() {
   border-radius: 12px;
   background: #fff;
 }
+.cat-chart.embedded { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .cat-chart h3 { margin: 0; font-size: 14px; font-weight: 700; color: #172b3a; }
 .cat-chart header p { margin: 4px 0 0; max-width: 70ch; font-size: 11px; line-height: 1.4; color: #6b7e89; }
 .cat-tools { display: flex; align-items: center; gap: 4px; margin: 8px 0; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7e89; }
@@ -201,6 +226,14 @@ function hideAll() {
   color: #172b3a; font-size: 11px; line-height: 1; padding: 3px 8px 3px 6px; cursor: pointer;
 }
 .cat-key i { width: 8px; height: 8px; border-radius: 99px; }
+.cat-key em { font-style: normal; color: #6b7e89; font-weight: 500; }
 .cat-key b { font-variant-numeric: tabular-nums; font-weight: 650; }
 .cat-key.off { opacity: 0.4; }
+.cat-basics { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; }
+.cat-basics > span:first-child { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7e89; }
+.cat-basic-n {
+  border: 1px solid #e4eef2; border-radius: 999px; background: #fff;
+  color: #172b3a; font-size: 11px; line-height: 1; padding: 3px 8px;
+}
+.cat-basic-n b { font-variant-numeric: tabular-nums; font-weight: 650; }
 </style>

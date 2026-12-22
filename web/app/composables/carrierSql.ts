@@ -60,13 +60,28 @@ function boundClause(column: string, min?: number, max?: number): string[] {
   return clauses
 }
 
+/** UTC calendar day minus `days`. DuckDB-WASM rejects DATE minus INTERVAL or INTEGER. */
+function utcDaysAgo(days: number): string {
+  const now = new Date()
+  const utc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days)
+  return new Date(utc).toISOString().slice(0, 10)
+}
+
 function ageClause(column: string, op: 'within' | 'older' | 'none', days?: number): string {
-  const parsed = `try_strptime(nullif(trim(cast(${column} AS VARCHAR)), ''), '%Y%m%d')`
+  // last_insp_date / last_crash_date are VARCHAR YYYYMMDD. try_strptime yields TIMESTAMP.
+  // Compare the parsed DATE to a DATE literal. WASM 1.33 fails both
+  // `current_date - INTERVAL 90 DAY` and `current_date - 90`.
+  const parsed = `CAST(try_strptime(nullif(trim(cast(${column} AS VARCHAR)), ''), '%Y%m%d') AS DATE)`
   if (op === 'none') return `${parsed} IS NULL`
   const n = Math.trunc(days ?? NaN)
   if (!Number.isFinite(n) || n < 0) return 'FALSE'
-  if (op === 'within') return `${parsed} >= current_date - INTERVAL ${n} DAY`
-  return `${parsed} < current_date - INTERVAL ${n} DAY`
+  const cutoff = utcDaysAgo(n)
+  if (op === 'within') return `${parsed} >= DATE '${cutoff}'`
+  return `${parsed} < DATE '${cutoff}'`
+}
+
+export function carshipHas(column: string, letter: string): string {
+  return `(';' || upper(trim(cast(${column} AS VARCHAR))) || ';') LIKE '%;${letter};%'`
 }
 
 export function censusClauses(predicates: CarrierPredicate[], prefix: string): string[] {
@@ -87,6 +102,13 @@ export function censusClauses(predicates: CarrierPredicate[], prefix: string): s
         const year = `try_cast(nullif(trim(cast(${qcol(prefix, 'mcs150_mileage_year')} AS VARCHAR)), '') AS INTEGER)`
         clauses.push(...boundClause(year, predicate.yearMin, predicate.yearMax))
       }
+    } else if (predicate.kind === 'carship') {
+      const column = qcol(prefix, 'carship')
+      const letters = predicate.values.filter(value => value !== 'blank')
+      const parts: string[] = []
+      for (const letter of letters) parts.push(carshipHas(column, letter))
+      if (predicate.values.includes('blank')) parts.push(blankColumn(column))
+      if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
     } else if (predicate.kind === 'op') {
       const column = qcol(prefix, 'op_type')
       const letters = predicate.values.filter(value => value !== 'blank').map(value => `'${value}'`)

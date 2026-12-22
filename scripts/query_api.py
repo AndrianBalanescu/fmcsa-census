@@ -30,6 +30,8 @@ from urllib.parse import parse_qs, urlparse
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ingest.census_company_fields import CENSUS_COMPANY_FIELDS
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 25
 MAX_OFFSET = 1000
@@ -43,11 +45,14 @@ RESOURCES: dict[str, dict] = {
         "file": "carriers_details.parquet",
         "summary": "Census profile rows (status A and P)",
         "order": "dot",
-        "search": ["name", "dba", "officer_1", "officer_2", "street", "city", "email", "phone"],
+        "search": ["name", "dba", "officer_1", "officer_2", "street", "city", "email", "phone", "fax", "cell_phone", "mail_street", "mail_city"],
         "columns": {
             "dot": "int", "mc": "int", "name": "text", "dba": "text", "status": "text",
             "street": "text", "city": "text", "st": "text", "zip": "text", "country": "text",
-            "phone": "text", "email": "text", "officer_1": "text", "officer_2": "text",
+            "phone": "text", "fax": "text", "cell_phone": "text", "email": "text",
+            "officer_1": "text", "officer_2": "text",
+            "mail_street": "text", "mail_city": "text", "mail_st": "text",
+            "mail_zip": "text", "mail_country": "text",
             "power_units": "int", "truck_units": "int", "bus_units": "int",
             "drivers": "int", "total_cdl": "int", "intrastate_drivers": "int",
             "mcs150_date": "text", "add_date": "text",
@@ -73,6 +78,7 @@ RESOURCES: dict[str, dict] = {
             "address_inactive_count": "int",
             "insight_phone_key": "text", "insight_email_key": "text",
             "insight_address_key": "text",
+            **{name: ("int" if kind in ("int", "bigint") else "text") for name, _source, kind, _category, _title in CENSUS_COMPANY_FIELDS},
         },
     },
     "safety": {

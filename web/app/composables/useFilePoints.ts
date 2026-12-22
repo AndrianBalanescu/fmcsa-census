@@ -4,7 +4,7 @@
  *  is left out, and the average exists only when both rows exist.
  *  From 1 to 4 inspections, pool-rate inspections are added until the
  *  denominator is 5, so one stop cannot read as 0 or 100.
- *  This is not a safety rating and it does not decide who may haul a load. */
+ *  The signed number is this file's pooled share minus the company's share. */
 
 export const FILE_POINTS_FLOOR = 5
 
@@ -14,7 +14,7 @@ export function shrunkShare(inspections: number, hits: number, pooledRate: numbe
   const missing = FILE_POINTS_FLOOR - inspections
   return (100 * (hits + missing * (pooledRate / 100))) / FILE_POINTS_FLOOR
 }
-/** A green AVG past this line is named on the desk. Not a rating. */
+/** A green AVG past this line is named on the desk. */
 export const HOLY_COW_POINTS = 12.9
 export const HEAVY_COUNT_LEADERS = 100
 

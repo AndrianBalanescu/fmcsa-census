@@ -28,6 +28,7 @@ withDefaults(defineProps<{
 
       <nav v-if="showNav" class="tdot-road-nav" :aria-label="label">
         <NuxtLink to="/">Search</NuxtLink>
+        <NuxtLink to="/violations">Violations</NuxtLink>
         <NuxtLink to="/stats">Stats</NuxtLink>
         <NuxtLink to="/status">Status</NuxtLink>
         <NuxtLink to="/settings">Settings</NuxtLink>

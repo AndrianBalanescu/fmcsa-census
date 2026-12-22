@@ -24,7 +24,7 @@ useHead({
         The carrier records this app displays are U.S. government works published by FMCSA. Those records are not covered by the code license.
       </p>
       <p class="text-slate-600 text-sm leading-relaxed">
-        A search result is a row from a dated public snapshot. It is not an operating clearance, a safety verdict, or a statement about who controls an email address.
+        A search result is one row from that dated snapshot: the filing, the counts, and the snapshot date.
       </p>
     </div>
   </div>

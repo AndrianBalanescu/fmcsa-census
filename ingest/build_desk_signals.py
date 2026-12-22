@@ -14,14 +14,17 @@ Two outputs:
                            the opened record.
   snapshot_stats.json      the snapshot-wide scalars (pooled out-of-service
                            rates, heavy-count greens, the AVG ranking head, the
-                           inspection-run boards, the roadside date window).
+                           inspection-run boards, the roadside date window,
+                           the national census coverage counts, the roadside
+                           fleet counts, the seven category-gap boards, the
+                           shipper head, the 180-day fleet-step boards, and
+                           inspection rows by level and month).
 
 Inputs are the artifacts the harvest already writes. None of them is a raw CSV,
 so this runs after the main build and can be re-run without a source refresh.
 
-Nothing in this file scores a carrier. File points are this snapshot's pooled
-out-of-service share minus the company's share, the same arithmetic the browser
-used to run per row; they are not a safety rating.
+File points are this snapshot's pooled out-of-service share minus the company's
+share, the same arithmetic the browser used to run per row.
 """
 import argparse
 import hashlib
@@ -129,9 +132,450 @@ def _run_order(con: duckdb.DuckDBPyConnection, history: str) -> str:
     return ", ".join(keys)
 
 
-def _board_row(rank: int, dot: int, name, city, st, value, label: str, tied: int | None = None) -> dict:
+def _standout_order(name: str, insp: str, streak: str, dot: str) -> str:
+    """Who is named on a tied step.
+
+    A legal name on the active or pending profile, then the latest inspection
+    date in the safety file, then the longest driver-clear run, then the lowest
+    USDOT. The number is the last key, so the same small USDOT does not own the row.
+    """
+    return (
+        f"CASE WHEN nullif(trim({name}), '') IS NOT NULL AND {name} <> '(NAME NOT ON FILE)' THEN 0 ELSE 1 END, "
+        f"{insp} DESC NULLS LAST, {streak} DESC NULLS LAST, {dot} ASC"
+    )
+
+
+def _insp_label(value) -> str:
+    text = str(value or "").strip()
+    if len(text) == 8 and text.isdigit():
+        return f"{text[0:4]}-{text[4:6]}-{text[6:8]}"
+    return text
+
+
+def _census_pulse(con: duckdb.DuckDBPyConnection, details: str, safety: str, history: str | None) -> dict:
+    """National census coverage for /stats. Counts are profile rows.
+
+    A missing 24-month inspection is a missing roadside row. It is not a finding
+    that the filing is idle, inactive, or a ghost.
+    """
+    row = con.execute(f"""
+        WITH profile AS (
+            SELECT dot, status, op_type, power_units, truck_units, carship, safety_rating
+            FROM read_parquet('{details}')
+            WHERE status IN ('A', 'P')
+        ),
+        joined AS (
+            SELECT
+                p.dot, p.status, p.op_type, p.power_units, p.truck_units, p.carship, p.safety_rating,
+                coalesce(s.insp_total, 0) AS insp_total,
+                coalesce(s.vehicle_insp, 0) AS vehicle_insp,
+                coalesce(s.driver_insp, 0) AS driver_insp,
+                coalesce(s.crash_total, 0) AS crash_total
+            FROM profile p
+            LEFT JOIN read_parquet('{safety}') s ON s.dot_number = p.dot
+        )
+        SELECT
+            count(*)::BIGINT AS profile,
+            count(*) FILTER (WHERE status = 'A')::BIGINT AS status_a,
+            count(*) FILTER (WHERE status = 'P')::BIGINT AS status_p,
+            count(*) FILTER (WHERE insp_total >= 1)::BIGINT AS insp_any,
+            count(*) FILTER (WHERE insp_total = 0)::BIGINT AS insp_none,
+            count(*) FILTER (WHERE vehicle_insp = 0)::BIGINT AS vehicle_0,
+            count(*) FILTER (WHERE vehicle_insp BETWEEN 1 AND 4)::BIGINT AS vehicle_1_4,
+            count(*) FILTER (WHERE vehicle_insp >= 5)::BIGINT AS vehicle_5,
+            count(*) FILTER (WHERE driver_insp >= 5)::BIGINT AS driver_5,
+            count(*) FILTER (WHERE insp_total >= 1 AND vehicle_insp = 0)::BIGINT AS vehicle_0_insp,
+            count(*) FILTER (WHERE vehicle_insp = 0 AND driver_insp >= 1)::BIGINT AS driver_only,
+            count(*) FILTER (WHERE insp_total >= 1 AND vehicle_insp = 0 AND driver_insp = 0)::BIGINT AS insp_neither,
+            count(*) FILTER (WHERE vehicle_insp >= 1 AND driver_insp = 0)::BIGINT AS vehicle_only,
+            count(*) FILTER (WHERE power_units = 1)::BIGINT AS power_units_1,
+            count(*) FILTER (WHERE power_units = 0)::BIGINT AS power_units_0,
+            count(*) FILTER (WHERE op_type = 'A')::BIGINT AS interstate,
+            count(*) FILTER (WHERE op_type = 'A' AND insp_total >= 1)::BIGINT AS interstate_insp,
+            count(*) FILTER (WHERE op_type = 'A' AND power_units >= 100)::BIGINT AS interstate_100,
+            count(*) FILTER (WHERE op_type = 'A' AND power_units >= 100 AND insp_total >= 1)::BIGINT AS interstate_100_insp,
+            count(*) FILTER (WHERE op_type = 'C')::BIGINT AS intrastate_c,
+            count(*) FILTER (WHERE op_type = 'C' AND insp_total = 0)::BIGINT AS intrastate_c_none,
+            count(*) FILTER (WHERE carship = 'B')::BIGINT AS carship_b,
+            count(*) FILTER (WHERE carship = 'B' AND insp_total = 0)::BIGINT AS carship_b_none,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;C;%')::BIGINT AS carship_c,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%')::BIGINT AS carship_b_letter,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;C;%' AND (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%')::BIGINT AS carship_c_and_b,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%' AND (';' || upper(trim(cast(carship AS VARCHAR))) || ';') NOT LIKE '%;C;%')::BIGINT AS carship_b_only,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;C;%' AND power_units >= 1 AND insp_total >= 1)::BIGINT AS carship_c_pu_insp,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%' AND power_units >= 1)::BIGINT AS carship_b_pu,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%' AND insp_total >= 1)::BIGINT AS carship_b_insp,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%' AND power_units >= 1 AND insp_total >= 1)::BIGINT AS carship_b_pu_insp,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%' AND truck_units >= 1 AND insp_total >= 1)::BIGINT AS carship_b_truck_insp,
+            count(*) FILTER (WHERE (';' || upper(trim(cast(carship AS VARCHAR))) || ';') LIKE '%;B;%' AND (';' || upper(trim(cast(carship AS VARCHAR))) || ';') NOT LIKE '%;C;%' AND power_units >= 1 AND insp_total >= 1)::BIGINT AS carship_b_only_pu_insp,
+            count(*) FILTER (WHERE safety_rating IS NULL OR trim(safety_rating) = '')::BIGINT AS unrated,
+            count(*) FILTER (WHERE crash_total > 0)::BIGINT AS crash_any,
+            count(*) FILTER (WHERE crash_total > 0 AND insp_total = 0)::BIGINT AS crash_no_insp
+        FROM joined
+    """).fetchone()
+    keys = [
+        "profile", "status_a", "status_p", "insp_any", "insp_none",
+        "vehicle_0", "vehicle_1_4", "vehicle_5", "driver_5",
+        "vehicle_0_insp", "driver_only", "insp_neither", "vehicle_only",
+        "power_units_1", "power_units_0",
+        "interstate", "interstate_insp", "interstate_100", "interstate_100_insp",
+        "intrastate_c", "intrastate_c_none", "carship_b", "carship_b_none",
+        "carship_c", "carship_b_letter", "carship_c_and_b", "carship_b_only",
+        "carship_c_pu_insp", "carship_b_pu", "carship_b_insp", "carship_b_pu_insp",
+        "carship_b_truck_insp", "carship_b_only_pu_insp",
+        "unrated", "crash_any", "crash_no_insp",
+    ]
+    pulse = {key: int(row[i] or 0) for i, key in enumerate(keys)}
+    pulse["vehicle_5_safety"] = int(con.execute(
+        f"SELECT count(*) FROM read_parquet('{safety}') WHERE vehicle_insp >= 5"
+    ).fetchone()[0] or 0)
+    pulse["safety_outside_profile"] = int(con.execute(f"""
+        SELECT count(*)
+        FROM read_parquet('{safety}') s
+        LEFT JOIN (
+            SELECT dot FROM read_parquet('{details}') WHERE status IN ('A', 'P')
+        ) p ON s.dot_number = p.dot
+        WHERE p.dot IS NULL
+    """).fetchone()[0] or 0)
+    pulse["history_profile"] = None
+    pulse["history_no_24"] = None
+    pulse["no_history_no_24"] = None
+    pulse["history_min"] = None
+    pulse["history_max"] = None
+    pulse["gap_level_3_dots"] = None
+    pulse["gap_level_3_rows"] = None
+    pulse["neither_level_4_dots"] = None
+    pulse["neither_level_9_dots"] = None
+    pulse["vehicle_only_level_5_dots"] = None
+    if history:
+        hist = con.execute(f"""
+            WITH profile AS (
+                SELECT dot FROM read_parquet('{details}') WHERE status IN ('A', 'P')
+            ),
+            h AS (
+                SELECT DISTINCT dot FROM read_parquet('{history}') WHERE dot IS NOT NULL
+            )
+            SELECT
+                count(*) FILTER (WHERE h.dot IS NOT NULL)::BIGINT,
+                count(*) FILTER (WHERE coalesce(s.insp_total, 0) = 0 AND h.dot IS NOT NULL)::BIGINT,
+                count(*) FILTER (WHERE coalesce(s.insp_total, 0) = 0 AND h.dot IS NULL)::BIGINT
+            FROM profile p
+            LEFT JOIN read_parquet('{safety}') s ON s.dot_number = p.dot
+            LEFT JOIN h ON h.dot = p.dot
+        """).fetchone()
+        window = con.execute(
+            f"SELECT min(date), max(date) FROM read_parquet('{history}')"
+        ).fetchone()
+        pulse["history_profile"] = int(hist[0] or 0)
+        pulse["history_no_24"] = int(hist[1] or 0)
+        pulse["no_history_no_24"] = int(hist[2] or 0)
+        pulse["history_min"] = str(window[0]) if window and window[0] is not None else None
+        pulse["history_max"] = str(window[1]) if window and window[1] is not None else None
+        levels = con.execute(f"""
+            WITH profile AS (
+                SELECT dot FROM read_parquet('{details}') WHERE status IN ('A', 'P')
+            ),
+            joined AS (
+                SELECT
+                    p.dot,
+                    coalesce(s.insp_total, 0) AS insp_total,
+                    coalesce(s.vehicle_insp, 0) AS vehicle_insp,
+                    coalesce(s.driver_insp, 0) AS driver_insp
+                FROM profile p
+                LEFT JOIN read_parquet('{safety}') s ON s.dot_number = p.dot
+            ),
+            bounds AS (
+                SELECT min(last_insp_date) AS dmin
+                FROM read_parquet('{safety}')
+                WHERE insp_total > 0 AND last_insp_date IS NOT NULL
+            )
+            SELECT
+                count(DISTINCT h.dot) FILTER (WHERE j.driver_insp >= 1 AND h.lvl = 3)::BIGINT,
+                count(*) FILTER (WHERE j.driver_insp >= 1 AND h.lvl = 3)::BIGINT,
+                count(DISTINCT h.dot) FILTER (WHERE j.insp_total >= 1 AND j.vehicle_insp = 0 AND j.driver_insp = 0 AND h.lvl = 4)::BIGINT,
+                count(DISTINCT h.dot) FILTER (WHERE j.insp_total >= 1 AND j.vehicle_insp = 0 AND j.driver_insp = 0 AND h.lvl = 9)::BIGINT,
+                count(DISTINCT h.dot) FILTER (WHERE j.vehicle_insp >= 1 AND j.driver_insp = 0 AND h.lvl = 5)::BIGINT
+            FROM joined j
+            JOIN read_parquet('{history}') h ON h.dot = j.dot
+            JOIN bounds b ON h.date >= CAST(b.dmin AS INTEGER)
+            WHERE (j.insp_total >= 1 AND j.vehicle_insp = 0)
+               OR (j.vehicle_insp >= 1 AND j.driver_insp = 0)
+        """).fetchone()
+        pulse["gap_level_3_dots"] = int(levels[0] or 0)
+        pulse["gap_level_3_rows"] = int(levels[1] or 0)
+        pulse["neither_level_4_dots"] = int(levels[2] or 0)
+        pulse["neither_level_9_dots"] = int(levels[3] or 0)
+        pulse["vehicle_only_level_5_dots"] = int(levels[4] or 0)
+    return pulse
+
+
+GAP_BOARD_KEYS = (
+    ("unsafe", "cat_unsafe", "cat_stops"),
+    ("crash", "crash_total", "insp_total"),
+    ("hos", "cat_hos", "cat_stops"),
+    ("maint", "cat_maint", "cat_stops"),
+    ("drugs", "cat_drugs", "cat_stops"),
+    ("hazmat", "cat_hazmat", "cat_stops"),
+    ("fitness", "cat_fitness", "cat_stops"),
+)
+
+
+def _read_json(path: str):
+    if path.startswith("http://") or path.startswith("https://"):
+        import urllib.request
+        try:
+            request = urllib.request.Request(path, headers={"User-Agent": "OhMyCarrier/1.0"})
+            with urllib.request.urlopen(request, timeout=60) as handle:
+                return json.load(handle)
+        except Exception:
+            return None
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _gap_expr(hits: str, denom: str, rate: float) -> str:
+    share = (
+        f"CASE WHEN {denom} >= 5 THEN 100.0 * coalesce({hits}, 0) / {denom} "
+        f"ELSE 100.0 * (coalesce({hits}, 0) + (5 - {denom}) * ({rate} / 100.0)) / 5 END"
+    )
+    return f"CASE WHEN {denom} IS NULL OR {denom} < 1 THEN NULL ELSE round(({rate} - ({share})) * 10) / 10 END"
+
+
+def _gap_boards(con, details: str, safety: str, signals: str, pool: dict, crash_rate) -> list | None:
+    """Same seven top-100 gap boards the browser used to rank from carrier_signals."""
+    if not pool or crash_rate is None:
+        return None
+    stops = int(pool.get("stops") or 0)
+    if stops < 1:
+        return None
+    rates = {
+        "unsafe": (100.0 * int(pool.get("unsafe") or 0)) / stops,
+        "hos": (100.0 * int(pool.get("hos") or 0)) / stops,
+        "maint": (100.0 * int(pool.get("maint") or 0)) / stops,
+        "drugs": (100.0 * int(pool.get("drugs") or 0)) / stops,
+        "hazmat": (100.0 * int(pool.get("hazmat") or 0)) / stops,
+        "fitness": (100.0 * int(pool.get("fitness") or 0)) / stops,
+        "crash": float(crash_rate),
+    }
+    gap_columns = ",\n            ".join(
+        f"CASE WHEN confirmed THEN {_gap_expr(hits, denom, rates[key])} ELSE NULL END AS gap_{key}"
+        for key, hits, denom in GAP_BOARD_KEYS
+    )
+    standout = _standout_order("name", "last_insp", "run_dclear", "dot")
+    arms = "\n            UNION ALL\n            ".join(
+        f"""
+            SELECT '{key}' AS kind, gap, tied, dot FROM (
+                SELECT gap, tied, dot, row_number() OVER (ORDER BY gap DESC) AS step FROM (
+                    SELECT gap_{key} AS gap, count(*)::INTEGER AS tied,
+                        min(dot) FILTER (WHERE pick = 1) AS dot
+                    FROM (
+                        SELECT gap_{key}, dot,
+                            row_number() OVER (PARTITION BY gap_{key} ORDER BY {standout}) AS pick
+                        FROM gap_scored
+                        WHERE gap_{key} IS NOT NULL
+                    )
+                    GROUP BY gap_{key}
+                )
+            ) WHERE step <= {BOARD_SIZE}
+        """
+        for key, _, _ in GAP_BOARD_KEYS
+    )
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE gap_scored AS
+        WITH details AS (
+            SELECT dot, name, city, st, power_units FROM (
+                SELECT dot, name, city, st, power_units,
+                    row_number() OVER (
+                        PARTITION BY dot
+                        ORDER BY CASE status WHEN 'A' THEN 0 WHEN 'P' THEN 1 ELSE 2 END,
+                            mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC
+                    ) AS rn
+                FROM read_parquet('{details}')
+                WHERE status IN ('A', 'P')
+            ) WHERE rn = 1
+        ),
+        safety_one AS (
+            SELECT dot, insp_total, crash_total, vehicle_insp FROM (
+                SELECT dot_number AS dot, insp_total, crash_total, vehicle_insp,
+                    row_number() OVER (PARTITION BY dot_number ORDER BY dot_number) AS rn
+                FROM read_parquet('{safety}')
+            ) WHERE rn = 1
+        ),
+        universe AS (
+            SELECT dot_number AS dot FROM read_parquet('{safety}')
+            UNION
+            SELECT dot FROM read_parquet('{signals}')
+        )
+        SELECT
+            dot, name, city, st, last_insp, run_dclear,
+            {gap_columns}
+        FROM (
+            SELECT
+                u.dot, d.name, d.city, d.st, i.last_insp, s.run_dclear,
+                f.insp_total, f.crash_total,
+                s.cat_stops, s.cat_unsafe, s.cat_hos, s.cat_maint, s.cat_drugs, s.cat_hazmat, s.cat_fitness,
+                NOT (
+                    coalesce(d.power_units, 0) >= 100
+                    AND coalesce(s.vin_seen, 0) * 100 < coalesce(d.power_units, 0)
+                    AND coalesce(f.vehicle_insp, 0) * 10 < coalesce(d.power_units, 0)
+                ) AS confirmed
+            FROM universe u
+            JOIN details d ON d.dot = u.dot
+            LEFT JOIN safety_one f ON f.dot = u.dot
+            LEFT JOIN (
+                SELECT dot_number AS dot, max(last_insp_date) AS last_insp
+                FROM read_parquet('{safety}')
+                GROUP BY 1
+            ) i ON i.dot = u.dot
+            LEFT JOIN read_parquet('{signals}') s ON s.dot = u.dot
+        )
+    """)
+    rows = con.execute(f"""
+        WITH heads AS ({arms})
+        SELECT h.kind, h.gap, h.tied, h.dot, d.name, d.city, d.st, d.last_insp, d.run_dclear
+        FROM heads h
+        LEFT JOIN gap_scored d ON d.dot = h.dot
+    """).fetchall()
+    buckets = {key: [] for key, _, _ in GAP_BOARD_KEYS}
+    tie_by_step = {}
+    for kind, gap, tied, dot, name, city, st, last_insp, run_dclear in rows:
+        if kind not in buckets or dot is None:
+            continue
+        gap_n = float(gap or 0)
+        tied_n = int(tied or 1)
+        tie_by_step[f"{kind}:{gap_n}"] = tied_n
+        row = _board_row(0, int(dot), name, city, st, gap_n, "gap", tied=tied_n, last_insp=last_insp, driver_run=run_dclear)
+        row["metricLabel"] = "points versus the pool"
+        buckets[kind].append(row)
+    boards = []
+    for key, _, _ in GAP_BOARD_KEYS:
+        ranked = sorted(buckets[key], key=lambda row: (-float(row["value"]), int(row["dot"])))
+        for index, row in enumerate(ranked, start=1):
+            row["rank"] = index
+        values = [float(row["value"]) for row in ranked]
+        top_value = values[0] if values else None
+        boards.append({
+            "id": f"gap_{key}",
+            "rows": ranked,
+            "min": min(values) if values else 0,
+            "max": max(values) if values else 0,
+            "mean": round((sum(values) / len(values)) * 10) / 10 if values else 0,
+            "topTied": tie_by_step.get(f"{key}:{top_value}", 1) if top_value is not None else 0,
+        })
+    return boards
+
+
+def _shipper_board(con, shippers: str) -> list:
+    rows = con.execute(f"""
+        SELECT
+            shipper,
+            count(DISTINCT dot)::INTEGER AS unique_carriers,
+            sum(loads)::INTEGER AS total_loads,
+            max(last_date)::INTEGER AS last_seen
+        FROM read_parquet('{shippers}')
+        GROUP BY shipper
+        HAVING sum(loads) >= 5
+        ORDER BY total_loads DESC
+        LIMIT 60
+    """).fetchall()
+    return [
+        {
+            "shipper": str(shipper or ""),
+            "uniqueCarriers": int(unique or 0),
+            "totalLoads": int(loads or 0),
+            "lastSeen": int(last_seen or 0),
+        }
+        for shipper, unique, loads, last_seen in rows
+    ]
+
+
+def _fleet_steps(con, changes: str, details: str) -> dict:
+    rows = con.execute(f"""
+        WITH steps AS (
+            SELECT ch.dot, ch.change_type,
+                try_cast(ch.old_value AS INTEGER) AS old_n,
+                try_cast(ch.new_value AS INTEGER) AS new_n,
+                ch.first_observed_at,
+                c.name AS carrier_name,
+                coalesce(ch.st, c.st) AS st
+            FROM read_parquet('{changes}') ch
+            LEFT JOIN (SELECT DISTINCT dot, name, st FROM read_parquet('{details}')) c ON ch.dot = c.dot
+            WHERE ch.change_type IN ('power_units_changed', 'cdl_drivers_changed')
+                AND try_cast(ch.old_value AS INTEGER) IS NOT NULL
+                AND try_cast(ch.new_value AS INTEGER) IS NOT NULL
+                AND epoch(coalesce(ch.source_updated_at, ch.first_observed_at)) >= (
+                    SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - 180 * 86400
+                    FROM read_parquet('{changes}')
+                )
+        ),
+        latest AS (
+            SELECT *, row_number() OVER (
+                PARTITION BY dot, change_type
+                ORDER BY first_observed_at DESC NULLS LAST
+            ) AS rn
+            FROM steps
+            WHERE new_n > old_n
+        )
+        SELECT dot, change_type, old_n, new_n, new_n - old_n AS delta,
+            CAST(first_observed_at AS VARCHAR) AS first_observed_at, carrier_name, st
+        FROM latest
+        WHERE rn = 1
+        ORDER BY delta DESC
+    """).fetchall()
+    fleet_events = con.execute(f"""
+        SELECT count(*) FROM read_parquet('{changes}')
+        WHERE change_type IN ('power_units_changed', 'cdl_drivers_changed')
+            AND epoch(coalesce(source_updated_at, first_observed_at)) >= (
+                SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - 180 * 86400
+                FROM read_parquet('{changes}')
+            )
+    """).fetchone()[0]
+    trucks, cdl = [], []
+    for dot, change_type, old_n, new_n, delta, observed, name, st in rows:
+        item = {
+            "dot": int(dot),
+            "name": str(name or "(Carrier name unavailable)"),
+            "st": str(st) if st else None,
+            "change_type": str(change_type),
+            "old_n": int(old_n),
+            "new_n": int(new_n),
+            "delta": int(delta),
+            "observed_at": str(observed) if observed is not None else None,
+        }
+        if change_type == "power_units_changed" and len(trucks) < BOARD_SIZE:
+            trucks.append(item)
+        if change_type == "cdl_drivers_changed" and len(cdl) < BOARD_SIZE:
+            cdl.append(item)
+    return {"trucks": trucks, "cdl": cdl, "fleetEvents": int(fleet_events or 0)}
+
+
+def _level_months(con, history: str) -> list:
+    rows = con.execute(f"""
+        SELECT (date / 100)::INTEGER AS month,
+            CAST(lvl AS VARCHAR) AS lvl,
+            count(*)::INTEGER AS n
+        FROM read_parquet('{history}')
+        WHERE date IS NOT NULL AND date > 0
+        GROUP BY 1, 2
+        ORDER BY 1, 2
+    """).fetchall()
+    return [
+        {"month": int(month), "lvl": str(lvl or "").strip(), "n": int(n)}
+        for month, lvl, n in rows
+        if month and int(month) >= 190001 and int(n) > 0
+    ]
+
+
+def _board_row(rank: int, dot: int, name, city, st, value, label: str, tied: int | None = None, last_insp=None, driver_run=None) -> dict:
     location = ", ".join(part for part in [str(city or "").strip(), str(st or "").strip()] if part)
     subtext = f"USDOT {dot}" + (f" · {location}" if location else "")
+    insp = _insp_label(last_insp)
+    if insp:
+        subtext += f" · last inspection {insp}"
+    if driver_run is not None and int(driver_run) > 0:
+        subtext += f" · driver run {int(driver_run):,}"
     if tied and tied > 1:
         subtext += f" · {tied:,} share this {label}"
     return {
@@ -175,9 +619,13 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         CREATE OR REPLACE TEMP TABLE details_canonical AS
         SELECT dot, name, city, st FROM (
             SELECT dot, name, city, st,
-                row_number() OVER (PARTITION BY dot ORDER BY mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC) AS rn
+                row_number() OVER (
+                    PARTITION BY dot
+                    ORDER BY CASE status WHEN 'A' THEN 0 WHEN 'P' THEN 1 ELSE 2 END,
+                        mcs150_date DESC NULLS LAST, add_date DESC NULLS LAST, name ASC
+                ) AS rn
             FROM read_parquet('{details}')
-            WHERE status = 'A'
+            WHERE status IN ('A', 'P')
         ) WHERE rn = 1
     """)
 
@@ -278,22 +726,9 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
     """).fetchall()
     file_points_top = [{"dot": int(r[0]), "points": float(r[1]), "place": int(r[2]), "tied": int(r[3])} for r in top_rows]
 
-    avg_board_rows = con.execute(f"""
-        WITH heads AS (
-            SELECT fp_avg, min(dot) AS dot, count(*) AS tied
-            FROM fp WHERE fp_avg IS NOT NULL
-            GROUP BY fp_avg
-            ORDER BY fp_avg DESC
-            LIMIT {BOARD_SIZE}
-        )
-        SELECT h.dot, h.fp_avg, c.name, c.city, c.st, h.tied,
-               dense_rank() OVER (ORDER BY h.fp_avg DESC) AS rk
-        FROM heads h LEFT JOIN details_canonical c ON c.dot = h.dot
-        ORDER BY h.fp_avg DESC
-    """).fetchall()
-    file_points_board = [
-        _board_row(int(r[6]), r[0], r[2], r[3], r[4], float(r[1]), "AVG", tied=int(r[5])) for r in avg_board_rows
-    ]
+    # The AVG board is named after the run table exists, so the driver-clear
+    # run can break a tie. file_points_top above stays ordered by USDOT: that
+    # list is the shared place, not the name on the card.
 
     # ---- roadside category stops, per DOT ----------------------------------
     if present["roadside"]:
@@ -407,22 +842,76 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         """)
         for kind, column in [("clean", "run_clean"), ("violation", "run_violation"), ("vclear", "run_vclear"), ("dclear", "run_dclear")]:
             rows = con.execute(f"""
-                WITH heads AS (
-                    SELECT {column} AS value, min(dot) AS dot, count(*) AS tied
-                    FROM runs WHERE {column} IS NOT NULL
-                    GROUP BY {column}
-                    ORDER BY {column} DESC
-                    LIMIT {BOARD_SIZE}
+                WITH scored AS (
+                    SELECT r.dot, r.{column} AS value, c.name, c.city, c.st, s.last_insp_date, r.run_dclear
+                    FROM runs r
+                    LEFT JOIN details_canonical c ON c.dot = r.dot
+                    LEFT JOIN (
+                        SELECT dot_number AS dot, max(last_insp_date) AS last_insp_date
+                        FROM read_parquet('{safety}')
+                        GROUP BY 1
+                    ) s ON s.dot = r.dot
+                    WHERE r.{column} IS NOT NULL
+                ), heads AS (
+                    SELECT value, dot, name, city, st, tied, last_insp_date, run_dclear FROM (
+                        SELECT value, dot, name, city, st, last_insp_date, run_dclear,
+                            count(*) OVER (PARTITION BY value) AS tied,
+                            row_number() OVER (
+                                PARTITION BY value
+                                ORDER BY {_standout_order('name', 'last_insp_date', 'run_dclear', 'dot')}
+                            ) AS rn
+                        FROM scored
+                    ) WHERE rn = 1
                 )
-                SELECT h.dot, h.value, c.name, c.city, c.st, h.tied,
-                       dense_rank() OVER (ORDER BY h.value DESC) AS rk
-                FROM heads h LEFT JOIN details_canonical c ON c.dot = h.dot
-                ORDER BY h.value DESC
+                SELECT dot, value, name, city, st, tied,
+                       dense_rank() OVER (ORDER BY value DESC) AS rk,
+                       last_insp_date, run_dclear
+                FROM heads
+                ORDER BY value DESC
+                LIMIT {BOARD_SIZE}
             """).fetchall()
-            run_boards[kind] = [_board_row(int(r[6]), r[0], r[2], r[3], r[4], int(r[1]), RUN_LABEL[kind], tied=int(r[5])) for r in rows]
+            run_boards[kind] = [
+                _board_row(int(r[6]), r[0], r[2], r[3], r[4], int(r[1]), RUN_LABEL[kind], tied=int(r[5]), last_insp=r[7], driver_run=r[8])
+                for r in rows
+            ]
             run_carriers[kind] = con.execute(f"SELECT count(*) FROM runs WHERE {column} IS NOT NULL").fetchone()[0]
     else:
         con.execute("CREATE OR REPLACE TEMP TABLE runs (dot UINTEGER, run_clean UINTEGER, run_violation UINTEGER, run_vclear UINTEGER, run_dclear UINTEGER)")
+
+    avg_board_rows = con.execute(f"""
+        WITH scored AS (
+            SELECT f.dot, f.fp_avg, c.name, c.city, c.st, s.last_insp_date, r.run_dclear
+            FROM fp f
+            LEFT JOIN details_canonical c ON c.dot = f.dot
+            LEFT JOIN (
+                SELECT dot_number AS dot, max(last_insp_date) AS last_insp_date
+                FROM read_parquet('{safety}')
+                GROUP BY 1
+            ) s ON s.dot = f.dot
+            LEFT JOIN runs r ON r.dot = f.dot
+            WHERE f.fp_avg IS NOT NULL
+        ), heads AS (
+            SELECT fp_avg, dot, name, city, st, tied, last_insp_date, run_dclear FROM (
+                SELECT fp_avg, dot, name, city, st, last_insp_date, run_dclear,
+                    count(*) OVER (PARTITION BY fp_avg) AS tied,
+                    row_number() OVER (
+                        PARTITION BY fp_avg
+                        ORDER BY {_standout_order('name', 'last_insp_date', 'run_dclear', 'dot')}
+                    ) AS rn
+                FROM scored
+            ) WHERE rn = 1
+        )
+        SELECT dot, fp_avg, name, city, st, tied,
+               dense_rank() OVER (ORDER BY fp_avg DESC) AS rk,
+               last_insp_date, run_dclear
+        FROM heads
+        ORDER BY fp_avg DESC
+        LIMIT {BOARD_SIZE}
+    """).fetchall()
+    file_points_board = [
+        _board_row(int(r[6]), r[0], r[2], r[3], r[4], float(r[1]), "AVG", tied=int(r[5]), last_insp=r[7], driver_run=r[8])
+        for r in avg_board_rows
+    ]
 
     # ---- one row per DOT ----------------------------------------------------
     temporary = out_parquet + ".part"
@@ -450,6 +939,39 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         raise RuntimeError("carrier_signals came out empty; refusing to publish an empty artifact")
     os.replace(temporary, out_parquet)
 
+    history_source = _sql_string(_source(export_dir, "inspections_history.parquet")) if present["history"] else None
+    census = _census_pulse(con, details, safety, history_source)
+    vehicles = None
+    if present["roadside"]:
+        try:
+            from ingest.vehicle_pulse import compute as vehicle_pulse
+        except ImportError:
+            from vehicle_pulse import compute as vehicle_pulse
+        trailer_source = _source(export_dir, "trailer_seen.parquet")
+        vehicles = vehicle_pulse(
+            con,
+            _source(export_dir, "roadside_units.parquet"),
+            _source(export_dir, "carriers_details.parquet"),
+            trailer_source if _readable(con, trailer_source) else None,
+        )
+
+    gap_boards = None
+    pool_json = _read_json(_source(export_dir, "category_pool.json"))
+    signals_path = _sql_string(out_parquet)
+    if pool_json and os.path.isfile(out_parquet):
+        gap_boards = _gap_boards(con, details, safety, signals_path, pool_json, pool.get("crashRate"))
+    shippers = None
+    shipper_source = _source(export_dir, "carrier_shippers.parquet")
+    if _readable(con, shipper_source):
+        shippers = _shipper_board(con, _sql_string(shipper_source))
+    fleet_steps = None
+    changes_source = _source(export_dir, "changes.parquet")
+    if _readable(con, changes_source):
+        fleet_steps = _fleet_steps(con, _sql_string(changes_source), details)
+    level_months = None
+    if history_source:
+        level_months = _level_months(con, history_source)
+
     payload = {
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -470,6 +992,12 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         },
         "runs": {"order": run_order_keys, "boards": run_boards, "carriers": run_carriers},
         "vin": vin_window,
+        "census": census,
+        "vehicles": vehicles,
+        "gaps": gap_boards,
+        "shippers": shippers,
+        "fleet_steps": fleet_steps,
+        "level_months": level_months,
     }
     json_tmp = out_json + ".part"
     with open(json_tmp, "w", encoding="utf-8") as handle:

@@ -53,7 +53,8 @@ The seven required browser Parquets are:
 
 Companion files are published when the harvest wrote them. They are not in the seven range probes and they are not in the offline download. A browser range-reads one USDOT:
 
-- `violations.parquet` and `violation_codes.json` from `8mt8-2mdr`
+- `violations.parquet`, `violation_codes.json`, and `violation_code_tops.json` from `8mt8-2mdr` (experimental monthly SMS input)
+- `inspection_violations.parquet` from `876r-jsdb`, joined to the inspection file on `inspection_id`
 - `authority_history.parquet` from `9mw4-x3tu`
 - `roadside_units.parquet` from the roadside CSV already on disk. `fetch_publish.sh` builds it when the parquet is missing or older than that CSV, including on a run whose census sources did not change
 - `insurance_filings.parquet` from the insurance CSV
@@ -138,13 +139,16 @@ workflows). Values below describe the reported target, not installed settings.
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Account ID owning this R2 bucket |
 | Secret | `CLOUDFLARE_R2_ACCESS_KEY_ID` | Dedicated bucket-scoped R2 S3 access key ID |
 | Secret | `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | Matching dedicated R2 S3 secret access key |
-| Optional secret | `FMCSA_WEBKEY` | FMCSA QCMobile key for live parity audit |
+| Optional secret | `FMCSA_WEBKEY` | FMCSA QCMobile key for the async live check after harvest |
+| Optional secret | `FMCSA_WEBKEY_2` … / `FMCSA_WEBKEYS` | Extra QCMobile keys. The check rotates them and drops a key after HTTP 429. |
 
 The workflows map the dedicated R2 secrets to AWS SDK/CLI environment names and
 use `https://<account-id>.r2.cloudflarestorage.com` with region `auto`. Do not
 substitute unrelated AWS credentials. Public bucket URLs are not S3 endpoints.
 Without `FMCSA_WEBKEY`, audit exit code 2 is explicitly reported as **live parity
 unverified** while offline invariants may pass; it is not a live parity success.
+The harvest audit does not call QCMobile. After `DONE`, `fmcsa-census-qcmobile.service`
+runs the paced live check and writes `data/export/qcmobile-daily.json`.
 The CI key is separate from a user's browser-local QCMobile key and must never
 be embedded in public Nuxt config or the static app.
 

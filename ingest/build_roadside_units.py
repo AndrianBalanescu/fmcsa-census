@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Roadside unit rows from the CSV already on disk.
 
-The VIN index keeps a search key. This file keeps the make, the second unit,
-and the out-of-service counts on that stop. insp_date on rbkj-cgst is DD-MON-YY.
+The VIN index keeps a search key. This file keeps the make, the recorded unit
+type, the second unit, and the out-of-service counts on that stop. insp_date on rbkj-cgst is DD-MON-YY.
 ymd is YYYYMMDD so a browser can range-read one USDOT inside a window.
 """
 import argparse
@@ -54,6 +54,7 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
             SELECT
                 try_cast(nullif(trim(dot_number), '') AS UINTEGER) dot,
                 nullif(trim(unit_make), '') unit_make,
+                nullif(trim(unit_type_desc), '') unit_type_desc,
                 nullif(trim(vin), '') vin,
                 nullif(trim(unit_license), '') unit_license,
                 nullif(trim(unit_license_state), '') unit_license_state,
@@ -62,6 +63,7 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
                 nullif(trim(insp_date), '') insp_date,
                 {ymd} ymd,
                 nullif(trim(unit_make2), '') unit_make2,
+                nullif(trim(unit_type_desc2), '') unit_type_desc2,
                 nullif(trim(vin2), '') vin2,
                 try_cast(nullif(trim(vehicle_oos_total), '') AS INTEGER) vehicle_oos_total,
                 try_cast(nullif(trim(driver_oos_total), '') AS INTEGER) driver_oos_total,
@@ -79,8 +81,8 @@ def build(csv_path: str, out_parquet: str, con=None) -> None:
             -- the four leading keys, rows that tie on them were ordered by the parallel
             -- plan, and the same CSV produced a different file on every run.
             ORDER BY dot, ymd DESC, report_number, vin,
-                     unit_make, unit_license, unit_license_state, report_state, insp_date,
-                     unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol,
+                     unit_make, unit_type_desc, unit_license, unit_license_state, report_state, insp_date,
+                     unit_make2, unit_type_desc2, vin2, vehicle_oos_total, driver_oos_total, basic_viol,
                      unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol,
                      vh_maint_viol, hm_viol
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19, ROW_GROUP_SIZE 32768)""")

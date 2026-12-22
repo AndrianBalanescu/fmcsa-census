@@ -14,14 +14,18 @@
  *   external federal link.
  */
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { categoryCells } from '~/composables/useCategoryGaps'
+import type { SnapshotOosMarket } from '~/composables/useDuckDB'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { googleImagesSearchUrl } from '~/utils/googleLinks'
 import InspectionPulse from '~/components/InspectionPulse.vue'
+import ViolationGroupsModal from '~/components/ViolationGroupsModal.vue'
 import EntityChip from '~/components/EntityChip.vue'
 import CarrierDashboard from '~/components/CarrierDashboard.vue'
 import CarrierOosBadge from '~/components/CarrierOosBadge.vue'
 import LastInspPill from '~/components/LastInspPill.vue'
 import { getCarrierShippers, searchCarrierShippers, getCarrierChanges, lookupCarrierNames, getSharedEquipment, getHistoryMix, getOosRatePlaces, getTopShipperShare, type CarrierShipperRecord, type CarrierChange, type SharedEquipmentHit, type HistoryMix, type OosRatePlace, type ShipperShare } from '~/composables/useDuckDB'
+import { filingStepMatchesCurrent } from '~/composables/useCarrierChanges'
 import { fetchTopCitedSection, type CitedSection } from '~/composables/useCarrierViolations'
 import SideListDrawer from '~/components/lab/SideListDrawer.vue'
 import {
@@ -40,7 +44,15 @@ const props = withDefaults(defineProps<{
   inspections?: InspectionRecord[]
   inspectionsLoading?: boolean
   inspectionsError?: string | null
+  inspectionTotal?: number
+  inspectionPage?: number
+  inspectionPageSize?: number
+  inspectionQuery?: string
+  inspectionFilters?: { oosOnly?: boolean; violationsOnly?: boolean; level?: number | null; state?: string }
+  inspectionStates?: string[]
+  inspectionStatesError?: string
   carrier: CarrierSearchResult
+  market?: SnapshotOosMarket | null
   fleet: CarrierFleetDNA | null
   fleetLoading: boolean
   fleetError: string | null
@@ -61,6 +73,13 @@ const props = withDefaults(defineProps<{
   inspections: () => [],
   inspectionsLoading: false,
   inspectionsError: null,
+  inspectionTotal: 0,
+  inspectionPage: 1,
+  inspectionPageSize: 25,
+  inspectionQuery: '',
+  inspectionFilters: () => ({}),
+  inspectionStates: () => [],
+  inspectionStatesError: '',
   fleetLoaded: false,
   focusQuery: '',
   cleanStreak: null,
@@ -68,6 +87,8 @@ const props = withDefaults(defineProps<{
   panel: false,
   jump: null
 })
+
+const gaps = computed(() => categoryCells(props.carrier, props.market))
 
 const eventsBlock = ref<HTMLElement | null>(null)
 const jumpYmd = computed(() => {
@@ -85,6 +106,9 @@ const emit = defineEmits<{
   (e: 'open-shipper', name: string): void
   (e: 'load-fleet'): void
   (e: 'select-window', range: { start: number; end: number } | null): void
+  (e: 'docket-page', page: number): void
+  (e: 'docket-query', query: string): void
+  (e: 'docket-filters', filters: { oosOnly?: boolean; violationsOnly?: boolean; level?: number | null; state?: string }): void
 }>()
 
 const headline = computed(() => carrierHeadline(props.carrier.name, props.carrier.dba, 64))
@@ -93,6 +117,7 @@ const headline = computed(() => carrierHeadline(props.carrier.name, props.carrie
 /* Local detail controls (all real, all local state)                    */
 /* ------------------------------------------------------------------ */
 const filingDiffs = ref<CarrierChange[]>([])
+const filingSteps = computed(() => filingDiffs.value.slice(0, 10))
 const pulseWindow = ref<{ start: number; end: number } | null>(null)
 function onPulseWindow(range: { start: number; end: number } | null) {
   pulseWindow.value = range
@@ -100,11 +125,13 @@ function onPulseWindow(range: { start: number; end: number } | null) {
 }
 
 function diffRow(changeType: string): CarrierChange | null {
-  return filingDiffs.value.find(row => row.change_type === changeType) ?? null
+  const row = filingDiffs.value.find(item => item.change_type === changeType) ?? null
+  if (!row || !filingStepMatchesCurrent(row, props.carrier)) return null
+  return row
 }
 
 function gitClass(row: CarrierChange | null): string {
-  if (!row || row.category !== 'fleet') return ''
+  if (!row || row.category !== 'fleet' || row.change_type === 'mcs150_mileage_year_changed') return ''
   const step = filingStep(row)
   if (step.startsWith('+')) return 'up'
   if (step.startsWith('-')) return 'down'
@@ -113,23 +140,26 @@ function gitClass(row: CarrierChange | null): string {
 
 function gitText(row: CarrierChange | null): string {
   if (!row) return ''
-  if (row.category === 'fleet') return filingStep(row)
+  if (row.category === 'fleet' && row.change_type !== 'mcs150_mileage_year_changed') return filingStep(row)
   return `${filingWas(row.old_value)}→${filingWas(row.new_value)}`
 }
 
 function gitTip(row: CarrierChange | null): string {
   if (!row) return ''
-  return `${row.title}: ${filingWas(row.old_value)} → ${filingWas(row.new_value)}. Observed ${filingObserved(row.first_observed_at)}. One census snapshot step, retained 30 days.`
+  return `${row.title}: ${filingWas(row.old_value)} → ${filingWas(row.new_value)}. Observed ${filingObserved(row.first_observed_at)}. One census snapshot step.`
 }
 
 function filingStep(row: CarrierChange): string {
-  if (row.category !== 'fleet') return '—'
+  if (row.category !== 'fleet' || row.change_type === 'mcs150_mileage_year_changed') {
+    return `${filingWas(row.old_value)}→${filingWas(row.new_value)}`
+  }
   const oldN = Number(row.old_value)
   const newN = Number(row.new_value)
-  if (!Number.isFinite(oldN) || !Number.isFinite(newN)) return '—'
+  if (!Number.isFinite(oldN) || !Number.isFinite(newN)) return `${filingWas(row.old_value)}→${filingWas(row.new_value)}`
   const delta = newN - oldN
   if (delta === 0) return '0'
-  return delta > 0 ? `+${delta}` : String(delta)
+  const grouped = Math.abs(delta).toLocaleString('en-US')
+  return delta > 0 ? `+${grouped}` : `-${grouped}`
 }
 
 function filingDate(raw: string): string | null {
@@ -154,7 +184,7 @@ function filingObserved(value: string | null): string {
 
 async function loadFilingDiffs(dot: number) {
   try {
-    const rows = await getCarrierChanges({ dot, windowDays: null, limit: 12 })
+    const rows = await getCarrierChanges({ dot, windowDays: null, limit: 500 })
     if (props.carrier.dot !== dot) return
     filingDiffs.value = rows
   } catch {
@@ -165,6 +195,7 @@ async function loadFilingDiffs(dot: number) {
 const rawJsonOpen = ref(false)
 const LIST_PREVIEW = 5
 const listDrawer = ref<'shippers' | 'models' | 'shared' | null>(null)
+const groupsOpen = ref(false)
 const shipperQuery = ref('')
 const shipperHits = ref<CarrierShipperRecord[] | null>(null)
 const shipperSearchError = ref<string | null>(null)
@@ -430,7 +461,7 @@ const CENSUS_JSON_URL = computed(() =>
           <span
             v-if="isCarrierRole"
             class="scr-role scr-role--carrier"
-            title="Common or contract authority is Active on the authority filing. This is not an operating verdict."
+            title="Common or contract authority is Active on the authority filing."
           >Carrier</span>
           <span
             v-if="isBrokerRole"
@@ -458,12 +489,12 @@ const CENSUS_JSON_URL = computed(() =>
         <span v-if="cleanStreak !== null && cleanStreak >= 2" class="scr-name-facts">
           <span
             class="scr-clean"
-            :title="`${cleanStreak} consecutive inspections from the newest row in the history file have violation total 0 and OOS totals 0. A blank count stops the run. This is not a safety rating.`"
+            :title="`${cleanStreak} consecutive inspections from the newest row in the history file have violation total 0 and OOS totals 0. A blank count stops the run.`"
           >{{ cleanStreak }} clean in a row</span>
         </span>
         <div class="scr-names">
-          <h2 class="scr-name" :title="headline.title">{{ headline.primary }}</h2>
-          <small v-if="headline.showLegal" class="scr-legal" :title="`Legal name on the census filing: ${headline.legal}`">{{ headline.legal }}</small>
+          <h2 class="scr-name" :title="headline.title">{{ headline.primary }}<span v-if="diffRow(headline.showLegal ? 'dba_changed' : 'name_changed')" class="scr-git" :title="gitTip(diffRow(headline.showLegal ? 'dba_changed' : 'name_changed'))">{{ gitText(diffRow(headline.showLegal ? 'dba_changed' : 'name_changed')) }}</span></h2>
+          <small v-if="headline.showLegal" class="scr-legal" :title="`Legal name on the census filing: ${headline.legal}`">{{ headline.legal }}<span v-if="diffRow('name_changed')" class="scr-git" :title="gitTip(diffRow('name_changed'))">{{ gitText(diffRow('name_changed')) }}</span></small>
         </div>
         <CarrierOosBadge :date="carrier.oos_date" :reason="carrier.oos_reason" :vintage="vintage" :oos-load-failed="oosLoadFailed" />
       </div>
@@ -483,6 +514,18 @@ const CENSUS_JSON_URL = computed(() =>
 
     <!-- ============ SEMANTIC BODY: company column + horizontal inspection regions ============ -->
     <div class="scr-body" :class="{ 'scr-body--trio': !showCompanyBand }">
+      <table v-if="headless && filingSteps.length" class="scr-diffs" aria-label="Latest filing changes">
+        <caption>Filing changes · latest 10</caption>
+        <tbody>
+          <tr v-for="row in filingSteps" :key="row.change_id" :title="`${row.description} Observed ${filingObserved(row.first_observed_at)}.`">
+            <th>{{ row.title.replace(/ changed$/, '') }}</th>
+            <td class="was">{{ filingWas(row.old_value) }}</td>
+            <td class="now">{{ filingWas(row.new_value) }}</td>
+            <td class="step" :class="{ up: filingStep(row).startsWith('+'), down: filingStep(row).startsWith('-') }">{{ filingStep(row) }}</td>
+            <td class="when">{{ filingObserved(row.first_observed_at) }}</td>
+          </tr>
+        </tbody>
+      </table>
       <!-- ------------------------------------------------ -->
       <!-- REGION 1 — COMPANY (contact still on the row; filing opens from the row tools) -->
       <!-- ------------------------------------------------ -->
@@ -490,12 +533,16 @@ const CENSUS_JSON_URL = computed(() =>
         <div v-if="!headless && (carrier.street || carrier.city)" class="scr-address-line">
           <span class="scr-pair">
             <EntityChip kind="address" :navigate="false" :value="fullAddress" tooltip="Physical address on the census filing" />
+            <span v-if="diffRow('street_changed')" class="scr-git" :title="gitTip(diffRow('street_changed'))">{{ gitText(diffRow('street_changed')) }}</span>
+            <span v-if="diffRow('city_changed')" class="scr-git" :title="gitTip(diffRow('city_changed'))">{{ gitText(diffRow('city_changed')) }}</span>
+            <span v-if="diffRow('st_changed')" class="scr-git" :title="gitTip(diffRow('st_changed'))">{{ gitText(diffRow('st_changed')) }}</span>
+            <span v-if="diffRow('zip_changed')" class="scr-git" :title="gitTip(diffRow('zip_changed'))">{{ gitText(diffRow('zip_changed')) }}</span>
             <button
               v-if="sharedCount(carrier.address_carrier_count, carrier.insight_address_key)"
               type="button"
               class="scr-share"
               :aria-label="`${carrier.address_carrier_count} carriers at this address`"
-              :title="`${carrier.address_carrier_count} carriers list this address. A shared address is not affiliation.`"
+              :title="`${carrier.address_carrier_count} carriers list this address on the census filing.`"
               @click.stop="emit('open-group', { type: 'address', key: carrier.insight_address_key! })"
             >{{ matchLabel(carrier.address_carrier_count) }}<template v-if="showInactiveFilings && carrier.address_inactive_count != null"> · {{ carrier.address_inactive_count }} inactive</template></button>
           </span>
@@ -505,12 +552,13 @@ const CENSUS_JSON_URL = computed(() =>
         <div v-if="!headless || filingDiffs.length || showSecondOfficer" class="scr-contact-line">
           <span v-if="!headless && carrier.phone" class="scr-pair">
             <EntityChip kind="phone" :navigate="false" :value="carrier.phone" tooltip="Phone on the census filing" />
+            <span v-if="diffRow('phone_changed')" class="scr-git" :title="gitTip(diffRow('phone_changed'))">{{ gitText(diffRow('phone_changed')) }}</span>
             <button
               v-if="sharedCount(carrier.phone_carrier_count, carrier.insight_phone_key)"
               type="button"
               class="scr-share"
               :aria-label="`${carrier.phone_carrier_count} carriers at this phone`"
-              :title="`${carrier.phone_carrier_count} carriers list this phone. A shared phone is not affiliation.`"
+              :title="`${carrier.phone_carrier_count} carriers list this phone on the census filing.`"
               @click.stop="emit('open-group', { type: 'phone', key: carrier.insight_phone_key! })"
             >{{ matchLabel(carrier.phone_carrier_count) }}<template v-if="showInactiveFilings && carrier.phone_inactive_count != null"> · {{ carrier.phone_inactive_count }} inactive</template></button>
           </span>
@@ -521,12 +569,13 @@ const CENSUS_JSON_URL = computed(() =>
           ><Phone class="w-3 h-3" /><span>NOT ON FILE</span></span>
           <span v-if="!headless && carrier.email" class="scr-pair">
             <EntityChip kind="email" :navigate="false" :value="carrier.email" tooltip="Email on the census filing" />
+            <span v-if="diffRow('email_changed')" class="scr-git" :title="gitTip(diffRow('email_changed'))">{{ gitText(diffRow('email_changed')) }}</span>
             <button
               v-if="sharedCount(carrier.email_carrier_count, carrier.insight_email_key)"
               type="button"
               class="scr-share"
               :aria-label="`${carrier.email_carrier_count} carriers at this email`"
-              :title="`${carrier.email_carrier_count} carriers list this email. A shared email is not affiliation.`"
+              :title="`${carrier.email_carrier_count} carriers list this email on the census filing.`"
               @click.stop="emit('open-group', { type: 'email', key: carrier.insight_email_key! })"
             >{{ matchLabel(carrier.email_carrier_count) }}<template v-if="showInactiveFilings && carrier.email_inactive_count != null"> · {{ carrier.email_inactive_count }} inactive</template></button>
           </span>
@@ -538,17 +587,19 @@ const CENSUS_JSON_URL = computed(() =>
           <span v-if="(!headless || showSecondOfficer) && carrier.officer_1" class="scr-officer" :title="`${PROVENANCE.contact} — company officers on filing`">
             <User class="w-3.5 h-3.5" />
             <span class="scr-officer-name">{{ carrier.officer_1 }}</span>
+            <span v-if="diffRow('officer_1_changed')" class="scr-git" :title="gitTip(diffRow('officer_1_changed'))">{{ gitText(diffRow('officer_1_changed')) }}</span>
             <span v-if="carrier.officer_2" class="scr-officer2">{{ carrier.officer_2 }}</span>
+            <span v-if="diffRow('officer_2_changed')" class="scr-git" :title="gitTip(diffRow('officer_2_changed'))">{{ gitText(diffRow('officer_2_changed')) }}</span>
           </span>
           <span
             v-else-if="!headless"
             class="scr-officer scr-absent"
             :title="`${PROVENANCE.contact} — no company officers listed on this filing`"
           ><User class="w-3.5 h-3.5" /><span>OFFICERS NOT ON FILE</span></span>
-          <table v-if="filingDiffs.length" class="scr-diffs" aria-label="Filing changes in the retained window">
-            <caption>Filing changes · last 30 days on file</caption>
+          <table v-if="filingSteps.length" class="scr-diffs" aria-label="Latest filing changes">
+            <caption>Filing changes · latest 10</caption>
             <tbody>
-              <tr v-for="row in filingDiffs" :key="row.change_id" :title="`${row.description} Observed ${filingObserved(row.first_observed_at)}.`">
+              <tr v-for="row in filingSteps" :key="row.change_id" :title="`${row.description} Observed ${filingObserved(row.first_observed_at)}.`">
                 <th>{{ row.title.replace(/ changed$/, '') }}</th>
                 <td class="was">{{ filingWas(row.old_value) }}</td>
                 <td class="now">{{ filingWas(row.new_value) }}</td>
@@ -590,12 +641,16 @@ const CENSUS_JSON_URL = computed(() =>
             </span>
             <span class="scr-subcount" :title="`${PROVENANCE.census} — bus_units on filing`">
               Bus units <b class="scr-mono">{{ carrier.bus_units ?? 'NOT ON FILE' }}</b>
+              <span v-if="diffRow('bus_units_changed')" class="scr-git" :class="gitClass(diffRow('bus_units_changed'))" :title="gitTip(diffRow('bus_units_changed'))">{{ gitText(diffRow('bus_units_changed')) }}</span>
             </span>
             <span v-if="vehiclePerUnit != null" class="scr-subcount" title="Vehicle inspections in the 24-month safety file divided by power units on the MCS-150 filing. It is not a utilization measure.">
               Per filed unit <b class="scr-mono">{{ vehiclePerUnit }}</b>
             </span>
             <span class="scr-subcount" title="FMCSA census mcs150_mileage for mcs150_mileage_year. The current census row stores this pair. The year can be older than the MCS-150 date. It is not an odometer.">
-              Reported miles <b class="scr-mono">{{ formatCount(carrier.mcs150_mileage, 'NOT ON FILE') }}</b><template v-if="carrier.mcs150_mileage != null && carrier.mcs150_mileage_year"> · {{ carrier.mcs150_mileage_year }}</template>
+              Reported miles <b class="scr-mono">{{ formatCount(carrier.mcs150_mileage, 'NOT ON FILE') }}</b>
+              <span v-if="diffRow('mcs150_mileage_changed')" class="scr-git" :class="gitClass(diffRow('mcs150_mileage_changed'))" :title="gitTip(diffRow('mcs150_mileage_changed'))">{{ gitText(diffRow('mcs150_mileage_changed')) }}</span>
+              <template v-if="carrier.mcs150_mileage != null && carrier.mcs150_mileage_year"> · {{ carrier.mcs150_mileage_year }}</template>
+              <span v-if="diffRow('mcs150_mileage_year_changed')" class="scr-git" :title="gitTip(diffRow('mcs150_mileage_year_changed'))">{{ gitText(diffRow('mcs150_mileage_year_changed')) }}</span>
             </span>
             <span class="scr-subcount" title="Census add_date. Day this USDOT was added to the census. Not an authority grant and not continuous active authority.">
               Registered <b class="scr-mono">{{ formatDate(carrier.add_date) }}</b><template v-if="censusTenure(carrier.add_date)"> · {{ censusTenure(carrier.add_date) }}</template>
@@ -632,7 +687,7 @@ const CENSUS_JSON_URL = computed(() =>
           <div v-else class="scr-frac scr-frac--nodata">
             <span>Vehicle OOS {{ formatCount(carrier.vehicle_oos) }} — no inspection denominator on file</span>
           </div>
-          <p v-if="ratePlaces?.vehicle" class="scr-fleet-note" :title="`Place ${ratePlaces.vehicle.place} of ${ratePlaces.vehicle.carriers} filings with at least 5 vehicle inspections in this 24-month file. Place 1 is the lowest recorded vehicle out-of-service rate. This is not a safety rating.`">
+          <p v-if="ratePlaces?.vehicle" class="scr-fleet-note" :title="`Place ${ratePlaces.vehicle.place} of ${ratePlaces.vehicle.carriers} filings with at least 5 vehicle inspections in this 24-month file. Place 1 is the lowest recorded vehicle out-of-service rate.`">
             Place <b class="scr-mono">{{ ratePlaces.vehicle.place.toLocaleString('en-US') }}</b> of {{ ratePlaces.vehicle.carriers.toLocaleString('en-US') }} by recorded vehicle out-of-service rate.
           </p>
         </div>
@@ -730,6 +785,7 @@ const CENSUS_JSON_URL = computed(() =>
             </span>
             <span class="scr-subcount" :title="`${PROVENANCE.census} — intrastate_drivers on filing`">
               Intrastate <b class="scr-mono">{{ formatCount(carrier.intrastate_drivers, 'NOT ON FILE') }}</b>
+              <span v-if="diffRow('intrastate_drivers_changed')" class="scr-git" :class="gitClass(diffRow('intrastate_drivers_changed'))" :title="gitTip(diffRow('intrastate_drivers_changed'))">{{ gitText(diffRow('intrastate_drivers_changed')) }}</span>
             </span>
           </div>
         </header>
@@ -757,7 +813,7 @@ const CENSUS_JSON_URL = computed(() =>
           <div v-else class="scr-frac scr-frac--nodata">
             <span>Driver OOS {{ formatCount(carrier.driver_oos) }} — no inspection denominator on file</span>
           </div>
-          <p v-if="ratePlaces?.driver" class="scr-fleet-note" :title="`Place ${ratePlaces.driver.place} of ${ratePlaces.driver.carriers} filings with at least 5 driver inspections in this 24-month file. Place 1 is the lowest recorded driver out-of-service rate. This is not a safety rating.`">
+          <p v-if="ratePlaces?.driver" class="scr-fleet-note" :title="`Place ${ratePlaces.driver.place} of ${ratePlaces.driver.carriers} filings with at least 5 driver inspections in this 24-month file. Place 1 is the lowest recorded driver out-of-service rate.`">
             Place <b class="scr-mono">{{ ratePlaces.driver.place.toLocaleString('en-US') }}</b> of {{ ratePlaces.driver.carriers.toLocaleString('en-US') }} by recorded driver out-of-service rate.
           </p>
         </div>
@@ -836,16 +892,40 @@ const CENSUS_JSON_URL = computed(() =>
       </section>
     </div>
 
-    <InspectionPulse :dot="carrier.dot" @select-window="onPulseWindow" />
+    <div class="scr-category-gaps" aria-label="Seven roadside category gaps versus the pool">
+      <span v-for="gap in gaps" :key="gap.n" class="scr-category-gap" :class="`scr-category-gap--${gap.tone}`" :title="gap.title">
+        <span class="scr-gap-icon" aria-hidden="true">
+          <UnsafeDrivingMark v-if="gap.n === 1" />
+          <StatGlyph v-else-if="gap.n === 2" kind="crash" />
+          <HoursOfServiceMark v-else-if="gap.n === 3" />
+          <VehicleMaintenanceMark v-else-if="gap.n === 4" />
+          <DrugsMark v-else-if="gap.n === 5" />
+          <HazmatGapMark v-else-if="gap.n === 6" />
+          <DriverFitnessMark v-else-if="gap.n === 7" />
+        </span>
+        <b>{{ gap.n }}</b><span>{{ gap.label }}</span><strong>{{ gap.text }}</strong>
+      </span>
+    </div>
+    <InspectionPulse :dot="carrier.dot" @select-window="onPulseWindow">
+      <template #lead>
+        <button
+          type="button"
+          class="scr-groups-btn"
+          title="Experimental. Opens the monthly SMS input for this USDOT. Each group belongs to one BASIC on that file. The inspection rows below read the MCMIS violation file. The seven cells above are a different count, and Crash is not a violation group."
+          @click="groupsOpen = true"
+        >SMS groups</button>
+      </template>
+    </InspectionPulse>
+    <ViolationGroupsModal :open="groupsOpen" :dot="carrier.dot" @close="groupsOpen = false" />
     <p v-if="historyMix && historyMix.rows" class="scr-fleet-note" :title="`Inspection history rows for this USDOT. F is a scale. R is the roadside. A row with another facility code is in the row count and not in those two figures.`">
       History file: <b class="scr-mono">{{ historyMix.states.toLocaleString('en-US') }}</b> states · <b class="scr-mono">{{ historyMix.scaleRows.toLocaleString('en-US') }}</b> scale · <b class="scr-mono">{{ historyMix.roadRows.toLocaleString('en-US') }}</b> roadside.
     </p>
-    <p v-if="citedSection" class="scr-fleet-note" :title="`Most-cited section text on violation file 8mt8-2mdr for this USDOT. ${citedSection.cites.toLocaleString('en-US')} citation rows. This is not the 24-month safety file and not a safety rating.`">
-      Most-cited section: {{ citedSection.section }} · <b class="scr-mono">{{ citedSection.cites.toLocaleString('en-US') }}</b> citation rows.
+    <p v-if="citedSection" class="scr-fleet-note" :title="`Experimental. Most-cited section text on the monthly SMS input 8mt8-2mdr for this USDOT. ${citedSection.cites.toLocaleString('en-US')} citation rows. Inspection rows use the MCMIS violation file. This is not the 24-month safety file.`">
+      SMS most-cited section: {{ citedSection.section }} · <b class="scr-mono">{{ citedSection.cites.toLocaleString('en-US') }}</b> citation rows.
     </p>
     <section class="scr-recent" aria-label="Inspections">
       <p v-if="inspectionsError" role="alert">{{ inspectionsError }}</p>
-      <CarrierDashboard v-else :carrier="carrier" :inspections="inspections" :insp-loading="inspectionsLoading" :focus-query="focusQuery" :focus-ymd="jump?.kind === 'inspection' ? jumpYmd : null" :focus-token="jump?.kind === 'inspection' ? jump.token : 0" :window-start="pulseWindow?.start ?? null" :window-end="pulseWindow?.end ?? null" @select-window="onPulseWindow" />
+      <CarrierDashboard v-else :carrier="carrier" :inspections="inspections" :insp-loading="inspectionsLoading" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="inspectionPageSize" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :focus-query="focusQuery" :focus-ymd="jump?.kind === 'inspection' ? jumpYmd : null" :focus-token="jump?.kind === 'inspection' ? jump.token : 0" :window-start="pulseWindow?.start ?? null" :window-end="pulseWindow?.end ?? null" @select-window="onPulseWindow" @docket-page="emit('docket-page', $event)" @docket-query="emit('docket-query', $event)" @docket-filters="emit('docket-filters', $event)" />
       <SideListDrawer
         :open="listDrawer === 'models'"
         title="Equipment on those sightings"
@@ -958,6 +1038,54 @@ const CENSUS_JSON_URL = computed(() =>
 <!-- Scoped CSS only — graphite/emerald, dense, no external dependencies      -->
 <!-- ======================================================================= -->
 <style scoped>
+.scr-groups-btn {
+  border: 1px solid #d6e2e6;
+  background: #fff;
+  color: #172b3a;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.scr-groups-btn:hover { background: #f4f8fa; }
+.scr-category-gaps {
+  grid-column: 1 / -1;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  margin: 0 0 6px;
+}
+.scr-category-gap {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 4px;
+  min-width: 0;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 10px;
+  line-height: 1.15;
+}
+.scr-gap-icon { grid-row: span 2; display: flex; align-items: center; }
+.scr-gap-icon :deep(svg),
+.scr-gap-icon :deep(.stat-glyph) { width: 13px; height: 13px; flex: none; }
+.scr-gap-icon :deep(svg.drugs-pair) { width: 18px; }
+.scr-category-gap > b { grid-row: span 2; font-size: 10px; }
+.scr-category-gap > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-category-gap > strong { font-variant-numeric: tabular-nums; }
+.scr-category-gap--clean { background: #cfe6b8; color: #14532d; }
+.scr-category-gap--marked { background: #f6e4e6; color: #9f1239; }
+.scr-category-gap--same { background: #e2e8f0; color: #334155; }
+.scr-category-gap--none { background: #f1f5f9; color: #64748b; }
+@media (max-width: 600px) {
+  .scr-category-gaps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scr-category-gap { grid-template-columns: auto auto minmax(0, 1fr); padding: 3px; gap: 1px 3px; font-size: 9px; }
+}
 .scr-row {
   --scr-bg: #f8fafc;
   --scr-border: #e2e8f0;
@@ -1464,7 +1592,7 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-contact-line :deep(.ec-copy-btn){width:26px!important;height:26px!important}
 .scr-contact-item{font-size:13.5px}
 .scr-officer{margin-top:8px}
-.scr-git{margin-left:4px;font-size:11px;font-weight:750;font-variant-numeric:tabular-nums;color:#64748b;letter-spacing:0}
+.scr-git{margin-left:2px;font-size:9px;font-weight:500;font-variant-numeric:tabular-nums;color:#64748b;letter-spacing:0;line-height:1;position:relative;top:-0.45em}
 .scr-git.up{color:#047857}
 .scr-git.down{color:#be123c}
 .scr-diffs{flex:1 0 100%;width:100%;margin-top:6px;border-collapse:collapse;font-size:11px;line-height:1.3}

@@ -138,6 +138,13 @@ export function requestVinSeen(dot: number) {
   }
 }
 
+/** Distinct 17-character unit VINs seen for this USDOT. Null until the lookup finishes. Zero is a finished empty set. */
+export function vinSeenCount(dot: number): number | null {
+  const key = String(Math.floor(Number(dot)))
+  if (!(key in byDot)) return null
+  return byDot[key] ?? 0
+}
+
 /** Distinct 17-character unit VINs seen for this USDOT. Null until the lookup finishes. */
 export function vinSeenMark(dot: number, powerUnits: number | null | undefined): VinMark | null {
   const key = String(Math.floor(Number(dot)))
@@ -159,7 +166,7 @@ export function vinSeenMark(dot: number, powerUnits: number | null | undefined):
   const detail = [
     windowTick.text ? `Roadside unit rows dated ${windowTick.text}.` : 'Roadside unit rows in the published VIN file.',
     'The index keeps the unit VIN. It has no unit type, so a trailer in that column counts and a second unit on the stop does not.',
-    'A truck with no row is absent. Not a driver count, not ownership, and not a safety rating.',
+    'A truck with no row is absent. The count is distinct VINs in the index.',
   ].join(' ')
   const compared = pct ? `${vinsLabel} distinct 17-character VINs, ${pct} of ${filedWords} filed power units` : `${vinsLabel} distinct 17-character VINs. Filed power units: ${filedWords}`
   return {
@@ -169,7 +176,7 @@ export function vinSeenMark(dot: number, powerUnits: number | null | undefined):
     vinsLabel,
     filedLabel: filedWords,
     detail,
-    title: `${compared}${when}. The index stores the unit VIN and has no unit type, so a trailer in that column counts and a second unit on the stop does not. A truck with no row is absent. Not drivers, not ownership, and not a safety rating.`
+    title: `${compared}${when}. The index stores the unit VIN and has no unit type, so a trailer in that column counts and a second unit on the stop does not. A truck with no row is absent. The count is distinct VINs in the index.`
   }
 }
 
@@ -182,6 +189,6 @@ export function trailerSeenMark(dot: number): TrailerMark | null {
   const shared = row.shared.toLocaleString('en-US')
   return {
     text,
-    title: `${text} distinct trailer VINs on roadside rows for this USDOT. ${shared} of them also appear on another USDOT. The hitch unit counts when its recorded type says trailer or chassis. There is no filed trailer count to subtract. Not ownership.`
+    title: `${text} distinct trailer VINs on roadside rows for this USDOT. ${shared} of them also appear on another USDOT. The hitch unit counts when its recorded type says trailer or chassis. There is no filed trailer count to subtract.`
   }
 }

@@ -39,7 +39,7 @@ const oosRows = computed(() => OOS_THEN.map(item => {
 
 const oosReady = computed(() => oosRows.value.some(row => row.now != null))
 
-const oosTitle = '2009–2010 file literals versus this snapshot’s pooled out-of-service rates. The strip is titled 2010 vs the snapshot year. A plus is a higher share put out of service. Hazmat is its own inspection kind, not the driver rate. Crash counts have no 2009–2010 counterpart in this strip.'
+const oosTitle = '2009–2010 file literals versus this snapshot’s pooled out-of-service rates. The strip is titled 2010 vs the snapshot year. A plus on those three lines is a higher share put out of service. Hazmat is its own inspection kind, not the driver rate. The diesel line under hazmat is the 2010 week-weighted on-highway diesel price versus the price shown, in dollars per gallon. A plus there is a higher price. It is not an out-of-service rate. Crash counts have no 2009–2010 counterpart in this strip.'
 
 function oosNow(value: number | null): string {
   return value == null || Number.isNaN(value) ? '—' : `${value.toFixed(1)}%`
@@ -49,6 +49,12 @@ function oosDelta(delta: number | null): string {
   if (delta == null) return '—'
   if (delta === 0) return '0.0'
   return `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`
+}
+
+function moneyDelta(delta: number | null): string {
+  if (delta == null) return '—'
+  if (delta === 0) return '0.000'
+  return `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(3)}`
 }
 
 interface Candle {
@@ -145,6 +151,14 @@ const regionRows = computed(() =>
 const latest = computed(() => candles.value.at(-1) ?? null)
 const shown = computed(() => hovered.value ?? latest.value)
 const price = computed(() => shown.value?.price ?? nationalAverage.value)
+
+/** Same list shape as the out-of-service rows: 2010 price, price shown, signed gap. */
+const dieselDelta = computed(() => {
+  const then = dieselThen.value
+  const now = price.value
+  if (then == null || now == null) return null
+  return round3(now - then)
+})
 
 const xTicks = computed(() => {
   const rows = candles.value
@@ -256,13 +270,18 @@ function clearTip() {
 
 <template>
   <div v-if="price != null" class="fuel-strip" @mouseleave="clearTip">
-    <aside v-if="oosReady" class="oos-then" :title="oosTitle">
+    <aside v-if="oosReady || dieselDelta != null" class="oos-then" :title="oosTitle">
       <span class="oos-title">2010 vs {{ snapshotYear ?? 'snapshot' }}</span>
       <ul>
-        <li v-for="row in oosRows" :key="row.key">
+        <li v-for="row in oosReady ? oosRows : []" :key="row.key">
           <em>{{ row.label }}</em>
           <b>{{ row.then }}% → {{ oosNow(row.now) }}</b>
           <small :class="{ up: row.delta != null && row.delta > 0, down: row.delta != null && row.delta < 0 }">{{ oosDelta(row.delta) }}</small>
+        </li>
+        <li v-if="dieselThen != null && price != null" :title="dieselThenTitle">
+          <em>Diesel</em>
+          <b>{{ money(dieselThen) }} → {{ money(price) }}</b>
+          <small :class="{ up: dieselDelta != null && dieselDelta > 0, down: dieselDelta != null && dieselDelta < 0 }">{{ moneyDelta(dieselDelta) }}</small>
         </li>
       </ul>
     </aside>
@@ -271,12 +290,6 @@ function clearTip() {
       <b>{{ money(price) }}</b>
       <small>/gal</small>
       <em v-if="shown">{{ shown.label }}</em>
-      <small
-        v-if="dieselThen != null && price != null"
-        class="fuel-then"
-        :class="{ up: price > dieselThen, down: price < dieselThen }"
-        :title="dieselThenTitle"
-      >2010 {{ money(dieselThen) }} → {{ money(price) }}</small>
     </NuxtLink>
 
     <div v-if="regionRows.length" class="fuel-regions" aria-label="EIA diesel regions">
@@ -389,9 +402,6 @@ function clearTip() {
 .fuel-now span :deep(.fuel-glyph) { width: 22px; height: 22px; }
 .fuel-now b { font-size: 22px; font-weight: 720; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .fuel-now small, .fuel-now em { font-style: normal; font-size: 11px; color: var(--omc-muted, #526777); font-variant-numeric: tabular-nums; }
-.fuel-then { display: block; margin-top: 3px; font-weight: 720; }
-.fuel-then.up { color: #c47b32; }
-.fuel-then.down { color: #008938; }
 .fuel-field {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);

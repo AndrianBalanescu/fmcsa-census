@@ -53,7 +53,7 @@ const activeCompareResult = computed(() => {
   <div class="leading-snug">
     <template v-if="!hasKey">
       <div class="text-slate-600 mb-1.5 text-[10.5px]">
-        Verify “Allowed to operate” live from official FMCSA infrastructure (free web key).
+        Compare this record with the live QCMobile response. Your key confirms the cut and stays in this browser.
       </div>
       <QcKeyGuide />
       <input

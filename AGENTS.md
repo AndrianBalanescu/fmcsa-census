@@ -2,7 +2,7 @@
 
 Browser search over a dated public FMCSA snapshot. Nuxt, DuckDB-WASM in the visitor's browser, Python/DuckDB ETL that writes the Parquet and JSON files.
 
-The app shows the published record. It does not score a carrier, does not decide who may haul a load, and does not turn a blank field into a bad field.
+The app shows the published record: the filing, the fleet, the inspections, the crashes, and the gaps versus the pool. A tooltip names the file, the window, and the formula. A blank field stays blank. A missing safety rating is Unrated.
 
 ## Where the behavior lives
 

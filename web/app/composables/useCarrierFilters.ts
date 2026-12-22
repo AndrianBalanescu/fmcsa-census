@@ -6,6 +6,7 @@
 // the bulk profile stores SQL NULL for that column.
 
 import type { DeskAuthority } from './useDeskSettings'
+import { carshipLetterLabel } from './useFieldLabels'
 
 export const STATE_CODES = [
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
@@ -89,11 +90,14 @@ export type AuthorityField = 'common_authority_status' | 'contract_authority_sta
 
 export type TextField = 'city' | 'zip' | 'country' | 'business_org_desc'
 
+export type CarshipLetter = 'C' | 'S' | 'B' | 'R' | 'F' | 'I' | 'T' | 'blank'
+
 export type CarrierPredicate =
   | { id: 'states'; kind: 'states'; values: string[] }
   | { id: TextField; kind: 'text'; value: string }
   | { id: NumberField; kind: 'range'; field: NumberField; min?: number; max?: number; yearMin?: number; yearMax?: number }
   | { id: 'op'; kind: 'op'; values: Array<'A' | 'B' | 'C' | 'blank'> }
+  | { id: 'carship'; kind: 'carship'; values: CarshipLetter[] }
   | { id: AuthorityField; kind: 'authority'; field: AuthorityField; value: 'A' | 'I' | 'blank' }
   | { id: 'any-authority'; kind: 'anyAuthority' }
   | { id: FlagField; kind: 'flag'; field: FlagField; value: 'Y' | 'N' | 'blank' }
@@ -106,7 +110,7 @@ export type CarrierPredicate =
 export type CatalogEditor =
   | 'states' | 'contains' | 'prefix' | 'exact'
   | 'range' | 'min'
-  | 'op' | 'authority' | 'anyAuthority' | 'flag'
+  | 'op' | 'carship' | 'authority' | 'anyAuthority' | 'flag'
   | 'rating' | 'status' | 'oos' | 'date' | 'age'
 
 export interface CatalogItem {
@@ -132,6 +136,7 @@ export const FILTER_CATALOG: CatalogItem[] = [
   { id: 'mcs150_mileage', group: 'Fleet on the filing', label: 'Reported miles', hint: 'MCS-150 miles for mcs150_mileage_year. Not an odometer. 0 miles stays 0. A year bound uses that stored year. Year 0 is not a calendar year.', editor: 'range' },
 
   { id: 'op', group: 'Operation', label: 'Operation', hint: 'A interstate. B intrastate hazmat. C intrastate non-hazmat. A blank letter is its own choice.', editor: 'op' },
+  { id: 'carship', group: 'Filing', label: 'Company type', hint: 'Census carship letters. A filing can hold several, such as C;B. Match is the letter in that list, not the whole string.', editor: 'carship' },
 
   { id: 'any-authority', group: 'Authority', label: 'Any active authority', hint: 'Common, contract, or broker letter is A.', editor: 'anyAuthority' },
   { id: 'common_authority_status', group: 'Authority', label: 'Common authority', hint: 'A active, I inactive, or no filing. Blank is not inactive.', editor: 'authority' },
@@ -159,10 +164,10 @@ export const FILTER_CATALOG: CatalogItem[] = [
   { id: 'mcs150_date', group: 'Filing', label: 'MCS-150 date', hint: 'Filing date on or before, or on or after, the chosen day.', editor: 'date' },
   { id: 'business_org_desc', group: 'Filing', label: 'Organization', hint: 'Business organization text contains this.', editor: 'contains' },
 
-  { id: 'insp_total', group: '24-month file', label: 'Inspections', hint: 'Minimum inspections in the 731-day safety file.', editor: 'min' },
+  { id: 'insp_total', group: '24-month file', label: 'Inspections', hint: 'Minimum inspections in the 731-day safety file. Within is the newest inspection date.', editor: 'min' },
   { id: 'driver_insp', group: '24-month file', label: 'Driver inspections', hint: 'Levels 1, 2, 3, and 6 in the 731-day file.', editor: 'min' },
   { id: 'vehicle_insp', group: '24-month file', label: 'Vehicle inspections', hint: 'Levels 1, 2, 5, and 6 in the 731-day file.', editor: 'min' },
-  { id: 'crash_total', group: '24-month file', label: 'Crashes', hint: 'Minimum crash rows in the 731-day file.', editor: 'min' },
+  { id: 'crash_total', group: '24-month file', label: 'Crashes', hint: 'Minimum crash rows in the 731-day file. Within is the newest crash date.', editor: 'min' },
   { id: 'viol_total', group: '24-month file', label: 'Violations', hint: 'Minimum violation total in the 731-day file.', editor: 'min' },
   { id: 'last_insp_date', group: '24-month file', label: 'Last inspection', hint: 'Newest inspection date in the 731-day file. A missing date is not “older than.”', editor: 'age' },
   { id: 'last_crash_date', group: '24-month file', label: 'Last crash', hint: 'Newest crash date in the 731-day file. A missing date is not “older than.”', editor: 'age' },
@@ -207,6 +212,7 @@ export function predicateColumns(predicate: CarrierPredicate): { census: string[
       return { census, safety: [] }
     }
     case 'op': return { census: ['op_type'], safety: [] }
+    case 'carship': return { census: ['carship'], safety: [] }
     case 'authority': return { census: [predicate.field], safety: [] }
     case 'anyAuthority':
       return { census: ['common_authority_status', 'contract_authority_status', 'broker_authority_status'], safety: [] }
@@ -283,6 +289,10 @@ export function predicateLabel(predicate: CarrierPredicate): string {
       const parts = predicate.values.map(value => value === 'blank' ? 'blank' : `${value} · ${OP_LABEL[value]}`)
       return `Op ${parts.join(', ')}`
     }
+    case 'carship': {
+      const parts = predicate.values.map(value => value === 'blank' ? 'Not on filing' : carshipLetterLabel(value))
+      return `Type ${parts.join(', ')}`
+    }
     case 'authority': return `${catalogLabel(predicate.field)} · ${LETTER_WORD[predicate.value]}`
     case 'anyAuthority': return 'Any active authority'
     case 'flag': return `${catalogLabel(predicate.field)} · ${FLAG_WORD[predicate.value]}`
@@ -318,6 +328,7 @@ export interface FilterDraft {
   yearMin: string
   yearMax: string
   op: Array<'A' | 'B' | 'C' | 'blank'>
+  carship: CarshipLetter[]
   letter: '' | 'A' | 'I' | 'blank'
   flag: '' | 'Y' | 'N' | 'blank'
   rating: Array<'S' | 'C' | 'U' | 'unrated'>
@@ -338,6 +349,7 @@ export function emptyDraft(): FilterDraft {
     yearMin: '',
     yearMax: '',
     op: [],
+    carship: [],
     letter: '',
     flag: '',
     rating: [],
@@ -367,6 +379,9 @@ export function draftFromPredicate(predicate: CarrierPredicate): FilterDraft {
       break
     case 'op':
       draft.op = [...predicate.values]
+      break
+    case 'carship':
+      draft.carship = [...predicate.values]
       break
     case 'authority':
       draft.letter = predicate.value
@@ -472,6 +487,12 @@ export function predicateFromDraft(item: CatalogItem, draft: FilterDraft): Carri
       if (!values.length) return null
       return { id: 'op', kind: 'op', values }
     }
+    case 'carship': {
+      const allowed: CarshipLetter[] = ['C', 'S', 'B', 'R', 'F', 'I', 'T', 'blank']
+      const values = draft.carship.filter((value): value is CarshipLetter => allowed.includes(value))
+      if (!values.length) return null
+      return { id: 'carship', kind: 'carship', values }
+    }
     case 'authority': {
       if (draft.letter !== 'A' && draft.letter !== 'I' && draft.letter !== 'blank') return null
       const field = item.id as AuthorityField
@@ -537,7 +558,7 @@ export function defaultPredicates(settings: {
 const PARAM_ROOTS = new Set<string>([
   'st', 'city', 'zip', 'country', 'business_org_desc',
   'power_units', 'truck_units', 'bus_units', 'drivers', 'total_cdl', 'intrastate_drivers', 'mcs150_mileage', 'mcs150_mileage_year',
-  'op_type', 'authority',
+  'op_type', 'carship', 'authority',
   'common_authority_status', 'contract_authority_status', 'broker_authority_status',
   'property_chk', 'passenger_chk', 'hhg_chk', 'private_auth_chk', 'enterprise_chk',
   'bipd_insurance_on_file', 'bond_insurance_on_file', 'cargo_insurance_on_file',
@@ -550,7 +571,7 @@ const PARAM_ROOTS = new Set<string>([
 ])
 
 export function isDeskFilterParam(name: string): boolean {
-  if (name === 'f' || name === 'sort' || name === 'order') return true
+  if (name === 'f' || name === 'sort' || name === 'order' || name === 'preset' || name === 'avg' || name === 'gap' || name === 'gapv' || name === 'run' || name === 'runv') return true
   const root = name.split('.')[0]
   return !!root && PARAM_ROOTS.has(root) && name !== root || PARAM_ROOTS.has(name)
 }
@@ -585,6 +606,12 @@ export function encodeDeskQuery(predicates: CarrierPredicate[], sort: DeskSort |
         const letters = predicate.values.filter(value => value !== 'blank')
         if (letters.length) params['op_type.in'] = letters.join(',')
         if (predicate.values.includes('blank')) params['op_type.null'] = 'true'
+        break
+      }
+      case 'carship': {
+        const letters = predicate.values.filter(value => value !== 'blank')
+        if (letters.length) params['carship.has'] = letters.join(',')
+        if (predicate.values.includes('blank')) params['carship.null'] = 'true'
         break
       }
       case 'authority':
@@ -718,6 +745,12 @@ export function decodePredicates(params: URLSearchParams): CarrierPredicate[] {
   if (param(params, 'op_type.null') === 'true') opValues.push('blank')
   if (opValues.length) list.push({ id: 'op', kind: 'op', values: opValues })
 
+  const carshipLetters = param(params, 'carship.has').toUpperCase().split(',').map(value => value.trim()).filter((value): value is Exclude<CarshipLetter, 'blank'> =>
+    value === 'C' || value === 'S' || value === 'B' || value === 'R' || value === 'F' || value === 'I' || value === 'T')
+  const carshipValues: CarshipLetter[] = [...carshipLetters]
+  if (param(params, 'carship.null') === 'true') carshipValues.push('blank')
+  if (carshipValues.length) list.push({ id: 'carship', kind: 'carship', values: carshipValues })
+
   if (param(params, 'authority') === 'any') list.push({ id: 'any-authority', kind: 'anyAuthority' })
   for (const field of AUTHORITY_FIELDS) {
     if (param(params, `${field}.null`) === 'true') list.push({ id: field, kind: 'authority', field, value: 'blank' })
@@ -776,6 +809,17 @@ export function decodeSort(params: URLSearchParams): DeskSort | null {
   if (!isSortKey(key)) return null
   return { key, direction: param(params, 'order') === 'asc' ? 'asc' : 'desc' }
 }
+
+export const CARSHIP_CHOICES = [
+  { value: 'C' as const, label: 'Carrier' },
+  { value: 'B' as const, label: 'Broker' },
+  { value: 'S' as const, label: 'Shipper' },
+  { value: 'F' as const, label: 'Freight forwarder' },
+  { value: 'I' as const, label: 'Intermodal equipment' },
+  { value: 'T' as const, label: 'Cargo tank' },
+  { value: 'R' as const, label: 'Registrant' },
+  { value: 'blank' as const, label: 'Not on filing' }
+]
 
 export const OP_CHOICES = [
   { value: 'A' as const, label: 'A · Interstate' },

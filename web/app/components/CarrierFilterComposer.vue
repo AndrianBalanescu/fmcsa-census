@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import DeskSelect from '~/components/DeskSelect.vue'
 import {
   AGE_CHOICES, FLAG_CHOICES, LETTER_CHOICES,
   type CatalogItem, type FilterDraft
@@ -14,11 +15,14 @@ const props = defineProps<{
   setIds: string[]
   note: string
   inputId: string
+  ageDraft?: FilterDraft
+  ageLabel?: string
 }>()
 
 const emit = defineEmits<{
   pick: [id: string]
   patch: [patch: Partial<FilterDraft>]
+  patchAge: [patch: Partial<FilterDraft>]
   add: []
   clear: []
 }>()
@@ -39,32 +43,40 @@ function onBound(side: 'min' | 'max' | 'yearMin' | 'yearMax', event: Event) {
   emit('patch', { [side]: textOf(event) })
 }
 
-function onFlag(event: Event) {
-  const value = textOf(event)
-  if (value === 'Y' || value === 'N' || value === 'blank' || value === '') emit('patch', { flag: value })
+function asText(value: string | string[]): string {
+  return Array.isArray(value) ? value[0] ?? '' : value
 }
 
-function onLetter(event: Event) {
-  const value = textOf(event)
-  if (value === 'A' || value === 'I' || value === 'blank' || value === '') emit('patch', { letter: value })
+function onFlag(value: string | string[]) {
+  const next = asText(value)
+  if (next === 'Y' || next === 'N' || next === 'blank' || next === '') emit('patch', { flag: next })
 }
 
-function onDateOp(event: Event) {
-  const value = textOf(event)
-  if (value === 'before' || value === 'after') emit('patch', { dateOp: value })
+function onLetter(value: string | string[]) {
+  const next = asText(value)
+  if (next === 'A' || next === 'I' || next === 'blank' || next === '') emit('patch', { letter: next })
+}
+
+function onDateOp(value: string | string[]) {
+  const next = asText(value)
+  if (next === 'before' || next === 'after') emit('patch', { dateOp: next })
 }
 
 function onDay(event: Event) {
   emit('patch', { day: textOf(event) })
 }
 
-function onAgeOp(event: Event) {
-  const value = textOf(event)
-  if (value === 'within' || value === 'older' || value === 'none') emit('patch', { ageOp: value })
+function onAgeOp(value: string | string[]) {
+  const next = asText(value)
+  if (next === 'within' || next === 'older' || next === 'none') emit('patch', { ageOp: next })
 }
 
 function onDays(event: Event) {
   emit('patch', { days: textOf(event) })
+}
+
+function onAgeDays(event: Event) {
+  emit('patchAge', { ageOp: 'within', days: textOf(event) })
 }
 </script>
 
@@ -104,6 +116,11 @@ function onDays(event: Event) {
             <input :value="draft.yearMax" type="text" inputmode="numeric" autocomplete="off" placeholder="any" maxlength="4" aria-label="Reported miles year to" @input="onBound('yearMax', $event)" @keydown.enter.prevent.stop="emit('add')" />
           </label>
         </template>
+        <label v-if="ageDraft && ageLabel" class="fx fx-field">
+          <span>{{ ageLabel }} within</span>
+          <input :value="ageDraft.days" type="text" inputmode="numeric" autocomplete="off" placeholder="90" :aria-label="`${ageLabel} within days`" @input="onAgeDays" @keydown.enter.prevent.stop="emit('add')" />
+        </label>
+        <span v-if="ageDraft && ageLabel" class="composer-days">days</span>
       </template>
 
       <label v-else-if="kind === 'text'" class="fx fx-field fx-grow">
@@ -111,30 +128,35 @@ function onDays(event: Event) {
         <input :id="inputId" :value="draft.text" type="text" autocomplete="off" :maxlength="activeItem.id === 'country' ? 2 : 80" :placeholder="activeItem.id === 'city' ? 'City' : activeItem.id === 'zip' ? 'ZIP' : activeItem.id === 'country' ? 'US' : 'contains'" :aria-label="activeItem.label" @input="onText" @keydown.enter.prevent.stop="emit('add')" />
       </label>
 
-      <label v-else-if="kind === 'flag'" class="fx fx-field">
-        <span>{{ activeItem.label }}</span>
-        <select :id="inputId" :value="draft.flag" :aria-label="activeItem.label" @change="onFlag">
-          <option value="">Choose</option>
-          <option v-for="choice in FLAG_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
-        </select>
-      </label>
+      <DeskSelect
+        v-else-if="kind === 'flag'"
+        :input-id="inputId"
+        :label="activeItem.label"
+        :model-value="draft.flag"
+        :options="[{ value: '', label: 'Choose' }, ...FLAG_CHOICES]"
+        :aria-label="activeItem.label"
+        @update:model-value="onFlag"
+      />
 
-      <label v-else-if="kind === 'authority'" class="fx fx-field">
-        <span>{{ activeItem.label }}</span>
-        <select :id="inputId" :value="draft.letter" :aria-label="activeItem.label" @change="onLetter">
-          <option value="">Choose</option>
-          <option v-for="choice in LETTER_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
-        </select>
-      </label>
+      <DeskSelect
+        v-else-if="kind === 'authority'"
+        :input-id="inputId"
+        :label="activeItem.label"
+        :model-value="draft.letter"
+        :options="[{ value: '', label: 'Choose' }, ...LETTER_CHOICES]"
+        :aria-label="activeItem.label"
+        @update:model-value="onLetter"
+      />
 
       <template v-else-if="kind === 'date'">
-        <label class="fx fx-field">
-          <span>{{ activeItem.label }}</span>
-          <select :id="inputId" :value="draft.dateOp" :aria-label="`${activeItem.label} bound`" @change="onDateOp">
-            <option value="before">on or before</option>
-            <option value="after">on or after</option>
-          </select>
-        </label>
+        <DeskSelect
+          :input-id="inputId"
+          :label="activeItem.label"
+          :model-value="draft.dateOp"
+          :options="[{ value: 'before', label: 'on or before' }, { value: 'after', label: 'on or after' }]"
+          :aria-label="`${activeItem.label} bound`"
+          @update:model-value="onDateOp"
+        />
         <label class="fx fx-field">
           <span>Day</span>
           <input :value="draft.day" type="date" :aria-label="activeItem.label" @input="onDay" @keydown.enter.prevent.stop="emit('add')" />
@@ -142,12 +164,14 @@ function onDays(event: Event) {
       </template>
 
       <template v-else-if="kind === 'age'">
-        <label class="fx fx-field">
-          <span>{{ activeItem.label }}</span>
-          <select :id="inputId" :value="draft.ageOp" :aria-label="activeItem.label" @change="onAgeOp">
-            <option v-for="choice in AGE_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
-          </select>
-        </label>
+        <DeskSelect
+          :input-id="inputId"
+          :label="activeItem.label"
+          :model-value="draft.ageOp"
+          :options="AGE_CHOICES"
+          :aria-label="activeItem.label"
+          @update:model-value="onAgeOp"
+        />
         <label v-if="draft.ageOp !== 'none'" class="fx fx-field">
           <span>Days</span>
           <input :value="draft.days" type="text" inputmode="numeric" autocomplete="off" placeholder="90" :aria-label="`${activeItem.label} days`" @input="onDays" @keydown.enter.prevent.stop="emit('add')" />

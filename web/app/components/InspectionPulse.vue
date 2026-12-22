@@ -7,6 +7,7 @@ const props = defineProps<{ dot: number; compact?: boolean; tall?: boolean; last
 const emit = defineEmits<{
   (e: 'select-window', range: { start: number; end: number } | null): void
   (e: 'open-event', kind: 'inspection' | 'crash'): void
+  (e: 'activate'): void
 }>()
 const days = ref<InspectionPulseDay[]>([])
 const loading = ref(true)
@@ -140,7 +141,7 @@ function shortYear(label: string) {
 }
 function dateLabel(value:number){const s=String(value);return `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`}
 function description(d:InspectionPulseDay){return `${dateLabel(d.date)}: ${d.inspections} inspections · ${d.withoutOos} without recorded OOS · ${d.oosEvents} with recorded OOS`}
-const runTitle = 'Consecutive inspection rows in the history file. A day with no inspection is not a row: it does not add to the run and it does not break it. A blank OOS count counts as zero. Vehicle is the vehicle OOS total. Driver is the driver OOS total. A green bar is no recorded OOS of any kind, so a violation with no OOS stays green. The dates are the first and last row. When several runs share the length, this is the one that ends latest. Not a safety rating.'
+const runTitle = 'Consecutive inspection rows in the history file. A day with no inspection is not a row: it does not add to the run and it does not break it. A blank OOS count counts as zero. Vehicle is the vehicle OOS total. Driver is the driver OOS total. A green bar is no recorded OOS of any kind, so a violation with no OOS stays green. The dates are the first and last row. When several runs share the length, this is the one that ends latest.'
 function spanText(span: HistoryRunSpan) {
   const a = dateLabel(span.start)
   const b = dateLabel(span.end)
@@ -195,7 +196,7 @@ function runCaption(run: { kind: OosKind; count: number; label: string; span: Hi
   const place = placeOf(run.kind)
   const newest = now == null ? '' : ` ${now.toLocaleString('en-US')} from the newest row.`
   const rank = place ? ` Place ${place.place.toLocaleString('en-US')} of ${place.carriers.toLocaleString('en-US')} carriers with a run in this history file.` : ''
-  return `${run.count} ${run.label}, ${spanText(run.span)}.${newest}${rank} A blank out-of-service count counts as zero. This is not a safety rating.`
+  return `${run.count} ${run.label}, ${spanText(run.span)}.${newest}${rank} A blank out-of-service count counts as zero.`
 }
 const streakTitle = computed(() => shownRuns.value.map(run => runCaption(run)).join(' '))
 function ymdFromMs(ms: number): number {
@@ -254,6 +255,10 @@ function inDrag(index: number) {
   return index >= Math.min(dragFrom.value, dragTo.value) && index <= Math.max(dragFrom.value, dragTo.value)
 }
 function pickBucket(index: number, bucket: { start: number; end: number }) {
+  if (props.compact) {
+    emit('activate')
+    return
+  }
   if (dragged) { dragged = false; return }
   if (picked.value === index) {
     picked.value = null
@@ -265,6 +270,10 @@ function pickBucket(index: number, bucket: { start: number; end: number }) {
   emit('select-window', { start: ymdFromMs(bucket.start), end })
 }
 function pickSpan(kind: OosKind) {
+  if (props.compact) {
+    emit('activate')
+    return
+  }
   const run = shownRuns.value.find(item => item.kind === kind)
   if (!run) return
   if (picked.value === kind) {
@@ -274,6 +283,9 @@ function pickSpan(kind: OosKind) {
   }
   picked.value = kind
   emit('select-window', { start: run.span.start, end: run.span.end })
+}
+function activateCompact() {
+  if (props.compact) emit('activate')
 }
 function inRun(kind: OosKind, index: number) {
   if (picked.value !== kind) return false
@@ -333,15 +345,28 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
       <button v-if="crashLabel !== 'none'" type="button" class="pulse-jump" :title="`Newest crash involvement on the crash file: ${crashLabel}. Opens this record and scrolls to that crash.`" @click="emit('open-event', 'crash')">Crash: {{ shortYear(crashLabel) }}</button>
       <span v-else title="No crash date on the crash file.">Crash: none</span>
     </p>
-    <header v-else><span class="pulse-title" title="Every inspection row for this USDOT in the shipped history file. The Events boxes are the 24-month safety file, a shorter window.">History rows <b>{{ loading ? '…' : totals.inspections.toLocaleString() }}</b></span><span class="pulse-legend" title="A red row has an inspection, driver, or vehicle out-of-service total above zero. The count is those history rows."><i class="green"/>No recorded OOS <i class="red"/>Recorded OOS <b v-if="!loading">{{ totals.oos }}</b></span></header>
-    <div v-if="!compact && !loading && days.length" class="pulse-nav">
+    <template v-else>
+    <div v-if="$slots.lead || shownRuns.length" class="pulse-lead">
+      <slot name="lead" />
+      <div v-if="shownRuns.length" class="pulse-runs">
+        <p class="streak-kicker">in a row</p>
+        <button v-for="run in shownRuns" :key="run.kind" type="button" class="run-row" :class="run.rail" :title="runTitle" :aria-pressed="picked === run.kind" @click="pickSpan(run.kind)">
+          <span class="run-n">{{ run.count.toLocaleString('en-US') }}</span>
+          <span class="run-what">{{ run.label }}<template v-if="nowCount(run.kind) != null"> · {{ nowCount(run.kind)!.toLocaleString('en-US') }} from the newest row</template><template v-if="placeOf(run.kind)"> · place {{ placeOf(run.kind)!.place.toLocaleString('en-US') }} of {{ placeOf(run.kind)!.carriers.toLocaleString('en-US') }}</template><template v-else-if="placeState === 'loading' && (run.kind === 'vclear' || run.kind === 'dclear')"> · counting place</template></span>
+          <span class="run-when">{{ spanText(run.span) }}</span>
+        </button>
+      </div>
+    </div>
+    <header><span class="pulse-title" title="Every inspection row for this USDOT in the shipped history file. The Events boxes are the 24-month safety file, a shorter window.">History rows <b>{{ loading ? '…' : totals.inspections.toLocaleString() }}</b></span><span class="pulse-legend" title="A red row has an inspection, driver, or vehicle out-of-service total above zero. The count is those history rows."><i class="green"/>No recorded OOS <i class="red"/>Recorded OOS <b v-if="!loading">{{ totals.oos }}</b></span></header>
+    <div v-if="!loading && days.length" class="pulse-nav">
       <button type="button" :aria-pressed="mode === 'all'" title="Whole history. Each column is an equal slice of time from the first inspection through today." @click="showAll">All</button>
       <button type="button" :aria-pressed="mode === 'day'" title="120 calendar days. Each column is one day, so a red out-of-service day stays its own candle." @click="mode === 'day' ? showAll() : showDays(activeDay?.end)">Days</button>
       <button type="button" :disabled="!canPanBack" title="30 days earlier" aria-label="Earlier days" @click="pan(-1)">‹</button>
       <button type="button" :disabled="!canPanForward" title="30 days later" aria-label="Later days" @click="pan(1)">›</button>
       <span v-if="mode === 'day' && axis" class="pulse-window">{{ new Date(axis.t0).toISOString().slice(0,10) }} → {{ new Date(axis.t1).toISOString().slice(0,10) }}</span>
     </div>
-    <div class="pulse-stage">
+    </template>
+    <div class="pulse-stage" @click="activateCompact">
       <p v-if="loading" role="status">Loading inspection history…</p>
       <p v-else-if="error" role="alert">{{ error }}</p>
       <p v-else-if="!days.length">No inspection events in this snapshot.</p>
@@ -351,38 +376,28 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
         <div class="pulse-plot" @mousemove="onPlotMove" @mouseleave="onPlotLeave" @mouseup="candleUp">
           <div v-if="!compact && tip && activeDay" class="pulse-tip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">{{ bucketRangeText(activeDay) }}</div>
           <div class="pulse-candles" role="list" aria-label="Inspections over calendar time, oldest to newest">
-            <div v-for="(b,i) in buckets" :key="`${mode}-${i}`" class="candle" :class="{ 'is-picked': picked === i, 'in-drag': inDrag(i), 'has-oos': b.oosEvents > 0, 'mark-vclear': inRun('vclear', i), 'mark-voos': inRun('voos', i), 'mark-dclear': inRun('dclear', i), 'mark-doos': inRun('doos', i) }" role="listitem" tabindex="0" :aria-label="bucketDescription(b)" :aria-pressed="picked === i" @mousedown="candleDown(i, $event)" @mouseenter="candleEnter(i, b, $event)" @focus="activeDay = b" @blur="activeDay = null" @click="pickBucket(i, b)" @keydown.enter.prevent="pickBucket(i, b)" @keydown.space.prevent="pickBucket(i, b)" @dblclick.stop="openDaysAt(b.end)">
+            <div v-for="(b,i) in buckets" :key="`${mode}-${i}`" class="candle" :class="{ 'is-picked': picked === i, 'in-drag': inDrag(i), 'has-oos': b.oosEvents > 0, 'mark-vclear': inRun('vclear', i), 'mark-voos': inRun('voos', i), 'mark-dclear': inRun('dclear', i), 'mark-doos': inRun('doos', i) }" role="listitem" tabindex="0" :aria-label="bucketDescription(b)" :aria-pressed="picked === i" @mousedown="candleDown(i, $event)" @mouseenter="candleEnter(i, b, $event)" @focus="activeDay = b" @blur="activeDay = null" @click.stop="pickBucket(i, b)" @keydown.enter.prevent="pickBucket(i, b)" @keydown.space.prevent="pickBucket(i, b)" @dblclick.stop="openDaysAt(b.end)">
               <span class="bar" :style="{height:`${b.inspections ? Math.max(3, b.inspections/maxBucket*(compact ? (tall ? 56 : 24) : 40)) : 0}px`}">
                 <span v-if="b.oosEvents" class="red" :style="{flex:b.oosEvents}"/><span v-if="b.withoutOos" class="green" :style="{flex:b.withoutOos}"/>
               </span>
             </div>
           </div>
-          <span v-for="run in shownRuns" :key="run.kind" class="run-span" :class="[run.rail, { on: picked === run.kind }]" role="button" tabindex="0" :style="run.box" :title="runTitle" :aria-label="runAria(run.count, run.label, run.span)" :aria-pressed="picked === run.kind" @click="pickSpan(run.kind)" @keydown.enter.prevent="pickSpan(run.kind)" @keydown.space.prevent="pickSpan(run.kind)" />
+          <span v-for="run in shownRuns" :key="run.kind" class="run-span" :class="[run.rail, { on: picked === run.kind }]" role="button" tabindex="0" :style="run.box" :title="runTitle" :aria-label="runAria(run.count, run.label, run.span)" :aria-pressed="picked === run.kind" @click.stop="pickSpan(run.kind)" @keydown.enter.prevent="pickSpan(run.kind)" @keydown.space.prevent="pickSpan(run.kind)" />
         </div>
         <div v-if="!compact" class="years" aria-hidden="true"><span v-for="y in yearMarks" :key="y.label" :style="{left:`${y.pct}%`}">{{ y.label }}</span></div>
-        </div>
-        <div v-if="!compact && shownRuns.length" class="pulse-runs">
-          <p class="streak-kicker">in a row</p>
-          <button v-for="run in shownRuns" :key="run.kind" type="button" class="run-row" :class="run.rail" :title="runTitle" :aria-pressed="picked === run.kind" @click="pickSpan(run.kind)">
-            <span class="run-n">{{ run.count.toLocaleString('en-US') }}</span>
-            <span class="run-what">{{ run.label }}<template v-if="nowCount(run.kind) != null"> · {{ nowCount(run.kind)!.toLocaleString('en-US') }} from the newest row</template><template v-if="placeOf(run.kind)"> · place {{ placeOf(run.kind)!.place.toLocaleString('en-US') }} of {{ placeOf(run.kind)!.carriers.toLocaleString('en-US') }}</template><template v-else-if="placeState === 'loading' && (run.kind === 'vclear' || run.kind === 'dclear')"> · counting place</template></span>
-            <span class="run-when">{{ spanText(run.span) }}</span>
-          </button>
         </div>
         </div>
         <footer v-if="!compact"><span>{{ mode === 'day' && axis ? new Date(axis.t0).toISOString().slice(0,10) : dateLabel(days[0]!.date) }}</span><span>{{ mode === 'day' && axis ? new Date(axis.t1).toISOString().slice(0,10) : 'today' }}</span></footer>
       </template>
     </div>
-    <div v-if="compact" class="pulse-slot" aria-live="polite" :title="streakTitle || 'Click a bar to list those inspections.'">
-      <template v-if="activeDay">{{ bucketShort(activeDay) }}</template>
-      <template v-else-if="picked != null">Click the bar again to show every loaded row.</template>
-      <template v-else-if="shownRuns.length"><span class="streak-name">in a row</span><template v-for="(run, i) in shownRuns" :key="run.kind"><span v-if="i" class="streak-dot">·</span><span class="streak-run" :class="run.rail" :title="runCaption(run)"><span class="streak-glyphs"><StatGlyph :class="{ 'is-person': run.kind === 'dclear' || run.kind === 'doos' }" :kind="run.kind === 'dclear' || run.kind === 'doos' ? 'driver' : 'truck'" /><StatGlyph v-if="run.kind === 'voos' || run.kind === 'doos'" kind="viol" /></span><span class="streak-n">{{ run.count }}</span></span></template></template>
-      <template v-else>Click a bar to list those inspections.</template>
+    <div v-if="compact" class="pulse-slot" aria-live="polite" :title="streakTitle || 'Click the inspection pulse to open this record.'" @click="activateCompact">
+      <template v-if="shownRuns.length"><span class="streak-name">in a row</span><template v-for="(run, i) in shownRuns" :key="run.kind"><span v-if="i" class="streak-dot">·</span><span class="streak-run" :class="run.rail" :title="runCaption(run)"><span class="streak-glyphs"><StatGlyph :class="{ 'is-person': run.kind === 'dclear' || run.kind === 'doos' }" :kind="run.kind === 'dclear' || run.kind === 'doos' ? 'driver' : 'truck'" /><StatGlyph v-if="run.kind === 'voos' || run.kind === 'doos'" kind="viol" /></span><span class="streak-n">{{ run.count }}</span></span></template></template>
+      <template v-else>Click to open this record.</template>
     </div>
   </section>
 </template>
 <style scoped>
-.inspection-pulse{padding:8px 10px 6px;border-top:1px solid #e2e8f0;background:linear-gradient(180deg,#f9fbfc,#fff)}header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.pulse-title{font-size:11px;color:#687a86}.pulse-title b{font-size:15px;color:#263c48;margin-left:5px;font-variant-numeric:tabular-nums}.pulse-legend{display:flex;gap:5px;align-items:center;font-size:10px;color:#71808a}.pulse-legend i{width:6px;height:6px;border-radius:2px}.green{background:#6fbf9d}.red{background:#d97885}.pulse-candles{display:flex;align-items:flex-end;gap:1px;height:44px;width:100%;padding:2px 0 3px}.candle{position:relative;display:flex;flex-direction:column;justify-content:flex-end;flex:1 1 0;min-width:0;height:100%;border-radius:2px;outline-offset:1px;cursor:pointer;user-select:none;transition:filter .12s, background-color .15s, outline-color .15s}.candle.is-picked{background:#e7f6f2;outline:1px solid #0f766e}.bar{display:flex;flex-direction:column;width:100%;border-radius:2px;overflow:hidden}.bar>span{min-height:2px}.candle:hover,.candle:focus-visible{filter:brightness(.9);outline:1px solid #456371}.pulse-tooltip{display:none}.pulse-readout{font-size:10px;color:#586e7c;min-height:14px;margin:2px 0 3px}.years{position:relative;height:12px;margin:0 0 2px}.years span{position:absolute;top:0;font-size:9px;color:#8b9aa3;transform:translateX(-50%)}.years span:first-child{transform:none}footer{display:flex;justify-content:space-between;gap:8px;color:#7a8793;font-size:10px}footer span:nth-child(2){text-align:center}p{font-size:11px;color:#6b7e89;margin:8px 0}.inspection-pulse.compact{padding:0;background:transparent;border-top:0}.inspection-pulse.compact .pulse-last{margin:0 0 2px;font-size:10px;font-weight:500;line-height:1.2;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.inspection-pulse.compact .pulse-stage{position:relative;height:28px;overflow:hidden}.inspection-pulse.compact .pulse-stage>p{margin:0;height:28px;line-height:28px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.inspection-pulse.compact .pulse-candles{height:28px;padding:0}.inspection-pulse.compact.tall .pulse-stage,.inspection-pulse.compact.tall .pulse-candles,.inspection-pulse.compact.tall .pulse-stage>p{height:64px}.inspection-pulse.compact.tall .pulse-stage>p{line-height:64px}.inspection-pulse.compact .pulse-slot{display:flex;align-items:flex-end;height:28px;min-height:28px;line-height:14px;font-size:11px;color:#263c48;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}.pulse-band{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;align-items:center}.pulse-chart{min-width:0}.pulse-runs{display:grid;grid-template-columns:auto auto auto;justify-content:start;column-gap:8px;row-gap:1px;margin:0;font-size:11px;font-weight:400;line-height:15px;color:#1e333c}.vclear{color:#0c6b38}.dclear{color:#1a4f92}.voos{color:#9f1239}.doos{color:#9a3412}@media(max-width:900px){.pulse-band{grid-template-columns:minmax(0,1fr)}.pulse-runs{margin-top:4px}}@media(max-width:600px){footer{flex-wrap:wrap}footer span:nth-child(2){order:3;flex-basis:100%}.pulse-legend{font-size:10px}}
+.inspection-pulse{padding:8px 10px 6px;border-top:1px solid #e2e8f0;background:linear-gradient(180deg,#f9fbfc,#fff)}header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.pulse-title{font-size:11px;color:#687a86}.pulse-title b{font-size:15px;color:#263c48;margin-left:5px;font-variant-numeric:tabular-nums}.pulse-legend{display:flex;gap:5px;align-items:center;font-size:10px;color:#71808a}.pulse-legend i{width:6px;height:6px;border-radius:2px}.green{background:#6fbf9d}.red{background:#d97885}.pulse-candles{display:flex;align-items:flex-end;gap:1px;height:44px;width:100%;padding:2px 0 3px}.candle{position:relative;display:flex;flex-direction:column;justify-content:flex-end;flex:1 1 0;min-width:0;height:100%;border-radius:2px;outline-offset:1px;cursor:pointer;user-select:none;transition:filter .12s, background-color .15s, outline-color .15s}.candle.is-picked{background:#e7f6f2;outline:1px solid #0f766e}.bar{display:flex;flex-direction:column;width:100%;border-radius:2px;overflow:hidden}.bar>span{min-height:2px}.candle:hover,.candle:focus-visible{filter:brightness(.9);outline:1px solid #456371}.pulse-tooltip{display:none}.pulse-readout{font-size:10px;color:#586e7c;min-height:14px;margin:2px 0 3px}.years{position:relative;height:12px;margin:0 0 2px}.years span{position:absolute;top:0;font-size:9px;color:#8b9aa3;transform:translateX(-50%)}.years span:first-child{transform:none}footer{display:flex;justify-content:space-between;gap:8px;color:#7a8793;font-size:10px}footer span:nth-child(2){text-align:center}p{font-size:11px;color:#6b7e89;margin:8px 0}.inspection-pulse.compact{padding:0;background:transparent;border-top:0;cursor:pointer}.inspection-pulse.compact .pulse-last{margin:0 0 2px;font-size:10px;font-weight:500;line-height:1.2;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.inspection-pulse.compact .pulse-stage{position:relative;height:28px;overflow:hidden}.inspection-pulse.compact .pulse-stage>p{margin:0;height:28px;line-height:28px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.inspection-pulse.compact .pulse-candles{height:28px;padding:0}.inspection-pulse.compact.tall .pulse-stage,.inspection-pulse.compact.tall .pulse-candles,.inspection-pulse.compact.tall .pulse-stage>p{height:64px}.inspection-pulse.compact.tall .pulse-stage>p{line-height:64px}.inspection-pulse.compact .pulse-slot{display:flex;align-items:flex-end;height:28px;min-height:28px;line-height:14px;font-size:11px;color:#263c48;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}.pulse-lead{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:0 0 8px}.pulse-lead .pulse-runs{width:100%}.pulse-band{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%}.pulse-chart{min-width:0;width:100%}.pulse-runs{display:grid;grid-template-columns:auto minmax(0,1fr) auto;width:100%;column-gap:8px;row-gap:1px;margin:0;font-size:11px;font-weight:400;line-height:15px;color:#1e333c}.vclear{color:#0c6b38}.dclear{color:#1a4f92}.voos{color:#9f1239}.doos{color:#9a3412}@media(max-width:900px){.pulse-runs{margin-top:0}}@media(max-width:600px){footer{flex-wrap:wrap}footer span:nth-child(2){order:3;flex-basis:100%}.pulse-legend{font-size:10px}}
 .pulse-plot{position:relative}.pulse-tip{position:absolute;z-index:5;transform:translate(-50%,calc(-100% - 8px));pointer-events:none;padding:4px 8px;border-radius:6px;background:#142830;color:#fff;font-size:13px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}.candle.in-drag{background:#d7efe8}
 .inspection-pulse .run-span{position:absolute;z-index:2;box-sizing:border-box;min-width:3px;min-height:0;width:auto;height:5px;margin:0;padding:0;border:0;border-radius:0;background-color:transparent;background-repeat:repeat-x;background-size:5px 1px;font-weight:400;line-height:0;cursor:pointer}
 .inspection-pulse .run-span.vclear{top:0;background-image:repeating-linear-gradient(90deg,#8fbfa8 0 2px,transparent 2px 5px)}
@@ -401,6 +416,9 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
 .candle.mark-vclear,.candle.mark-dclear,.candle.mark-voos,.candle.mark-doos{background:rgba(70,90,100,.06)}
 .streak-kicker{grid-column:1 / -1;margin:0 0 1px;font-size:9px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:#687a86;line-height:12px}
 .streak-name{color:#64748b;margin-right:4px;line-height:14px}
+.inspection-pulse.compact .pulse-stage,
+.inspection-pulse.compact .pulse-slot{border-radius:0}
+.inspection-pulse.compact .pulse-slot{padding-left:6px}
 .streak-run{display:inline-flex;flex-direction:column;align-items:center;gap:0;line-height:1}
 .streak-glyphs{display:inline-flex;align-items:center;justify-content:center;gap:1px;height:12px}
 .streak-run :deep(.stat-glyph){width:12px;height:12px}

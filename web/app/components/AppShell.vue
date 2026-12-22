@@ -4,6 +4,7 @@ import { useRoute } from '#imports'
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import {
   Search,
+  ClipboardList,
   BarChart3,
   ShieldCheck,
   Info,
@@ -189,6 +190,12 @@ const navSections = computed<NavSection[]>(() => [
         description: 'FMCSA carrier records, authority, fleet and safety, queried in the browser'
       },
       {
+        label: 'Violations',
+        to: '/violations',
+        icon: ClipboardList,
+        description: 'Violation codes in the monthly SMS citation file'
+      },
+      {
         label: 'Analytics & Stats',
         to: '/stats',
         icon: BarChart3,
@@ -198,7 +205,7 @@ const navSections = computed<NavSection[]>(() => [
         label: 'Status & Sources',
         to: '/status',
         icon: ShieldCheck,
-        description: 'Snapshot checksums, the eight FMCSA source URLs, and row counts'
+        description: 'This snapshot: the ten federal files, the Parquet search reads, and the hashes'
       },
       {
         label: 'Settings',
@@ -215,7 +222,7 @@ const navSections = computed<NavSection[]>(() => [
         label: 'About',
         to: '/about',
         icon: Info,
-        description: 'What this lookup does and what a row does not prove'
+        description: 'The dated FMCSA snapshot: filing, fleet, inspections, crashes, and the gaps versus the pool'
       },
       {
         label: 'Practice',

@@ -8,21 +8,80 @@ export interface InspectionPulseDay {
   withoutOos: number
 }
 
-/** Full shipped history for this carrier, aggregated by day; no docket LIMIT. */
-export async function getCarrierInspectionPulse(dot: number): Promise<InspectionPulseDay[]> {
-  if (!Number.isSafeInteger(dot) || dot <= 0) throw new Error('A valid USDOT is required')
+const pulseCache = new Map<number, InspectionPulseDay[]>()
+const pulseWaiters = new Map<number, Array<{ resolve: (days: InspectionPulseDay[]) => void; reject: (err: unknown) => void }>>()
+let pulseTimer: ReturnType<typeof setTimeout> | null = null
+let pulseFlush: Promise<void> = Promise.resolve()
+
+function schedulePulseFlush() {
+  if (pulseTimer) return
+  pulseTimer = setTimeout(() => {
+    pulseTimer = null
+    pulseFlush = pulseFlush.then(flushPulses, flushPulses)
+  }, 40)
+}
+
+async function readPulses(dots: number[]): Promise<Map<number, InspectionPulseDay[]>> {
+  const out = new Map<number, InspectionPulseDay[]>()
+  for (const dot of dots) out.set(dot, [])
+  if (!dots.length) return out
   return withDatasetCacheFallback(async () => {
     const { db, conn } = await getDuckDB()
     const source = await resolveDataSource(db, 'inspections_history.parquet')
     const result = await conn.query(`
-      SELECT date::INTEGER AS date, count(*)::INTEGER AS inspections,
-        count(*) FILTER (WHERE coalesce(oos,0)>0 OR coalesce(v_oos,0)>0 OR coalesce(d_oos,0)>0)::INTEGER AS oos_events
-      FROM '${source.replace(/'/g, "''")}' WHERE dot = ${dot}
-      GROUP BY date ORDER BY date ASC
+      SELECT dot::INTEGER AS dot, date::INTEGER AS date, count(*)::INTEGER AS inspections,
+        sum(CASE WHEN coalesce(oos,0)>0 OR coalesce(v_oos,0)>0 OR coalesce(d_oos,0)>0 THEN 1 ELSE 0 END)::INTEGER AS oos_events
+      FROM '${source.replace(/'/g, "''")}'
+      WHERE dot IN (${dots.join(',')})
+      GROUP BY dot, date
+      ORDER BY dot, date ASC
     `)
-    return result.toArray().map((row: any) => ({
-      date: Number(row.date), inspections: Number(row.inspections),
-      oosEvents: Number(row.oos_events), withoutOos: Number(row.inspections) - Number(row.oos_events)
-    }))
+    for (const row of result.toArray() as Array<{ dot?: number; date?: number; inspections?: number; oos_events?: number }>) {
+      const dot = Number(row.dot)
+      const days = out.get(dot)
+      if (!days) continue
+      const inspections = Number(row.inspections)
+      const oosEvents = Number(row.oos_events)
+      days.push({
+        date: Number(row.date),
+        inspections,
+        oosEvents,
+        withoutOos: inspections - oosEvents
+      })
+    }
+    return out
+  })
+}
+
+async function flushPulses() {
+  const waiters = new Map(pulseWaiters)
+  pulseWaiters.clear()
+  const dots = [...waiters.keys()]
+  if (!dots.length) return
+  try {
+    const found = await readPulses(dots)
+    for (const dot of dots) {
+      const days = found.get(dot) || []
+      pulseCache.set(dot, days)
+      for (const waiter of waiters.get(dot) || []) waiter.resolve(days)
+    }
+  } catch (err) {
+    for (const dot of dots) {
+      for (const waiter of waiters.get(dot) || []) waiter.reject(err)
+    }
+  }
+}
+
+/** Full shipped history for this carrier, aggregated by day; no docket LIMIT.
+ *  Visible list rows that ask together share one history read. */
+export async function getCarrierInspectionPulse(dot: number): Promise<InspectionPulseDay[]> {
+  if (!Number.isSafeInteger(dot) || dot <= 0) throw new Error('A valid USDOT is required')
+  const cached = pulseCache.get(dot)
+  if (cached) return cached
+  return new Promise((resolve, reject) => {
+    const list = pulseWaiters.get(dot) || []
+    list.push({ resolve, reject })
+    pulseWaiters.set(dot, list)
+    schedulePulseFlush()
   })
 }

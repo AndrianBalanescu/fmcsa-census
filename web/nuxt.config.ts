@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { defineNuxtConfig } from 'nuxt/config'
 
 // GitHub Pages serves this repo as a project site. The deploy workflow passes
@@ -47,6 +49,18 @@ function generationProxy(base: string): { origin: string; prefix: string } | nul
 
 const dataProxy = devDataProxy()
 
+// Published generations still carry the thin catalog. A local harvest bite in
+// web/dev-bites lets the dev server answer those two files without the proxy.
+function localViolationBite(url: string | undefined): string | null {
+  const path = (url || '').split('?')[0]
+  const name = path === '/data/violation_codes.json' || path === '/data/violation_code_tops.json'
+    ? path.slice('/data/'.length)
+    : ''
+  if (!name) return null
+  const file = join(process.cwd(), 'dev-bites', name)
+  return existsSync(file) && statSync(file).isFile() ? file : null
+}
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-22',
   runtimeConfig: {
@@ -58,13 +72,32 @@ export default defineNuxtConfig({
   },
   vite: dataProxy
     ? {
+        plugins: [{
+          name: 'local-violation-bites',
+          configureServer(server) {
+            server.middlewares.use((req, res, next) => {
+              const file = localViolationBite(req.url)
+              if (!file) {
+                next()
+                return
+              }
+              res.statusCode = 200
+              res.setHeader('Content-Type', 'application/json; charset=utf-8')
+              res.setHeader('Cache-Control', 'no-store')
+              createReadStream(file).pipe(res)
+            })
+          }
+        }],
         server: {
           proxy: {
             '/data': {
               target: dataProxy.origin,
               changeOrigin: true,
               secure: true,
-              rewrite: (path) => `${dataProxy.prefix}${path}`
+              rewrite: (path) => `${dataProxy.prefix}${path}`,
+              bypass(req) {
+                return localViolationBite(req.url) ? req.url : undefined
+              }
             }
           }
         }

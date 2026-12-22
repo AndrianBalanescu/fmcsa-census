@@ -18,7 +18,7 @@ import {
 import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
 import FilingAuthorityModal from '~/components/FilingAuthorityModal.vue'
 import DeskDex from '~/components/DeskDex.vue'
-import StatColumnKey from '~/components/StatColumnKey.vue'
+import { flashStatLabels, statLabelsOn } from '~/composables/useStatLabelsFlash'
 import TopFilePoints from '~/components/TopFilePoints.vue'
 import CarrierRecordPanel from '~/components/CarrierRecordPanel.vue'
 import CompactCarrierRow from '~/components/CompactCarrierRow.vue'
@@ -34,12 +34,15 @@ import { siteUrl } from '~/composables/useSiteUrl'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { downloadDatasetForOffline, formatDatasetBytes, getOfflineDownloadPlan } from '~/composables/useDatasetCache'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
+import { CENSUS_COMPANY_FIELDS } from '~/composables/useCensusCompanyFields'
 import CarrierFilterBar from '~/components/CarrierFilterBar.vue'
 import {
   decodePredicates, decodeSort, defaultPredicates, defaultSortDirection, encodeDeskQuery,
   isDeskFilterParam, predicateCacheKey, sortLabel,
   type CarrierPredicate, type DeskSort, type SortKey
 } from '~/composables/useCarrierFilters'
+import { isSnapshotPreset, snapshotPresetLabel, type SnapshotPresetId } from '~/composables/useSnapshotPresets'
+import { boardStepCacheKey, boardStepLabel, boardStepQuery, parseBoardStep, type BoardStep } from '~/composables/useBoardStep'
 import {
   Search, Truck, ShieldCheck, ExternalLink, Zap, Phone, Mail, BookOpen,
   User, AlertCircle, CheckCircle2, XCircle, Star, History, SlidersHorizontal,
@@ -232,11 +235,17 @@ function deskDefaults(): CarrierPredicate[] {
 }
 
 const bootFilters = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
-const predicates = ref<CarrierPredicate[]>(bootFilters?.has('f') ? decodePredicates(bootFilters) : deskDefaults())
+const bootStep = parseBoardStep(bootFilters)
+const predicates = ref<CarrierPredicate[]>(bootFilters?.has('f') || bootStep ? decodePredicates(bootFilters || new URLSearchParams()) : deskDefaults())
+const snapshotPreset = ref<SnapshotPresetId | null>(isSnapshotPreset(bootFilters?.get('preset')) ? bootFilters!.get('preset') as SnapshotPresetId : null)
+const boardStep = ref<BoardStep | null>(bootStep)
 watch([defaultSearchField, defaultAuthority, defaultHazmatOnFile, defaultOosOnFile], () => {
   if (query.value.trim() || searched.value) return
   searchField.value = defaultSearchField.value
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('f')) return
+  if (typeof window !== 'undefined') {
+    const live = new URLSearchParams(window.location.search)
+    if (live.has('f') || parseBoardStep(live)) return
+  }
   predicates.value = deskDefaults()
 })
 const SHARED_PAGE_SIZE = 50
@@ -378,17 +387,13 @@ function openRecordAt(dot: number, event: { kind: 'inspection' | 'crash'; date: 
 }
 const historySearchFilter = ref('')
 const listScroll = ref<HTMLElement | null>(null)
-const listWidth = ref(0)
-const showRowPulse = computed(() => listWidth.value > 900)
 let listObserver: ResizeObserver | undefined
 
 function watchListWidth(el: HTMLElement | null) {
   listObserver?.disconnect()
   listObserver = undefined
   if (!el || typeof ResizeObserver === 'undefined') return
-  listObserver = new ResizeObserver(entries => {
-    const width = entries[0]?.contentRect.width
-    if (width) listWidth.value = width
+  listObserver = new ResizeObserver(() => {
     placeStatsKey()
   })
   listObserver.observe(el)
@@ -398,7 +403,6 @@ function watchListWidth(el: HTMLElement | null) {
 watch(listScroll, watchListWidth)
 
 const statsKeyInset = ref(0)
-const statsKeyWidth = ref(0)
 const statsKeyRow = ref(false)
 function placeStatsKey() {
   const host = document.querySelector('.stats-key-host')
@@ -413,7 +417,6 @@ function placeStatsKey() {
   const row = host.parentElement
   const rowLeft = row instanceof HTMLElement ? row.getBoundingClientRect().left : naturalLeft
   const room = countsBox.left - dexWidth - dexGap - naturalLeft
-  statsKeyWidth.value = Math.round(countsBox.width)
   statsKeyRow.value = room < 0
   const origin = room < 0 ? rowLeft : naturalLeft
   statsKeyInset.value = Math.max(0, Math.round(countsBox.left - dexWidth - dexGap - origin))
@@ -506,7 +509,7 @@ watch(() => [route.query, route.hash], () => {
 
 function lookupKey(parts: { group?: string | null; key?: string | null; dots?: string | null; dot?: string | null; mc?: string | null; q?: string | null; view?: string | null }) {
   const sort = currentSort()
-  return [parts.group || '', parts.key || '', parts.dots || '', parts.dot || '', parts.mc || '', parts.q || '', parts.view || '', predicateCacheKey(predicates.value), sort ? `${sort.key}:${sort.direction}` : ''].join('\n')
+  return [parts.group || '', parts.key || '', parts.dots || '', parts.dot || '', parts.mc || '', parts.q || '', parts.view || '', predicateCacheKey(predicates.value), snapshotPreset.value || '', boardStepCacheKey(boardStep.value), sort ? `${sort.key}:${sort.direction}` : ''].join('\n')
 }
 
 function currentViewId(): string | null {
@@ -684,8 +687,11 @@ function queryParam(name: string): string | null {
 function applyUrlState() {
   if (typeof window === 'undefined') return
   const params = new URLSearchParams(window.location.search)
-  if (params.has('f') || params.has('sort') || params.has('order')) {
+  snapshotPreset.value = isSnapshotPreset(params.get('preset')) ? params.get('preset') as SnapshotPresetId : null
+  boardStep.value = parseBoardStep(params)
+  if (params.has('f') || params.has('sort') || params.has('order') || snapshotPreset.value || boardStep.value) {
     if (params.has('f')) predicates.value = decodePredicates(params)
+    else if (boardStep.value) predicates.value = []
     if (params.has('sort')) {
       const next = decodeSort(params)
       sortColumn.value = next?.key ?? null
@@ -757,7 +763,7 @@ function applyUrlState() {
     query.value = qParam
     searchField.value = 'all'
     handleSearch(undefined, true)
-  } else if (params.has('f') && predicates.value.length) {
+  } else if ((params.has('f') && predicates.value.length) || snapshotPreset.value || boardStep.value) {
     query.value = ''
     handleSearch(undefined, true)
   } else if (queryParam('tab') === 'changes') {
@@ -898,7 +904,7 @@ watch(query, (newVal) => {
     searchField.value = 'all'
   }
   if (clean === '') {
-    if (predicates.value.length) void handleSearch(undefined, true)
+    if (predicates.value.length || snapshotPreset.value || boardStep.value) void handleSearch(undefined, true)
     else clearSearch()
     return
   }
@@ -1022,8 +1028,8 @@ function selectList(id: string) {
   void showTab('favorites')
 }
 
-const activeFiltersCount = computed(() => predicates.value.length)
-const narrowFiltersCount = computed(() => predicates.value.length)
+const activeFiltersCount = computed(() => predicates.value.length + (snapshotPreset.value ? 1 : 0) + (boardStep.value ? 1 : 0))
+const narrowFiltersCount = computed(() => predicates.value.length + (snapshotPreset.value ? 1 : 0) + (boardStep.value ? 1 : 0))
 
 const searchMeter = computed(() => {
   if (activeTab.value !== 'results') return ''
@@ -1060,8 +1066,26 @@ function closeWorkspaceTools() {
 function currentFilters(): SearchFilters {
   return {
     searchField: searchField.value,
-    predicates: predicates.value
+    predicates: predicates.value,
+    preset: snapshotPreset.value,
+    step: boardStep.value
   }
+}
+
+function clearSnapshotPreset() {
+  snapshotPreset.value = null
+  boardStep.value = null
+  if (!query.value.trim() && predicates.value.length === 0) {
+    results.value = []
+    searched.value = false
+    totalMatchCount.value = null
+    hasMoreResults.value = false
+    errorMessage.value = null
+    lastLookup = lookupKey({ q: null })
+    updateUrlParams({ q: null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: null })
+    return
+  }
+  void handleSearch(undefined, true)
 }
 
 function syncFloatSearch() {
@@ -1083,7 +1107,7 @@ watch(showFilters, () => nextTick(() => syncFloatSearch()))
 
 function onPredicates(next: CarrierPredicate[]) {
   predicates.value = next
-  if (!query.value.trim() && next.length === 0) {
+  if (!query.value.trim() && next.length === 0 && !snapshotPreset.value && !boardStep.value) {
     results.value = []
     searched.value = false
     totalMatchCount.value = null
@@ -1098,6 +1122,8 @@ function onPredicates(next: CarrierPredicate[]) {
 
 function onResetFilters() {
   predicates.value = deskDefaults()
+  snapshotPreset.value = null
+  boardStep.value = null
   if (!query.value.trim() && predicates.value.length === 0) {
     results.value = []
     searched.value = false
@@ -1164,6 +1190,8 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
     && (live.get('q') || '') === query.value.trim()
     && !live.get('group') && !live.get('key') && !live.get('dot') && !live.get('dots')
     && predicateCacheKey(predicates.value) === predicateCacheKey(decodePredicates(live))
+    && (live.get('preset') || '') === (snapshotPreset.value || '')
+    && boardStepCacheKey(parseBoardStep(live)) === boardStepCacheKey(boardStep.value)
     && (live.get('sort') || '') === (deskSort?.key || '')
     && ((live.get('order') || '') === (deskSort?.direction || '') || (!deskSort && !live.get('order')))
   if (!urlAlready) updateUrlParams({ q: query.value.trim() || null, dot: null, dots: null, group: null, key: null, tab: null, list: null, hash: null })
@@ -1328,8 +1356,9 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     'OOS Order Date', 'OOS Reason', 'Past OOS Rescinded', 'Authority Orders (History)',
     // Physical Address
     'Physical Street', 'City', 'State', 'ZIP', 'Country',
+    'Mailing Street', 'Mailing City', 'Mailing State', 'Mailing ZIP', 'Mailing Country',
     // Contact
-    'Phone', 'Email',
+    'Phone', 'Fax', 'Cell phone', 'Email',
     'Phone Active Matches', 'Phone Inactive Filings',
     'Email Active Matches', 'Email Inactive Filings',
     'Address Active Matches', 'Address Inactive Filings',
@@ -1344,6 +1373,7 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     'Safety Rating', 'Safety Rating Date', 'Review Date', 'Review Type',
     // Cargo Types
     'Hazmat Indicator', 'General Freight',
+    ...CENSUS_COMPANY_FIELDS.map(field => field.label),
     // Authority
     'Common Authority', 'Contract Authority', 'Broker Authority',
     'Property', 'Passenger', 'Household Goods', 'Private Authority', 'Enterprise',
@@ -1372,7 +1402,7 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
       const v = getVerification(c.dot)
       if (v?.allowedToOperate === 'Y') return 'Allowed (Official)'
       if (v?.allowedToOperate === 'N') return 'Not Allowed (Official)'
-      return 'Unverified'
+      return ''
     })(),
     flagRaw(c.mcs150_outdated),
     `"${(c.op_type || '').replace(/"/g, '""')}"`,
@@ -1385,7 +1415,14 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     c.st || '',
     c.zip || '',
     `"${(c.country || '').replace(/"/g, '""')}"`,
+    `"${(c.mail_street || '').replace(/"/g, '""')}"`,
+    `"${(c.mail_city || '').replace(/"/g, '""')}"`,
+    c.mail_st || '',
+    c.mail_zip || '',
+    `"${(c.mail_country || '').replace(/"/g, '""')}"`,
     c.phone || '',
+    c.fax || '',
+    c.cell_phone || '',
     `"${(c.email || '').replace(/"/g, '""')}"`,
     c.phone_carrier_count ?? '',
     c.phone_inactive_count ?? '',
@@ -1417,6 +1454,13 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     // flagRaw/flagLabel in useFieldLabels.
     flagRaw(c.hazmat_indicator),
     flagRaw(c.general_freight),
+    ...CENSUS_COMPANY_FIELDS.map(field => {
+      if (c.census_profile_cols_present === false) return ''
+      const value = c[field.key]
+      if (field.kind !== 'text') return value == null ? '' : value
+      if (field.key.startsWith('crgo_') && field.key !== 'crgo_cargoothr_desc') return flagRaw(value == null ? null : String(value))
+      return `"${String(value ?? '').replace(/"/g, '""')}"`
+    }),
     c.common_auth || '',
     c.contract_auth || '',
     c.broker_auth || '',
@@ -1608,6 +1652,20 @@ function updateUrlParams(params: { dot?: string | null; q?: string | null; dots?
   apply('tab', params.tab)
   apply('list', params.list)
   Object.assign(query, encodeDeskQuery(predicates.value, currentSort()))
+  if (snapshotPreset.value) {
+    query.f = '1'
+    query.preset = snapshotPreset.value
+  } else {
+    delete query.preset
+  }
+  delete query.avg
+  delete query.gap
+  delete query.gapv
+  delete query.run
+  delete query.runv
+  if (boardStep.value) {
+    Object.assign(query, boardStepQuery(boardStep.value))
+  }
   const hash = params.hash === undefined ? undefined : (params.hash ? `#${params.hash.replace(/^#/, '')}` : '')
   void router.replace(hash === undefined ? { query } : { query, hash })
 }
@@ -2402,11 +2460,13 @@ async function loadMoreCarriers() {
 
         <CarrierFilterBar
           :predicates="predicates"
+          :preset-label="snapshotPreset ? snapshotPresetLabel(snapshotPreset) : (boardStep ? boardStepLabel(boardStep) : '')"
           :sort="currentSort()"
           :menu-open="showFilters"
           @update:predicates="onPredicates"
           @update:sort="applySort"
           @open-menu="showFilters = true"
+          @clear-preset="clearSnapshotPreset"
           @reset="onResetFilters"
         />
       </div>
@@ -2427,7 +2487,7 @@ async function loadMoreCarriers() {
             type="button"
             class="search-filter"
             :class="{ on: !!mixBanner }"
-            title="Shuffle 22 filings, each a different shape on this snapshot"
+            title="Shuffle the filing mix: filing shapes plus carriers with recent ledger steps"
             aria-label="Filing mix"
             @click="openDeskMix"
           >
@@ -2490,7 +2550,7 @@ async function loadMoreCarriers() {
                 v-if="displayedCarriers.length > 0"
                 type="button"
                 @click="exportTableToCsv(displayedCarriers, activeTab === 'favorites' ? 'watchlist' : 'search-results')"
-                title="Export displayed rows as CSV — 81 columns. Operating permission is included and reads Unverified unless you have run a live QCMobile check. Blank match counts mean this snapshot did not publish them."
+                title="Export displayed rows as CSV — 81 columns. Allowed To Operate stays blank until that row has been compared with your QCMobile key. Blank match counts mean this snapshot did not publish them."
               >
                 Export CSV ({{ displayedCarriers.length }})
               </button>
@@ -2542,12 +2602,17 @@ async function loadMoreCarriers() {
           >
             <BookOpen class="w-4 h-4" />
           </button>
-          <StatColumnKey
-            :sort-column="sortColumn"
-            :sort-direction="sortDirection"
-            :width="statsKeyWidth || null"
-            @sort="toggleSort"
-          />
+          <button
+            type="button"
+            class="desk-dex desk-explain"
+            :class="{ on: statLabelsOn }"
+            title="Show the count labels for 3 seconds"
+            aria-label="Explain the counts"
+            :aria-pressed="statLabelsOn"
+            @click="flashStatLabels()"
+          >
+            <span>Explain</span>
+          </button>
         </div>
         </div>
       </div>
@@ -2634,8 +2699,9 @@ async function loadMoreCarriers() {
             :inspection-rows="datasetMeta?.row_counts?.inspections_history"
           />
           <div v-if="searchSlow && activeTab === 'results'" class="search-slow">
-            <p>Still reading the census in this tab. Download it once if you expect more searches — the next lookups stay on this machine and skip this wait.</p>
+            <p>Still reading the census in this tab. The same six files, and what this browser already stored, stay on Settings.</p>
             <button type="button" :disabled="offlineBusy" @click="keepDatasetLocal">{{ offlineBusy ? 'Downloading…' : 'Download for faster searches' }}</button>
+            <NuxtLink to="/settings#browser-files">Files on this browser</NuxtLink>
           </div>
         </div>
 
@@ -2655,11 +2721,16 @@ async function loadMoreCarriers() {
             <p class="empty-desk-lead">Each example is a value on the Werner filing, USDOT 53467.</p>
             <button type="button" class="empty-desk-mix" @click="openDeskMix">Open the filing mix</button>
             <div class="empty-desk-chips">
+              <div class="empty-desk-address">
+              <EntityChip kind="address" compact value="14507 Frontier Road" />
+            </div>
               <EntityChip kind="dot" compact :value="53467" />
               <EntityChip kind="mc" compact :value="138328" />
               <EntityChip kind="company" compact value="Werner" :dot="53467" />
+      
               <EntityChip kind="phone" compact value="402-895-6640" />
               <EntityChip kind="email" compact value="jaime.hamm@werner.com" />
+ 
               <button
                 v-for="example in DESK_EXAMPLES"
                 :key="example.kind"
@@ -2671,9 +2742,7 @@ async function loadMoreCarriers() {
                 <span class="empty-desk-sample">{{ example.label }}</span>
               </button>
             </div>
-            <div class="empty-desk-address">
-              <EntityChip kind="address" compact value="14507 Frontier Road, Omaha, NE 68138 US" />
-            </div>
+
             <p class="empty-desk-section">Lists on this snapshot</p>
             <div class="empty-desk-hashes">
               <button
@@ -2693,7 +2762,7 @@ async function loadMoreCarriers() {
         <div v-else>
           <div ref="listScroll" class="omc-list-scroll">
             <div v-for="c in displayedCarriers" :key="c.dot">
-              <CompactCarrierRow :carrier="c" :vintage="datasetMeta?.generated_at || null" :market="oosMarket" :top="topOf(c.dot)" :query="query" :open="expandedDot === c.dot" :wide="showRowPulse" @toggle="toggleExpand(c.dot)" @open-group="openSharedGroup($event.type, $event.key)" @open-top="openTopBoard(c.dot)" @open-event="openRecordAt(c.dot, $event)">
+              <CompactCarrierRow :carrier="c" :vintage="datasetMeta?.generated_at || null" :market="oosMarket" :top="topOf(c.dot)" :query="query" :open="expandedDot === c.dot" :sort-column="sortColumn" :sort-direction="sortDirection" @toggle="toggleExpand(c.dot)" @open-group="openSharedGroup($event.type, $event.key)" @open-top="openTopBoard(c.dot)" @open-event="openRecordAt(c.dot, $event)" @sort="toggleSort">
                 <template #watch>
                   <button type="button" :aria-pressed="listHas(c.dot)" :aria-label="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" :title="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" @click="toggleFavorite(c)"><Star class="w-4 h-4" :class="listHas(c.dot) ? 'fill-amber-400 text-amber-500' : 'text-slate-400'" /></button>
                 </template>
@@ -2835,6 +2904,7 @@ async function loadMoreCarriers() {
   line-height: 1.45;
 }
 .search-slow p { margin: 0; }
+.search-slow a { display: inline-block; margin-top: 8px; margin-left: 8px; color: var(--omc-accent); font-size: 12px; font-weight: 700; }
 .search-slow button, .change-sheet-bar button {
   margin-top: 8px;
   border: 1px solid var(--omc-accent);

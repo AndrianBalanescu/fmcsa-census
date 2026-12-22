@@ -40,6 +40,14 @@ function pointText(points: number | null): string | null {
   return '0.0, the same as the snapshot.'
 }
 
+const fileCut = computed(() => {
+  const raw = props.generatedAt
+  if (!raw) return ''
+  const ms = Date.parse(raw)
+  if (!Number.isFinite(ms)) return raw
+  return new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+})
+
 const emit = defineEmits<{ close: [] }>()
 
 function onKey(event: KeyboardEvent) {
@@ -64,8 +72,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
       <div class="dex-body">
         <section>
           <p>The driver comes first. Eighty tons of steel, and a human being behind the wheel. That is the skin in the game. Next is the owner who put their name on that equipment. Then the person who does the paperwork straight: a phone that is theirs, an email that is theirs, a name that answers. A blank stays blank.</p>
-          <p>Eight gigabytes of government records, packed into 400 megabytes of Parquet. A dozen searches on this page stay under a megabyte. We print the published snapshot, and the date on it.</p>
-          <p v-if="generatedAt">File dated {{ generatedAt }} UTC.</p>
+          <p>The federal extracts are cut into Parquet this browser searches. The byte counts for this cut are on <NuxtLink to="/status">Status</NuxtLink>.</p>
+          <p v-if="fileCut">Cut {{ fileCut }}. Federal files are checked every 5 minutes. This search is that cut.</p>
           <p>
             <button type="button" class="dex-budget" @click="openLoadBudget">Load budget</button>
             — which file this tab started, and the widget → file → MB gate before another desk widget.
@@ -79,7 +87,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         <section>
           <p>Any truck is a fleet. Any driver,operator, or company is people. Any wreck is wrecks. If you need a paragraph for that, pull over.</p>
           <p><b class="person">Blue</b> is a person on the filing. Officer names, the driver count, the CDL count, and the driver-inspection count.</p>
-          <p>Two Insp marks. The truck row is vehicle inspections, levels 1, 2, 5, and 6. The driver row is driver inspections, levels 1, 2, 3, and 6. Both are the 24-month file.</p>
+          <p>Two Insp marks. The compact list puts drivers first, then fleet. The driver Insp mark is driver inspections, levels 1, 2, 3, and 6. The fleet Insp mark is vehicle inspections, levels 1, 2, 5, and 6. Both are the 24-month file. Under each Insp count: that kind's violation count, the violation mark, then that kind's out-of-service count. 0 stays 0. A missing violation count stays blank as an em dash. The opened record uses that same compact row.</p>
+          <p>The book opens these marks. Explain puts the column labels in the counts block, and the full category names on the seven chips, for 3 seconds. Those boxes keep the same size as the counts. The chips drop their icons while those names are on. The seven chips otherwise print the count and the signed gap: crash rows, and roadside stops with that violation. VINs is the distinct 17-character count seen on inspections. The plate mark is that count. The italic seen under the Explain label is the same fact.</p>
         </section>
 
         <section>
@@ -98,7 +107,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
             <li><span class="swatch marked">−</span> Over this file's pooled share.</li>
             <li><b class="top">TOP 739</b> is the place. <b class="top">AVG +3.8</b> is the average of the two rows, and only when both rows have an inspection. Highest first. A tie breaks on the USDOT. Places 1 through 1,000 get a chip. Click it for places 1 through 50.</li>
           </ul>
-          <p>Crashes and violations stay counts. The paper does not say fault, and one inspection can hold several. Fleet, drivers, and CDL are the filing, not the score. No miles in the snapshot, so no per-mile rate. This is not a safety rating, and it does not decide who may haul.</p>
+          <p>Crashes and violations stay counts. The paper does not say fault, and one inspection can hold several. Fleet, drivers, and CDL are the filing. No miles in the snapshot, so no per-mile rate.</p>
           <p>A big fleet gets more inspections, so it also stacks more crashes and more violations. The count is how many. The signed number is this file's pooled share minus the company's share.<template v-if="heavy"> Of the {{ heavy.leaders }} companies with the most crashes, {{ heavy.crashGreen.toLocaleString('en-US') }} still have an AVG above zero. {{ holyLine(heavy.crashHoly) }} Of the {{ heavy.leaders }} with the most violations, {{ heavy.violGreen.toLocaleString('en-US') }} still have an AVG above zero. {{ holyLine(heavy.violHoly) }}</template> We don't sell fear, a fraud alarm, or a machine that decides who is dangerous.</p>
           <p>This is a research bench. Public files. The subtraction is on this page. If the math is wrong, the page is wrong.</p>
         </section>
@@ -169,6 +178,7 @@ p + p, p + ul, ul + p { margin-top: 8px; }
 ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 li { display: flex; align-items: flex-start; gap: 8px; }
 .person { color: var(--omc-num-drivers); }
+.dex-body a { color: #0f766e; font-weight: 750; }
 .dex-budget {
   display: inline;
   margin: 0;
@@ -186,7 +196,7 @@ li { display: flex; align-items: flex-start; gap: 8px; }
   display: flex;
   justify-content: center;
 }
-.dex-key :deep(.omc-counts) { width: min(100%, 214px); }
+.dex-key :deep(.omc-counts) { width: min(100%, 228px); }
 .dex-key :deep(.omc-counts)::before { display: none; }
 .dex-key :deep(.omc-k) {
   min-width: 0;

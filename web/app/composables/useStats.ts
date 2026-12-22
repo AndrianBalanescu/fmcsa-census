@@ -8,6 +8,8 @@ export interface StatLeaderItem {
   value: number | string
   metricLabel: string
   st?: string
+  /** Carriers that share this distinct AVG, gap, or run step. */
+  tied?: number
   key?: string
   /** Census status I filings on this key. Present on shared phone, email, and address boards. */
   inactiveCount?: number

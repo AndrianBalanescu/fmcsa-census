@@ -8,7 +8,7 @@ The carrier row shows the published company record: legal name and DBA, address,
 
 Opening the row loads that DOT's inspection history, roadside unit and VIN sightings, and shipper names recorded on inspections. Shared phone, email, and address keys open the other DOTs that carry the same normalized contact. Lists stay in the browser. A DOT list can be opened from the URL. `/embed/[dot]` is the same record for one DOT. `/stats` reads the compiled jurisdiction files, the roadside unit file, and the change ledger. Filing steps in that ledger stay. The feed opens on the last 24 hours.
 
-The app does not score a carrier, does not check who controls a mailbox, and does not decide a case. A blank safety rating is Unrated. Out of service is the order on the record. Authority is the common, contract, and broker filing, shown separately.
+A row is that published filing on the snapshot date, plus the 24-month inspection and crash counts and the gaps versus the pool. A blank safety rating is Unrated. Out of service is the order on the record. Authority is the common, contract, and broker filing, shown separately. A shared phone, email, or address is a contact match on the census.
 
 ## Run the app
 

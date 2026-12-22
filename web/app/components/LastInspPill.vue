@@ -61,8 +61,8 @@ const label = computed(() => {
   return `Last inspection dated ${shown.value}`
 })
 const title = computed(() => shown.value
-  ? `Newest inspection date in the published 24-month safety file: ${shown.value}. Roadside inspections in that file are reported by FMCSA and by state partners. The date is not a stamp from this site and it is not an operating verdict. Green-to-red on this line is only how recent that date is in the file.`
-  : `No inspection date in the 24-month safety file. Absence is not an out-of-service order and not a finding that the carrier stopped operating. The red tone marks a missing date in that file, not a score.`)
+  ? `Newest inspection date in the published 24-month safety file: ${shown.value}. Roadside inspections in that file are reported by FMCSA and by state partners. The date is the newest row in that file. Green-to-red on this line is how recent that date is.`
+  : `No inspection date in the 24-month safety file. The red tone marks a missing date in that file.`)
 const tone = computed(() => toneForDays(days.value))
 </script>
 

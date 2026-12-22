@@ -14,7 +14,7 @@ function count(value: number | null | undefined): string {
 }
 
 const description = computed(() =>
-  `Census hazmat indicator: ${flagLabel(props.indicator)}. Hazmat inspections in the 24-month file: ${count(props.inspections)}. Hazmat out-of-service results: ${count(props.oos)}. Not a safety score.`,
+  `Census hazmat indicator: ${flagLabel(props.indicator)}. Hazmat inspections in the 24-month file: ${count(props.inspections)}. Hazmat out-of-service results: ${count(props.oos)}.`,
 )
 </script>
 

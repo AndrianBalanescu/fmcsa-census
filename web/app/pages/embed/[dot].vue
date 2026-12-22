@@ -94,11 +94,6 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
                 :class="carrier.status === 'A' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : dark ? 'bg-slate-800 text-slate-300 border-slate-600' : 'bg-slate-50 text-slate-500 border-slate-200'">
                 {{ carrier.status === 'A' ? 'Active' : carrier.status === 'I' ? 'Inactive' : carrier.status === 'P' ? 'Pending' : 'Not on file' }}
               </span>
-              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9px]"
-                :class="dark ? 'bg-slate-800 text-slate-300 border-slate-600' : 'bg-slate-50 text-slate-500 border-slate-200'"
-                title="Bulk federal data contains no operating verdict. Only an official live lookup can answer that — this badge does not.">
-                Allowed: Unverified
-              </span>
             </div>
             <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap mt-0.5 text-[10px]" :class="subTone">
               <span class="inline-flex items-center gap-1"><MapsMark class="w-3 h-3" />{{ formatCityState(carrier.city, carrier.st, carrier.zip, carrier.country) }}</span>
@@ -110,7 +105,7 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
           </div>
           <a :href="verifyHref" target="_blank" rel="noopener noreferrer"
             class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[9px] font-semibold shrink-0 bg-emerald-600 text-white hover:bg-emerald-700"
-            title="Open the full record with sources and queries on TransparentDOT">
+            title="Open the full record with sources and queries on OhMyCarrier">
             Verify <ExternalLink class="w-2.5 h-2.5" />
           </a>
         </div>
@@ -138,9 +133,9 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
             <StatCell label="Power Units" :value="carrier.power_units ?? '—'" :sub="`${carrier.truck_units ?? 0} st · ${carrier.bus_units ?? 0} bus`" tooltip="Powered motor vehicle units on the federal census filing." />
             <StatCell label="Drivers" :value="carrier.drivers ?? '—'" :sub="`${carrier.total_cdl ?? 0} CDL`" tooltip="Reported drivers on the census filing." />
             <StatCell label="Inspections 24M" :value="carrier.insp_total ?? 0" :sub="carrier.last_insp_date ? `last ${formatDate(carrier.last_insp_date)}` : 'no date'" tooltip="Roadside inspection events in the federal 24-month safety window." />
-            <StatCell label="Violations 24M" :value="carrier.viol_total ?? 0" :sub="carrier.insp_total ? `${Math.round((carrier.viol_total / carrier.insp_total) * 100) / 100} /insp` : 'no insp to divide'" tooltip="Total roadside violations; per-inspection is a ratio of recorded counts, not a risk score." />
-            <StatCell label="Crashes 24M" :value="carrier.crash_total ?? 0" :sub="`${carrier.crash_fatal ?? 0}f · ${carrier.crash_injury ?? 0}i · ${carrier.crash_tow ?? 0}t`" :tone="carrier.crash_fatal ? 'bad' : 'default'" tooltip="State-reported crash involvements — severity categories overlap, no fault determined." />
-            <StatCell label="Safety Rating" :value="safetyRatingLabel(carrier.safety_rating)" :sub="carrier.safety_rating_date ? `rated ${formatDate(carrier.safety_rating_date)}` : 'no rating date'" :mono="false" tooltip="S/C/U after an FMCSA review. 'Unrated' = no published review rating — absence is not a negative verdict." />
+            <StatCell label="Violations 24M" :value="carrier.viol_total ?? 0" :sub="carrier.insp_total ? `${Math.round((carrier.viol_total / carrier.insp_total) * 100) / 100} /insp` : 'no insp to divide'" tooltip="Total roadside violations in the 24-month file. Per-inspection is that count divided by inspections." />
+            <StatCell label="Crashes 24M" :value="carrier.crash_total ?? 0" :sub="`${carrier.crash_fatal ?? 0}f · ${carrier.crash_injury ?? 0}i · ${carrier.crash_tow ?? 0}t`" :tone="carrier.crash_fatal ? 'bad' : 'default'" tooltip="State-reported crash involvements in the 24-month file. Severity categories overlap." />
+            <StatCell label="Safety Rating" :value="safetyRatingLabel(carrier.safety_rating)" :sub="carrier.safety_rating_date ? `rated ${formatDate(carrier.safety_rating_date)}` : 'no rating date'" :mono="false" tooltip="Census safety rating after an FMCSA review: Satisfactory, Conditional, or Unsatisfactory. Unrated means no published review rating." />
             <StatCell label="Revocations" :value="carrier.auth_revocations" :sub="carrier.auth_revocations > 0 ? 'historical' : 'none historical'" :tone="carrier.auth_revocations > 0 ? 'warn' : 'default'" tooltip="Historical authority revocation orders — a historical order is not a current verdict." />
             <StatCell label="MCS-150" :value="formatDate(carrier.mcs150_date)" :sub="carrier.mcs150_outdated === 'Y' ? '>24M old' : carrier.mcs150_date ? 'Current' : 'Not on filing'" tooltip="Last biennial MCS-150 update. Stale filing = data may be old, not non-compliance." />
           </div>
@@ -174,7 +169,7 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
               <span v-for="s in shippers" :key="s.shipper"
                 class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-[8.5px] font-medium"
                 :class="dark ? 'bg-slate-800 border-slate-600 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'"
-                :title="`${s.shipper}: ${s.loads} BOL${s.loads > 1 ? 's' : ''} on roadside cargo waybills — observed jobs, not an endorsement`">
+                :title="`${s.shipper}: ${s.loads} shipper-text row${s.loads > 1 ? 's' : ''} on roadside inspections`">
                 <span class="truncate max-w-[80px]">{{ s.shipper }}</span>
                 <span class="font-mono text-[7.5px] font-bold text-indigo-500">{{ s.loads }}</span>
               </span>
@@ -185,10 +180,10 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
 
         <!-- honesty footer -->
         <div class="mt-2 pt-1.5 border-t flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[8px]" :class="dark ? 'border-slate-700 text-slate-400' : 'border-slate-100 text-slate-500'">
-          <span class="inline-flex items-center gap-1"><ShieldCheck class="w-3 h-3 text-emerald-500" /> Facts from public FMCSA datasets — not an endorsement or operating verdict.</span>
+          <span class="inline-flex items-center gap-1"><ShieldCheck class="w-3 h-3 text-emerald-500" /> Facts from public FMCSA datasets on this snapshot.</span>
           <span>Dataset as of <span class="font-mono">{{ generatedAt }}</span>.</span>
           <a :href="verifyHref" target="_blank" rel="noopener noreferrer" class="text-emerald-600 hover:underline font-semibold">Verify this record ↗</a>
-          <span>· TransparentDOT · AGPL-3.0</span>
+          <span>· OhMyCarrier · AGPL-3.0</span>
         </div>
       </template>
     </div>

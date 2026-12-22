@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CheckCircle2, XCircle, AlertCircle } from 'lucide-vue-next'
+import { CheckCircle2, XCircle } from 'lucide-vue-next'
 import { formatTimestamp } from '~/composables/useCarrierPresentation'
 
 const props = withDefaults(defineProps<{
@@ -19,7 +19,6 @@ const props = withDefaults(defineProps<{
 
 const isAllowed = computed(() => props.status === 'Y')
 const isNotAllowed = computed(() => props.status === 'N')
-const isUnverified = computed(() => !props.status || (props.status !== 'Y' && props.status !== 'N'))
 
 const tooltipText = computed(() => {
   if (isAllowed.value) {
@@ -30,7 +29,7 @@ const tooltipText = computed(() => {
     const timeStr = props.fetchedAt ? ` at ${formatTimestamp(props.fetchedAt)}` : ''
     return `Verified NOT Allowed to Operate by official ${props.source}${timeStr}`
   }
-  return 'Operating permission unverified in bulk data. Bulk FMCSA records do not convey official operating status. Verify live via official FMCSA QCMobile API.'
+  return ''
 })
 
 const badgeClass = computed(() => {
@@ -58,6 +57,7 @@ const iconSizeClass = computed(() => {
 
 <template>
   <span
+    v-if="isAllowed || isNotAllowed"
     class="carrier-operating-status inline-flex items-center gap-1 rounded-md font-bold border transition select-none"
     :class="[badgeClass, sizeClass]"
     :title="tooltipText"
@@ -70,11 +70,6 @@ const iconSizeClass = computed(() => {
     <template v-else-if="isNotAllowed">
       <XCircle :class="[iconSizeClass, 'text-rose-600 shrink-0']" />
       <span>NOT Allowed (Official)</span>
-    </template>
-
-    <template v-else>
-      <AlertCircle :class="[iconSizeClass, 'text-slate-400 shrink-0']" />
-      <span>{{ compact ? 'Unverified' : 'Allowed: Unverified' }}</span>
     </template>
   </span>
 </template>

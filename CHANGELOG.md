@@ -1,6 +1,28 @@
 # Changelog
 
+## 2026-12-21
+
+- The QCMobile live check is a separate job after harvest. It walks the published guide lists and filing-shape lists, waits 5 to 10 seconds between lookups, and stops on HTTP 429. Extra keys can be added as `FMCSA_WEBKEY_2` or `FMCSA_WEBKEYS`. Each run writes `qcmobile-daily.json`. The publisher environment on 2026-12-21 had no `FMCSA_WEBKEY`, so the live check stayed skipped.
+- The opened-carrier inspection list is a labeled docket: report number and MCMIS inspection id, Clean/OOS stamp, full citation text, SMS severity when the catalog has it, and a search mark on each citation. Docket search reads make, VIN, plate, report, inspection id, place, and citation text, including a code typed without punctuation. Harvest still stores the published MCMIS code. The list pages the history file 25 rows at a time and prints the dates of the rows in view. A filters control beside the calendar keeps OOS rows, violation rows, one inspection level, or one report state from that USDOT’s history file.
+- The change ledger now compares the remaining census company filing columns that were on `az4n-8mr2` and not on the snapshot: cargo-type flags besides general freight, owned/term/trip equipment counts, classification, extra dockets, prior-revoke, driver-radius counts, fleet size, DUNS, counties, undeliverable flags, and the other unused census profile columns. A column missing on the previous snapshot is a baseline. The filing sheet shows those values when the published profile has the columns. `#cargo_type_changes` and `#equipment_count_changes` list carriers with those steps. Generation `20261221T154412Z-7bf6e90ce65d` still has none of those rows.
+
+## 2026-12-20
+
+- The change ledger now compares company filing fields that the snapshot already stored and did not diff: legal name, DBA, officers, MC, organization, carrier/shipper, physical and mailing address, phone, fax, cell, and email. Bus units, intrastate drivers, rating and review dates, census add date, and bond/cargo required flags are in the same comparison. A column missing on the previous snapshot is a baseline, not a change for every DOT. The opened record and the filing sheet show the step when the new value still matches the filing. `#company_identity_changes` and `#contact_changes` list carriers with those steps. The current published ledger has none of those rows until the next harvest writes them.
+
+## 2026-12-19
+
+- Filing DIFF marks on the opened record are small, unbold, and sit above the baseline. A mark appears only when the latest ledger step still matches the current filing. The filing mix and the snapshot lists now include carriers with those recent steps.
+- `/violations` reads the compiled SMS code census. Opening a code reads `violation_code_tops.json` when that file is in the generation, and otherwise the citation parquet. A selected inspection chip links to that SMS code when the catalog has it. Inspection lines keep the section punctuation; the catalog writes the code without it.
+- Visible search rows share one inspection-history read for the pulse candles and one for the in-a-row counts.
+
+## 2026-12-17
+
+- A tied step on the AVG, category-gap, and inspection-run boards names an active or pending carrier with a legal name, then the latest inspection in the safety file, then the longest driver-clear run, then the lowest USDOT. The shared place on the AVG chip still breaks on USDOT.
+
 ## 2026-12-16
+
+- `/stats` lists a top 100 for each of the seven category gaps, highest gap first. The minimum, maximum, and mean on the card are those 100 values. A filing the row leaves blank is left off the board.
 
 - `truck_analytics.py` retries a transient Socrata failure five times. If the retries fail and `truck_analytics.json` is already a finished aggregate, that file stays and publication continues. A missing file, or a group total that does not reconcile, still stops the run.
 - `/status` reads `rowsUpdatedAt` from `meta.json` on every input. Inspections and crashes are labeled as a `change_date` merge; the other eight inputs are the whole file. The VIN index no longer says it carries the inspection reference. `carrier_signals`, `category_pool`, `snapshot_stats`, and `inactive_contacts` have labels. The page no longer states a hardcoded dataset date.
