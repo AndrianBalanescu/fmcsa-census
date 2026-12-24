@@ -62,6 +62,75 @@ function localDevBite(url: string | undefined): string | null {
   return existsSync(file) && statSync(file).isFile() ? file : null
 }
 
+function devDataPlugin(config: { selector: string; base: string }) {
+  return {
+    name: 'local-dev-data-proxy',
+    configureServer(server: any) {
+      // Resolve the live generation pointer per request (short TTL), so a
+      // long-running dev server follows a publication without a restart.
+      let cachedBase = config.base
+      let cachedAt = 0
+      function currentBase(): string {
+        const pinned = (process.env.NUXT_PUBLIC_DATA_BASE_URL || '').trim()
+        if (pinned) return pinned
+        if (Date.now() - cachedAt < 15_000) return cachedBase
+        const next = liveGenerationBase(config.selector)
+        if (generationProxy(next)) cachedBase = next
+        cachedAt = Date.now()
+        return cachedBase
+      }
+      server.middlewares.use((req: any, res: any, next: () => void) => {
+        const file = localDevBite(req.url)
+        if (file) {
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-store')
+          createReadStream(file).pipe(res)
+          return
+        }
+        const url = req.url || ''
+        if (!url.startsWith('/data/')) {
+          next()
+          return
+        }
+        const proxy = generationProxy(currentBase())
+        if (!proxy) {
+          res.statusCode = 502
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.end('{"error":"Dev data generation base is invalid"}')
+          return
+        }
+        const target = new URL(proxy.prefix + url, proxy.origin)
+        const headers: Record<string, string> = {}
+        for (const name of ['range', 'accept', 'if-none-match', 'if-modified-since']) {
+          const value = req.headers[name]
+          if (typeof value === 'string') headers[name] = value
+        }
+        headers['user-agent'] = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : 'curl/8.5.0'
+        const upstream = httpsRequest(target, { method: req.method, headers }, (response) => {
+          res.statusCode = response.statusCode || 502
+          for (const [key, value] of Object.entries(response.headers)) {
+            if (value === undefined || key === 'transfer-encoding' || key === 'connection') continue
+            res.setHeader(key, value)
+          }
+          if (url.split('?')[0] === '/data/generation.json') res.setHeader('Cache-Control', 'no-store')
+          response.pipe(res)
+        })
+        upstream.on('error', (error: Error) => {
+          if (res.headersSent) {
+            res.destroy()
+            return
+          }
+          res.statusCode = 502
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.end(JSON.stringify({ error: `Dev data proxy failed: ${error.message}` }))
+        })
+        req.pipe(upstream)
+      })
+    }
+  }
+}
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-22',
   runtimeConfig: {
@@ -72,74 +141,7 @@ export default defineNuxtConfig({
     }
   },
   vite: dataProxy
-    ? {
-        plugins: [{
-          name: 'local-dev-data-proxy',
-          configureServer(server) {
-            // Resolve the live generation pointer per request (short TTL), so a
-            // long-running dev server follows a publication without a restart.
-            let cachedBase = dataProxy.base
-            let cachedAt = 0
-            function currentBase(): string {
-              const pinned = (process.env.NUXT_PUBLIC_DATA_BASE_URL || '').trim()
-              if (pinned) return pinned
-              if (Date.now() - cachedAt < 15_000) return cachedBase
-              const next = liveGenerationBase(dataProxy.selector)
-              if (generationProxy(next)) cachedBase = next
-              cachedAt = Date.now()
-              return cachedBase
-            }
-            server.middlewares.use((req, res, next) => {
-              const file = localDevBite(req.url)
-              if (file) {
-                res.statusCode = 200
-                res.setHeader('Content-Type', 'application/json; charset=utf-8')
-                res.setHeader('Cache-Control', 'no-store')
-                createReadStream(file).pipe(res)
-                return
-              }
-              const url = req.url || ''
-              if (!url.startsWith('/data/')) {
-                next()
-                return
-              }
-              const proxy = generationProxy(currentBase())
-              if (!proxy) {
-                res.statusCode = 502
-                res.setHeader('Content-Type', 'application/json; charset=utf-8')
-                res.end('{"error":"Dev data generation base is invalid"}')
-                return
-              }
-              const target = new URL(proxy.prefix + url, proxy.origin)
-              const headers: Record<string, string> = {}
-              for (const name of ['range', 'accept', 'if-none-match', 'if-modified-since']) {
-                const value = req.headers[name]
-                if (typeof value === 'string') headers[name] = value
-              }
-              headers['user-agent'] = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : 'curl/8.5.0'
-              const upstream = httpsRequest(target, { method: req.method, headers }, (response) => {
-                res.statusCode = response.statusCode || 502
-                for (const [key, value] of Object.entries(response.headers)) {
-                  if (value === undefined || key === 'transfer-encoding' || key === 'connection') continue
-                  res.setHeader(key, value)
-                }
-                if (url.split('?')[0] === '/data/generation.json') res.setHeader('Cache-Control', 'no-store')
-                response.pipe(res)
-              })
-              upstream.on('error', (error) => {
-                if (res.headersSent) {
-                  res.destroy()
-                  return
-                }
-                res.statusCode = 502
-                res.setHeader('Content-Type', 'application/json; charset=utf-8')
-                res.end(JSON.stringify({ error: `Dev data proxy failed: ${error.message}` }))
-              })
-              req.pipe(upstream)
-            })
-          }
-        }]
-      }
+    ? { plugins: [devDataPlugin(dataProxy)] }
     : undefined,
   ssr: true,
   css: [
