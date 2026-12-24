@@ -20,7 +20,7 @@ The app shows the published record: the filing, the fleet, the inspections, the 
 
 ## When you change code
 
-1. Follow the value: producer function → DuckDB query → component → export. Update the row in `docs/DATA-SEMANTICS.md` in the same change. If the change adds, retires, or changes the status of a visitor-facing feature, update `docs/FEATURES.md` in the same change.
+1. Follow the value: producer function → DuckDB query → component → export. Update the row in `docs/DATA-SEMANTICS.md` in the same change. If the change adds, retires, or changes the status of a visitor-facing feature, update `docs/FEATURES.md` in the same change. Write the CHANGELOG entry for the driver: plain words for what changed on screen, the bug it fixes, and what stays the same.
 2. Keep NULL, `0`, `N`, `Y`, and `X` distinct. Map codes explicitly. A missing safety rating is Unrated.
 3. Stay on the shared DuckDB connection. Reuse `resolveDataSource` and `siteUrl`. Do not open a database per row.
 4. Show loading, empty, error, and stale as different states. A failed query is not "no records."

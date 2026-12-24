@@ -2,11 +2,18 @@
 
 ## 2026-12-24
 
-- Visible list rows share one derived carrier score, one clear-run read, and one resize observer; chart colors and the UI font stack come from the desk tokens. The declared-but-never-loaded Inter declaration is gone, so the system UI stack is named explicitly. No printed value changes.
+- The list works out each carrier's numbers once and draws all rows from that one copy. The small inspection-history bars on the visible rows ask the file once for the whole page instead of once per row. What you see on screen did not change; the page just does less work behind it.
+- The number columns in the compact row line their digits up, so a count does not shove its neighbours sideways when it changes.
+- If a new day's snapshot is published while the page is open, the page reloads itself onto the new snapshot instead of mixing old and new numbers.
+- Bug: a carrier with 5 or more inspections and no recorded out-of-service rate showed a file-point gap made up from a missing rate. The gap now stays blank, the same as the harvest file prints it.
+- The harvest has one 24-month cut-off helper instead of two copies, so two output files cannot disagree by a day.
+- Under the hood: a client/ingest parity check runs on every change (it caught the missing-rate bug above), the old out-of-service regression fixture now carries every column the producer reads, and eleven unused screens and two unused audit helpers were removed. Chart colours and the page font now come from the same desk tokens; the page uses your device's normal reading font (the old Inter name was never downloaded, so nothing changed on screen).
 
 - The opened carrier record shows the latest 10 filing steps as a compact full-width list. Each row keeps the field, old value, new value, signed fleet-count delta, and observed date. On a phone the row stacks the field with the delta and the old-to-new pair with the date.
 
 ## 2026-12-23
+
+- The search box no longer searches on every keystroke. A query runs on Enter or the Search button, so a stray key cannot replace the results or the URL while typing. The field reset for a numeric scope still runs on submit.
 
 - The compact list row header adds a saved Labels switch. When it is on, the seven category-gap chips print short category names (Driving, Crash, Hours, Maint, Drugs, Hazmat, Fitness) in place of the icons while the count and signed gap stay visible.
 

@@ -32,6 +32,7 @@ On generation `20261222T180846Z-9c457c6b4842`, measured 2026-12-22 from that gen
 | 8-digit MCMIS inspection id | live | `/`, All fields | `inspections_history.inspection_id` |
 | VIN (17 characters) or plate | experimental | `/` | `vin_plate_index.parquet` |
 | Scoped field miss widens to All fields; filters stay | live | `/` | same query |
+| Search runs on Enter or the Search button, not as you type | live | `/` | typing edits the box only; a stray key does not replace results or the URL until submit |
 | Inactive registration lookup for an exact DOT or MC | live | `/`, Settings toggle | `inactive_census.parquet` |
 | Paste two or more USDOTs in the search box, max 100 | live | `/` | `?dots=` |
 | Bulk paste of USDOT or MC numbers, max 100 | live | bulk modal | `batchLookupCarriers` |
@@ -70,6 +71,8 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Copy a list as a `?dots=` link, max 100 | live | `/` | URL |
 | List and cards | live | `/` | same search result |
 | Page size 50, load more | live | `/` | current query |
+| Open tab follows a new published snapshot | live | `/` | `meta.json` `dataset_version` change reloads the page so USDOT-keyed caches start from the new generation. |
+
 | CSV export of loaded rows, or of the match up to 50,000 | live | `/` | current query |
 | Published hash lists (`#fill_changes`, size boards, shared contacts, …) | live | `/` | `usePublishedLists.ts` |
 | `/embed/[dot]` | live | embed URL | same opened record |
@@ -87,6 +90,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | 24-month inspections, crashes, violations, OOS | live | list row | `safety.parquet` |
 | Compact inspection subline: violation count and OOS count | live | list row | `driver_viol_total` / `vehicle_viol_total`; OOS is inspection count |
 | Seven category-gap chips versus the pool | live | list row, opened record | `carrier_signals.parquet` / `category_pool.json`. The seven chips stay on one compact row. A Labels switch in the list header replaces the seven icons with short category names and keeps the count and gap visible. Expand sits in the middle of the list-row footer, with an arrow on its left. |
+| Gap blank when a required rate is missing | live | list row, opened record | 5 or more inspections with no recorded OOS rate leaves the gap blank, matching `ingest/build_desk_signals.py`. |
 | AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
 | Inspection pulse and last inspection / crash | live | list row, opened record | `inspections_history.parquet` |
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
