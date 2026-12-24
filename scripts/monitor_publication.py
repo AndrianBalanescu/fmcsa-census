@@ -17,17 +17,22 @@ from verify_publication import REQUIRED_PARQUETS, REQUIRED_JSON
 APP_MARKERS = ("/_nuxt/", "<div id=\"__nuxt\"", "<div id=\"app\"")
 
 
-def fetch(url, headers=None):
+def fetch(url, headers=None, expected_bytes=None):
     host = urlparse(url).hostname or ""
     # The public file host rejects the library client. Federal catalog calls get the project identity.
     agent = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)" if host.endswith(("transportation.gov", "dot.gov", "eia.gov")) else "curl/8.5.0"
     request = urllib.request.Request(url, headers={"User-Agent": agent, "Accept-Encoding": "identity", **(headers or {})})
     with urllib.request.urlopen(request, timeout=30) as response:
-        # processed/truck_analytics.json is ~37 MB on generation 20261224T191111Z.
-        limit = 4 if (headers or {}).get("Range") else 128 * 1024 * 1024
-        body = response.read(limit + 1)
-        if len(body) > limit:
-            raise ValueError(f"{url}: response exceeds monitor read limit {limit}")
+        if (headers or {}).get("Range"):
+            body = response.read(5)
+        elif expected_bytes is not None:
+            # The receipt names the exact byte count, so that is the bound.
+            # Read one extra byte to detect a longer body; no arbitrary ceiling.
+            body = response.read(expected_bytes + 1)
+            if len(body) > expected_bytes:
+                raise ValueError(f"{url}: response is longer than the receipt's {expected_bytes} bytes")
+        else:
+            body = response.read()
         return response.status, response.headers, body
 
 
@@ -100,7 +105,7 @@ def verify_live_publication(site_url, r2_public_base_url, max_source_lag_hours):
         if not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str) or not isinstance(entry.get("bytes"), int):
             raise ValueError(f"invalid publication receipt entry: {required}")
         if required.endswith(".json"):
-            raw = fetch(urljoin(base, required))[2]
+            raw = fetch(urljoin(base, required), expected_bytes=entry["bytes"])[2]
             if len(raw) != entry["bytes"] or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
                 raise ValueError(f"publication receipt hash/size mismatch: {required}")
             documents[required] = json.loads(raw)
