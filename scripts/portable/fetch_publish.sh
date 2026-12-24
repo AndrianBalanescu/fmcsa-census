@@ -65,6 +65,22 @@ if [[ "$MODE" == check || "$MODE" == watch ]]; then
     fi
     changed="$(printf '%s' "$meta_json" | "$PYTHON" -c 'import json,sys; print("true" if json.load(sys.stdin)["changed"] else "false")')"
     log "FMCSA metadata changed=$changed"
+    # pipeline.py persists source_versions.json before publication. If a run dies
+    # before the public pointer and a published receipt are written, the metadata
+    # poll reports changed=false forever. Local source versions that differ from
+    # the last published receipt are an unpublished change: continue as run.
+    if [[ "$changed" != true && -f "$STATE_DIR/export/source_versions.json" && -f "$STATE_DIR/portable-published/source-versions.json" ]]; then
+        if ! "$PYTHON" - "$STATE_DIR/export/source_versions.json" "$STATE_DIR/portable-published/source-versions.json" <<'PENDING_PY'
+import json, sys
+local = json.load(open(sys.argv[1])).get("sources", {})
+published = json.load(open(sys.argv[2])).get("sources", {})
+raise SystemExit(0 if local == published else 1)
+PENDING_PY
+        then
+            log "Local source versions differ from the last published receipt; continuing as run"
+            changed=true
+        fi
+    fi
     fuel_due=0
     STATE_DIR="${STATE_DIR:-$PROJECT_DIR/data}" "$PYTHON" - <<'PY' || fuel_due=1
 import datetime, json, os, pathlib
@@ -222,7 +238,40 @@ else
     case "$changed" in true|false) ;; *) log 'Missing/invalid pipeline changed output'; exit 1;; esac
     log "FMCSA changed=$changed"
 fi
-if [[ -s "$STATE_DIR/export/roadside_units.parquet" && ( "$changed" == true || ! -s "$STATE_DIR/export/vin_decode.parquet" || ! -s "$STATE_DIR/export/vin_undecoded.json" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/vin_decode.parquet" ) ]]; then
+vin_needs_decode=0
+if [[ -s "$STATE_DIR/export/roadside_units.parquet" ]]; then
+    if [[ ! -s "$STATE_DIR/export/vin_decode.parquet" || ! -s "$STATE_DIR/export/vin_undecoded.json" ]] \
+        && [[ -n "${R2_PUBLIC_BASE_URL:-}" && -f "$STATE_DIR/portable-published/generation.json" && -f "$STATE_DIR/portable-published/publication-manifest.json" ]]; then
+        # A missing decode cache is restored from the last verified generation
+        # instead of calling NHTSA for all 242k keys again.
+        R2_PUBLIC_BASE_URL="$R2_PUBLIC_BASE_URL" STATE_DIR="$STATE_DIR" "$PYTHON" - <<'RESTORE_PY' || log "VIN cache restore was unavailable; decoding instead"
+import hashlib, json, os, pathlib, urllib.request
+root = pathlib.Path(os.environ["STATE_DIR"])
+published = root / "portable-published"
+generation = json.loads((published / "generation.json").read_text())["generation"]
+receipt = json.loads((published / "publication-manifest.json").read_text())["files"]
+base = os.environ["R2_PUBLIC_BASE_URL"].rstrip("/") + "/generations/" + generation + "/data/"
+for name in ("vin_decode.parquet", "vin_undecoded.json"):
+    target = root / "export" / name
+    if target.is_file() and target.stat().st_size > 0:
+        continue
+    entry = receipt[name]
+    request = urllib.request.Request(base + name, headers={"User-Agent": "curl/8.5.0"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        body = response.read()
+    if len(body) != entry["bytes"] or hashlib.sha256(body).hexdigest() != entry["sha256"]:
+        raise ValueError(f"restored {name} does not match the published receipt")
+    temporary = target.with_suffix(target.suffix + ".restore")
+    temporary.write_bytes(body)
+    os.replace(temporary, target)
+    print(f"Restored {name} from generation {generation}")
+RESTORE_PY
+    fi
+    if [[ ! -s "$STATE_DIR/export/vin_decode.parquet" || ! -s "$STATE_DIR/export/vin_undecoded.json" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/vin_decode.parquet" || "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/vin_undecoded.json" ]]; then
+        vin_needs_decode=1
+    fi
+fi
+if [[ "$vin_needs_decode" == 1 ]]; then
     log "Decoding roadside VINs with NHTSA vPIC"
     "$PYTHON" "$PROJECT_DIR/ingest/vin_decode.py" --source "$STATE_DIR/export/roadside_units.parquet" --output-dir "$STATE_DIR/export"
 fi
@@ -274,6 +323,8 @@ if [[ -f "$STATE_DIR/portable-published/portable-content-sha256" ]] && cmp -s da
     verify_public
     unset VERIFY_PUBLISHED_STATE
     log "Unchanged content: verified generation=$GENERATION; no upload"
+    cp data/export/source_versions.json "$STATE_DIR/portable-published/source-versions.json.part"
+    mv "$STATE_DIR/portable-published/source-versions.json.part" "$STATE_DIR/portable-published/source-versions.json"
     # Dispatch retry remains independent of successful publication state.
 else
 export GENERATION="$(date -u '+%Y%m%dT%H%M%SZ')-$("$PYTHON" -c 'import uuid; print(uuid.uuid4().hex[:12])')"
@@ -344,6 +395,8 @@ mv "$STATE_DIR/portable-published/publication-manifest.json.part" "$STATE_DIR/po
 mv "$STATE_DIR/portable-published/generation.json.part" "$STATE_DIR/portable-published/generation.json"
 cp data/export/portable-content-sha256 "$STATE_DIR/portable-published/portable-content-sha256.part"
 mv "$STATE_DIR/portable-published/portable-content-sha256.part" "$STATE_DIR/portable-published/portable-content-sha256"
+cp data/export/source_versions.json "$STATE_DIR/portable-published/source-versions.json.part"
+mv "$STATE_DIR/portable-published/source-versions.json.part" "$STATE_DIR/portable-published/source-versions.json"
 fi
 if [[ -n "${GH_TOKEN:-}" ]]; then
     export GH_TOKEN GH_REPO GH_REF

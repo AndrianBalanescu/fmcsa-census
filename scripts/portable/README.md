@@ -28,6 +28,13 @@ its root two levels above `scripts/portable`, independent of caller cwd.
 `--check-freshness` is a mutating pipeline invocation, NOT a dry run. Its exit
 code means success/failure, not changed/unchanged. The wrapper captures the
 pipeline's `GITHUB_OUTPUT` changed flag and never runs a redundant second build.
+`watch` also continues as `run` when `data/export/source_versions.json` differs
+from the source versions recorded at the last verified publication
+(`data/portable-published/source-versions.json`), so a run that died after the
+pipeline saved its versions is retried instead of stalling silently.
+`vin_decode.parquet` and `vin_undecoded.json` are restored from the last
+verified generation when missing, and decoded only when missing or older than
+`roadside_units.parquet` (not on every changed harvest).
 Fuel is refreshed even when FMCSA is unchanged. A content signature excludes only
 volatile fetch/generated timestamps for the three regenerated JSON artifacts;
 matching content triggers full prior-generation verification rather than upload.
