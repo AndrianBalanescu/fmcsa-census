@@ -192,11 +192,6 @@ interface CellMemo {
 
 const cellMemo = new Map<number, CellMemo>()
 
-/** Drop the per-USDOT gap cells when the dataset generation changes. */
-export function clearCategoryCellMemo() {
-  cellMemo.clear()
-}
-
 /** The seven gap cells for one carrier, computed once per signal change.
  *  Reads the reactive signals first so a component computed re-runs when they change. */
 export function categoryCellMap(

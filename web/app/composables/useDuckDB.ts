@@ -1305,14 +1305,7 @@ function mapHistoryRunLengths(row: Record<string, unknown> | undefined, now?: { 
 
 const runLengthCache = new Map<number, HistoryRunLengths | null>()
 const runLengthWaiters = new Map<number, Array<(value: HistoryRunLengths | null) => void>>()
-let carrierCacheEpoch = 0
 
-/** Drop the USDOT-keyed run caches when the dataset generation changes. */
-export function clearCarrierRunCaches() {
-  carrierCacheEpoch += 1
-  runLengthCache.clear()
-  runPlaceCache.clear()
-}
 let runLengthTimer: ReturnType<typeof setTimeout> | null = null
 let runLengthFlush: Promise<void> = Promise.resolve()
 
@@ -1437,7 +1430,6 @@ async function readHistoryRunLengths(dots: number[]): Promise<Map<number, Histor
 }
 
 async function flushHistoryRunLengths() {
-  const epoch = carrierCacheEpoch
   const waiters = new Map(runLengthWaiters)
   runLengthWaiters.clear()
   const dots = [...waiters.keys()]
@@ -1446,7 +1438,7 @@ async function flushHistoryRunLengths() {
     const found = await readHistoryRunLengths(dots)
     for (const dot of dots) {
       const value = found.get(dot) || emptyHistoryRunLengths()
-      if (epoch === carrierCacheEpoch) runLengthCache.set(dot, value)
+      runLengthCache.set(dot, value)
       for (const waiter of waiters.get(dot) || []) waiter(value)
     }
   } catch (err) {
@@ -2038,7 +2030,6 @@ async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunP
 }
 
 async function flushClearRunPlaces() {
-  const epoch = carrierCacheEpoch
   const waiters = new Map(runPlaceWaiters)
   runPlaceWaiters.clear()
   const dots = [...waiters.keys()]
@@ -2051,7 +2042,7 @@ async function flushClearRunPlaces() {
   }
   for (const dot of dots) {
     const value = found?.get(dot) ?? { vehicle: null, driver: null }
-    if (found && epoch === carrierCacheEpoch) runPlaceCache.set(dot, value)
+    if (found) runPlaceCache.set(dot, value)
     for (const waiter of waiters.get(dot) || []) waiter(value)
   }
 }

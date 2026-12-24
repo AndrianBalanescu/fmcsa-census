@@ -1,8 +1,5 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { siteUrl } from './useSiteUrl'
-import { clearCarrierRunCaches } from './useDuckDB'
-import { clearCategoryCellMemo } from './useCategoryGaps'
-import { clearVinSeenCache } from './useVinSeen'
 
 export interface DatasetMeta {
   dataset_version: string
@@ -86,12 +83,15 @@ export function useDatasetSync() {
       if (!res.ok) throw new Error(`meta.json returned HTTP ${res.status}`)
       const manifest: unknown = await res.json()
       if (!isDatasetMeta(manifest)) throw new Error('meta.json failed structural validation')
-      // A same-origin deploy can replace the Parquet files under this page; drop
-      // the USDOT-keyed caches when the generation changes so runs and cells refetch.
+      // A same-origin deploy can replace the Parquet files under this page. A
+      // partial cache clear would leave mounted rows waiting on requests that are
+      // never re-issued; a reload starts every USDOT-keyed cache from the new
+      // generation. A generation-pinned data base never changes this value.
       if (seenDatasetVersion !== null && seenDatasetVersion !== manifest.dataset_version) {
-        clearCarrierRunCaches()
-        clearCategoryCellMemo()
-        clearVinSeenCache()
+        if (typeof window !== 'undefined') {
+          window.location.reload()
+          return
+        }
       }
       seenDatasetVersion = manifest.dataset_version
       meta.value = manifest
