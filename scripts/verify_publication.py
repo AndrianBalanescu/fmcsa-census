@@ -19,7 +19,8 @@ REQUIRED_JSON = (
 OPTIONAL_JSON = (
     "market_weeks.json", "market_snapshots.json", "violation_codes.json",
     "violation_code_tops.json",
-    "snapshot_stats.json", "category_pool.json",
+    "snapshot_stats.json", "category_pool.json", "oos_recent.json",
+    "vin_undecoded.json",
 )
 # Written when the source CSV is present. Absent on a generation built before it.
 OPTIONAL_PARQUETS = (
@@ -32,6 +33,8 @@ OPTIONAL_PARQUETS = (
     "inactive_census",
     "trailer_seen",
     "carrier_signals",
+    "oos_orders",
+    "vin_decode",
 )
 
 def digest(path):

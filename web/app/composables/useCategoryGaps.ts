@@ -7,18 +7,18 @@ import {
   type SnapshotOosMarket,
 } from './useDuckDB'
 import { FILE_POINTS_FLOOR, shrunkShare } from './useFilePoints'
-import { formatFitCount } from './useCarrierPresentation'
-import { requestVinSeen, vinSeenCount } from './useVinSeen'
+import { formatFitCount, signedPoints } from './useCarrierPresentation'
+import { vinSeenCount } from './useVinSeen'
 
 /** Poster order. Numbers stand in until the icons arrive. */
 export const CATEGORY_GAPS = [
-  { n: 1, key: 'unsafe', label: 'Unsafe Driving' },
-  { n: 2, key: 'crash', label: 'Crash' },
-  { n: 3, key: 'hos', label: 'Hours-of-Service' },
-  { n: 4, key: 'maint', label: 'Vehicle Maintenance' },
-  { n: 5, key: 'drugs', label: 'Drugs / Alcohol' },
-  { n: 6, key: 'hazmat', label: 'Hazmat' },
-  { n: 7, key: 'fitness', label: 'Driver Fitness' },
+  { n: 1, key: 'unsafe', label: 'Unsafe Driving', short: 'Driving' },
+  { n: 2, key: 'crash', label: 'Crash', short: 'Crash' },
+  { n: 3, key: 'hos', label: 'Hours-of-Service', short: 'Hours' },
+  { n: 4, key: 'maint', label: 'Vehicle Maintenance', short: 'Maint' },
+  { n: 5, key: 'drugs', label: 'Drugs / Alcohol', short: 'Drugs' },
+  { n: 6, key: 'hazmat', label: 'Hazmat', short: 'Hazmat' },
+  { n: 7, key: 'fitness', label: 'Driver Fitness', short: 'Fitness' },
 ] as const
 
 export type CategoryGapKey = (typeof CATEGORY_GAPS)[number]['key']
@@ -96,26 +96,24 @@ export function categoryGap(inspections: number, hits: number, poolRate: number 
 export interface CategoryCell {
   n: number
   label: string
+  short: string
   text: string
   countText: string
   tone: 'clean' | 'marked' | 'same' | 'none'
   title: string
 }
 
-function signed(n: number): string {
-  if (n === 0) return '0.0'
-  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
-}
-
 function cell(n: number, label: string, gap: number | null, title: string, countText: string): CategoryCell {
-  if (gap == null) return { n, label, text: '—', countText, tone: 'none', title }
+  const short = CATEGORY_GAPS[n - 1]?.short ?? label
+  if (gap == null) return { n, label, short, text: '—', countText, tone: 'none', title }
   return {
     n,
     label,
-    text: signed(gap),
+    short,
+    text: signedPoints(gap),
     countText,
     tone: gap > 0 ? 'clean' : gap < 0 ? 'marked' : 'same',
-    title: `${title} ${signed(gap)} points versus the pool.`,
+    title: `${title} ${signedPoints(gap)} points versus the pool.`,
   }
 }
 
@@ -124,15 +122,16 @@ function stopRate(counts: CategoryStopCounts | null | undefined, key: Exclude<Ca
   return (100 * counts[key]) / counts.stops
 }
 
-export function categoryCells(
+function computeCategoryCells(
   carrier: CarrierSearchResult,
   market: SnapshotOosMarket | null | undefined,
+  vinSeen: number | null,
+  hits: Map<number, CategoryStopCounts>,
+  pool: CategoryStopCounts | null | undefined,
 ): CategoryCell[] {
   const filed = carrier.power_units ?? 0
   const vehicleInsp = carrier.vehicle_insp ?? 0
-  if (filed >= 100 && vehicleInsp * 10 < filed) requestVinSeen(carrier.dot)
-  const vinSeen = vinSeenCount(carrier.dot)
-  const stops = categoryHits.value.get(carrier.dot) ?? null
+  const stops = hits.get(carrier.dot) ?? null
   const crashCount = formatFitCount(carrier.crash_total)
   const countOf = (key: Exclude<CategoryGapKey, 'crash'>) => stops == null ? '—' : formatFitCount(stops[key])
   if (filingUnconfirmed(carrier.power_units, carrier.vehicle_insp, vinSeen)) {
@@ -141,7 +140,6 @@ export function categoryCells(
       : `Filed power units ${filed}. Distinct VINs seen ${vinSeen}. Vehicle inspections in the 24-month file ${vehicleInsp}. VINs under 1 percent and vehicle inspections under 10 percent, so these gaps stay blank.`
     return CATEGORY_GAPS.map(item => cell(item.n, item.label, null, title, item.key === 'crash' ? crashCount : countOf(item.key)))
   }
-  const pool = categoryPool.value
   return CATEGORY_GAPS.map(item => {
     if (item.key === 'crash') {
       const inspections = carrier.insp_total ?? 0
@@ -176,4 +174,48 @@ export function categoryCells(
           : `${item.label}. ${hits.toLocaleString('en-US')} of ${inspections.toLocaleString('en-US')} roadside stops had this violation. The pool share is ${poolShare}%.`
     return cell(item.n, item.label, gap, base, countText)
   })
+}
+
+export interface CategoryCellLookup {
+  list: CategoryCell[]
+  byN: Map<number, CategoryCell>
+}
+
+interface CellMemo {
+  carrier: CarrierSearchResult
+  market: SnapshotOosMarket | null | undefined
+  hits: Map<number, CategoryStopCounts>
+  pool: CategoryStopCounts | null | undefined
+  vinSeen: number | null
+  lookup: CategoryCellLookup
+}
+
+const cellMemo = new Map<number, CellMemo>()
+
+/** The seven gap cells for one carrier, computed once per signal change.
+ *  Reads the reactive signals first so a component computed re-runs when they change. */
+export function categoryCellMap(
+  carrier: CarrierSearchResult,
+  market: SnapshotOosMarket | null | undefined,
+): CategoryCellLookup {
+  const hits = categoryHits.value
+  const pool = categoryPool.value
+  const vinSeen = vinSeenCount(carrier.dot)
+  const memo = cellMemo.get(carrier.dot)
+  if (memo && memo.carrier === carrier && memo.market === market && memo.hits === hits && memo.pool === pool && memo.vinSeen === vinSeen) {
+    return memo.lookup
+  }
+  const list = computeCategoryCells(carrier, market, vinSeen, hits, pool)
+  const lookup: CategoryCellLookup = { list, byN: new Map(list.map(item => [item.n, item])) }
+  // A long session can search many USDOTs; the memo is a per-signal cache, not a store.
+  if (cellMemo.size >= 2000 && !cellMemo.has(carrier.dot)) cellMemo.clear()
+  cellMemo.set(carrier.dot, { carrier, market, hits, pool, vinSeen, lookup })
+  return lookup
+}
+
+export function categoryCells(
+  carrier: CarrierSearchResult,
+  market: SnapshotOosMarket | null | undefined,
+): CategoryCell[] {
+  return categoryCellMap(carrier, market).list
 }

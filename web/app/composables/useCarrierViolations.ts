@@ -94,25 +94,7 @@ async function violationSource(): Promise<{ conn: any; source: string } | null> 
   const url = await resolveDataSource(db, 'violations.parquet')
   if (!(await remoteParquetAvailable(url))) return null
   return { conn, source: url.replace(/'/g, "''") }
-}
-
-export async function fetchCarrierViolations(dotNumber: number): Promise<CarrierViolationRecord[]> {
-  const dot = Math.floor(Number(dotNumber))
-  if (!dot || dot <= 0) return []
-  const located = await violationSource()
-  if (!located) return []
-  const { conn, source } = located
-  const res = await conn.query(`
-    SELECT unique_id, insp_date, viol_code, basic_desc, group_desc, section_desc, oos, severity_weight
-    FROM '${source}'
-    WHERE dot = ${dot}
-    ORDER BY ymd DESC, viol_code
-    LIMIT ${VIOLATIONS_MAX_ROWS}
-  `)
-  return res.toArray().map(mapViolation)
-}
-
-export interface MonthCountRow {
+}export interface MonthCountRow {
   /** YYYYMM from the citation's parsed inspection date. */
   month: number
   key: string
@@ -405,18 +387,7 @@ export async function fetchTopCitedSection(dotNumber: number): Promise<CitedSect
 
 export function cachedViolationFile(): ViolationFileCensus | null {
   return fileCensus
-}
-
-export function cachedCommonViolations(): ViolationCodeStat[] | null {
-  return commonCodes
-}
-
-export async function fetchViolationFile(): Promise<ViolationFileCensus | null> {
-  const book = await loadCodeBook()
-  return book ? { rows: book.rows, carriers: book.carriers, codes: book.codes, updated: book.updated } : null
-}
-
-export async function fetchViolationPrevalence(codes: string[]): Promise<Map<string, ViolationPrevalence>> {
+}export async function fetchViolationPrevalence(codes: string[]): Promise<Map<string, ViolationPrevalence>> {
   const wanted = [...new Set(codes.map(smsCatalogCode).filter(Boolean))].filter(code => !prevalenceCache.has(code)).slice(0, 40)
   if (!wanted.length) return prevalenceCache
   const book = await loadCodeBook()
@@ -429,16 +400,7 @@ export async function fetchViolationPrevalence(codes: string[]): Promise<Map<str
 
 export async function fetchViolationCatalog(): Promise<ViolationCodeBook | null> {
   return loadCodeBook()
-}
-
-export async function fetchCommonViolations(limit = 8): Promise<ViolationCodeStat[] | null> {
-  const book = await loadCodeBook()
-  if (!book) return null
-  const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)))
-  return book.items.slice(0, safeLimit)
-}
-
-interface ViolationTopsBook {
+}interface ViolationTopsBook {
   names: Record<string, string>
   codes: Record<string, Partial<Record<'all' | '7' | '30' | '365', number[][]>>>
 }
@@ -524,16 +486,7 @@ export function compiledViolationWindows(book: ViolationCodeBook): ViolationCode
     monthFrom: book.monthFrom,
     yearFrom: book.yearFrom
   }))
-}
-
-export async function fetchCarriersForViolation(code: string, limit = 12): Promise<Array<{ dot: number; cites: number; name?: string }>> {
-  const safeLimit = Math.max(1, Math.min(25, Math.floor(limit)))
-  const hits = await fetchViolationCompanies(code, 0, safeLimit)
-  if (!hits) throw new Error('The citation file could not be read.')
-  return hits.map(hit => ({ dot: hit.dot, cites: hit.cites, name: hit.name }))
-}
-
-export interface ViolationWindowCut {
+}export interface ViolationWindowCut {
   latest: number
   weekFrom: number
   monthFrom: number

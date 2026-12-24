@@ -785,8 +785,8 @@ function buildCrashExp(view: string): ChartConfiguration | null {
     radial-gradient(1100px 420px at 8% -8%, #d7efe4 0%, transparent 55%),
     radial-gradient(800px 380px at 100% 0%, #d5e4f4 0%, transparent 48%),
     #e8f0f4;
-  color: #172b3a;
-  font: 14px/1.45 Inter, ui-sans-serif, system-ui, sans-serif;
+  color: var(--omc-ink);
+  font: 14px/1.45 var(--omc-font, ui-sans-serif, system-ui, sans-serif);
   padding: 4px 0 24px;
 }
 .lab-hero {
@@ -825,8 +825,8 @@ h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: -0.04em; }
   line-height: 1.4;
   min-height: calc(1.4em * 3);
 }
-.lab-status { margin: 6px 0 0; font-size: 11px; color: #526777; font-variant-numeric: tabular-nums; }
-.lab-status.bad { color: #8a5344; font-weight: 650; }
+.lab-status { margin: 6px 0 0; font-size: 11px; color: var(--omc-muted); font-variant-numeric: tabular-nums; }
+.lab-status.bad { color: var(--omc-num-crash); font-weight: 650; }
 .lab-section { max-width: none; width: 100%; margin: 0 0 8px; }
 .lab-section.mega-breakout {
   max-width: none;
@@ -851,7 +851,7 @@ h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: -0.04em; }
 }
 .picked .lab-sec { color: #086b5f; }
 .experiments .lab-sec { color: #6b4a2e; }
-.lab-sec-hint { margin: 0; font-size: 12px; color: #6b7e89; }
+.lab-sec-hint { margin: 0; font-size: 12px; color: var(--omc-chart-muted); }
 .lab-sec-hint code {
   font: 650 11px ui-monospace, SFMono-Regular, Menlo, monospace;
   background: #eef4f7;

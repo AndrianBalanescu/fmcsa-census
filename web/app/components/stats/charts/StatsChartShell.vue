@@ -45,7 +45,7 @@ withDefaults(defineProps<{
 
 <style scoped>
 .scs {
-  background: #fff;
+  background: var(--omc-surface);
   border: 1px solid #d5e2ea;
   border-radius: 14px;
   padding: 12px 12px 10px;
@@ -92,7 +92,7 @@ h2 {
   margin: 0;
   font-size: 14px;
   letter-spacing: -0.02em;
-  color: #172b3a;
+  color: var(--omc-ink);
 }
 .scs.compact h2 { font-size: 13px; }
 .scs.compact .scs-eye { display: none; }
@@ -104,6 +104,6 @@ h2 {
   .scs.compact .scs-frame { height: 188px; }
   .scs.compact.fill .scs-frame { height: auto; }
 }
-.scs-note { margin: 0; font-size: 11px; line-height: 1.4; color: #526777; }
+.scs-note { margin: 0; font-size: 11px; line-height: 1.4; color: var(--omc-muted); }
 .scs-foot { margin-top: 2px; }
 </style>

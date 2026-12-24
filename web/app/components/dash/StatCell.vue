@@ -75,7 +75,7 @@ const toneClass = computed(() => {
   outline: none;
 }
 .stat-cell-tip-icon {
-  color: #94a3b8;
+  color: var(--omc-slate-400);
 }
 .stat-cell-tip-wrap:hover .stat-cell-tip-icon,
 .stat-cell-tip-wrap:focus-visible .stat-cell-tip-icon {

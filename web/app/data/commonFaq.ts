@@ -1,61 +1,127 @@
-/** When this happens, do this. Same checks as the practice page, asked the way a desk actually asks. */
+/** Public questions for `/faq`. Site and record answers follow the published snapshot rules. */
+
+export type FaqGroup = 'site' | 'record'
 
 export interface CommonAnswer {
+  id: string
+  group: FaqGroup
   question: string
   answer: string
+  href?: string
+  hrefLabel?: string
 }
+
+export const FAQ_GROUPS: { id: FaqGroup | 'all'; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'site', label: 'This site' },
+  { id: 'record', label: 'The record' }
+]
 
 export const commonFaq: CommonAnswer[] = [
   {
-    question: 'A message offers a truck or a load. The MC number is real. What do I do?',
-    answer: 'Look up that USDOT and compare the address that just wrote with the email on the filing. Then call the phone on the filing, the number you looked up. If that desk does not know the load, stop.'
+    id: 'what-is-this',
+    group: 'site',
+    question: 'What is this site?',
+    answer: 'OhMyCarrier opens one dated public FMCSA snapshot in the browser: the filing, the fleet, the inspections, the crashes, and the gaps versus the pool. Search reads the published files in this browser.',
+    href: '/status',
+    hrefLabel: 'Snapshot status'
   },
   {
-    question: 'The email is Gmail. Is that a problem?',
-    answer: 'A Gmail that is the address on the filing is the desk on the record. A Gmail that is not on the filing is a different desk. The provider is not the signal. The match is.'
+    id: 'how-to-search',
+    group: 'site',
+    question: 'How do I look up a company?',
+    answer: 'Search takes a USDOT, an MC number, a name, an officer, a phone, an email, a VIN, a plate, or a report number. A bare 5-digit ZIP is read as a USDOT or MC number. It does not match the ZIP column.',
+    href: '/',
+    hrefLabel: 'Open search'
   },
   {
-    question: 'They called me and the caller ID looks right. Do I talk about the load?',
-    answer: 'Call them back on the number you looked up on the filing. The number on the screen can be spoofed. The callback goes to the desk on the record.'
+    id: 'live-fmcsa',
+    group: 'site',
+    question: 'Is this live FMCSA?',
+    answer: 'The page shows the published snapshot on the date printed on it. A QCMobile compare on an opened record uses the visitor’s own web key and lines the same fields up against the live response.',
+    href: '/status',
+    hrefLabel: 'Snapshot status'
   },
   {
-    question: 'SPF and DKIM pass. Am I done?',
-    answer: 'Those headers say the message came from that domain. A stolen mailbox passes them, because the message really did come from the real account. Call the phone on the filing. That is the second channel.'
+    id: 'search-in-browser',
+    group: 'site',
+    question: 'Does search send my query to a server?',
+    answer: 'Search runs in this browser over the published files. A search reads those files as needed. It does not download the whole publication first. There is no account on the query path. Settings can store six files in this browser for later searches on the same browser.',
+    href: '/settings',
+    hrefLabel: 'Browser files'
   },
   {
-    question: 'The sending domain was registered last week.',
-    answer: 'Look again, and still match the address and call back. A new domain is a reason to slow down. An old domain is not a pass. A lookalike can sit registered for years.'
+    id: 'inactive-lookup',
+    group: 'site',
+    question: 'Can I look up an inactive USDOT?',
+    answer: 'Name search reads the active and pending profile. An exact DOT or MC that is absent from that file can be read from the inactive census when the Settings toggle is on. Inspection, crash, and insurance figures are not loaded with that inactive row.',
+    href: '/settings',
+    hrefLabel: 'Settings'
   },
   {
-    question: 'The same thread now asks for a new bank account or a new pickup.',
-    answer: 'Confirm it on a second channel, by a call to the number on the filing. The request itself is the signal. The headers on that thread can be perfect.'
+    id: 'lists',
+    group: 'site',
+    question: 'Where do my lists live?',
+    answer: 'Watchlists and named lists stay in this browser. A shared list link holds at most 100 USDOTs. Lists are not an account on a server.',
+    href: '/',
+    hrefLabel: 'Open search'
   },
   {
-    question: 'The dashboard is green. Do I send the rate confirmation?',
-    answer: 'Green means the filing you looked up has no bad mark in that product. It does not mean the person who just wrote is that company. Match the address, then call back, then send.'
+    id: 'blank-field',
+    group: 'record',
+    question: 'Why is a field blank?',
+    answer: 'A blank field stays blank. Missing, 0, N, Y, and X stay distinct. The page does not fill a missing value with a guess.'
   },
   {
-    question: 'Someone says I stole a load.',
-    answer: 'Ask, in writing, for the original .eml and the whole thread. Line up your ELD, GPS, and proof of delivery for the hour they named. Answer in writing. The claim stays a claim until those files are attached.'
+    id: 'unrated',
+    group: 'record',
+    question: 'Why does the safety rating say Unrated?',
+    answer: 'A missing safety rating is Unrated. That is the census field as published. It is not a score this site computed.'
   },
   {
-    question: 'A product says it is 99% accurate.',
-    answer: 'Ask for the population, the period, the baseline, and a way to recompute it. A percentage with no denominator is a sentence. Three percentages in one paragraph are three separate claims.'
+    id: 'oos-order',
+    group: 'record',
+    question: 'What does OUT OF SERVICE mean on a company?',
+    answer: 'Out of service is an order on that record with no rescind date on this snapshot. Selection uses the rescind date. The OOS status letter is the USDOT registration status, not the order status. Registration, the order, and authority stay separate.'
   },
   {
-    question: 'Who holds what on a load?',
-    answer: 'The census holds the filed company. The shipper holds the freight and the payment. The broker holds the rate confirmation. The carrier office holds the mailbox on the filing and may book from another city. The driver holds the truck and the proof of delivery. A vetting desk holds a report it sells. A wrong block lands on the carrier. A load sent to the wrong inbox lands on the broker and the shipper.'
+    id: 'authority',
+    group: 'record',
+    question: 'What is authority on the filing?',
+    answer: 'Authority is the common, contract, and broker filing. The page shows it separately from registration and from an out-of-service order. A property grant is not a household-goods grant.'
   },
   {
-    question: 'What does the driver know that the office does not?',
-    answer: 'Where the truck was, the hours, and the signed delivery. The driver does not know who received the rate confirmation. An ELD cannot see the email. He is the one moving the freight at highway speed. The office is the one holding the inbox.'
+    id: 'fleet-counts',
+    group: 'record',
+    question: 'Are the truck and driver counts live?',
+    answer: 'Fleet and driver values are the MCS-150 filing on this snapshot. Reported miles are the MCS-150 figures stored on the current census row. They are not an odometer.'
   },
   {
-    question: 'Who pays when the office gets the message wrong?',
-    answer: 'The driver, and the carrier who owns the truck. A wrong report can freeze factoring. The fuel stop is where that shows up. The desk that sold the score does not buy the diesel.'
+    id: 'twenty-four-month',
+    group: 'record',
+    question: 'What is the 24-month window?',
+    answer: 'Inspection, crash, and violation counts on the carrier row come from the 731-day safety file. The opened inspection list is the history file for that USDOT. A missing inspection is a missing roadside row, not a finding that the filing is idle.'
   },
   {
-    question: 'What does the census record prove?',
-    answer: 'Who filed the company, the phone and email on that filing, the authority, and the date of the snapshot. It does not prove who is at the keyboard today.'
+    id: 'shared-contact',
+    group: 'record',
+    question: 'What does a shared phone, email, or address mean?',
+    answer: 'A shared phone, email, or address is a contact match on the census. It does not imply affiliation, common ownership, or fraud.'
+  },
+  {
+    id: 'avg',
+    group: 'record',
+    question: 'What is AVG on a carrier row?',
+    answer: 'AVG is the average of the vehicle row and the driver row on the safety file. It exists only when both rows have at least one inspection. A tie on the board breaks on USDOT.',
+    href: '/stats',
+    hrefLabel: 'Open stats'
+  },
+  {
+    id: 'stats-page',
+    group: 'record',
+    question: 'What is on the stats page?',
+    answer: 'National counts, charts, highway inspections, tractors, and Top 100 boards from this snapshot. A count on that page names the file it came from and the snapshot date.',
+    href: '/stats',
+    hrefLabel: 'Open stats'
   }
 ]

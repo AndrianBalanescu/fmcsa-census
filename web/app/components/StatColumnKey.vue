@@ -82,7 +82,7 @@ const emit = defineEmits<{
   border-radius: 3px 0 0 3px;
 }
 .vlabel span { display: block; font-size: 8.5px; line-height: 0.95; }
-.vlabel.drv { background: #d7e6f6; color: #1a56c4; }
+.vlabel.drv { background: #d7e6f6; color: var(--omc-num-drivers); }
 .vlabel.fleet { background: #e4ebf0; color: #3d5564; }
 .k {
   display: flex;
@@ -154,7 +154,7 @@ span.k { cursor: default; }
   justify-content: flex-end;
   gap: 2px;
 }
-.k.insp small.sub :deep(.stat-glyph) { width: 8px; height: 8px; color: #64748b; }
+.k.insp small.sub :deep(.stat-glyph) { width: 8px; height: 8px; color: var(--omc-slate-500); }
 @container (max-width: 200px) {
   .k { font-size: 8.5px; gap: 1px; }
   .k :deep(.stat-glyph) { width: 12px; height: 12px; }

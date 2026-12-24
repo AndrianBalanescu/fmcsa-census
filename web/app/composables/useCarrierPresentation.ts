@@ -109,6 +109,19 @@ export function formatRate(rate: number | null | undefined, digits = 1): string 
   return `${Number(rate).toFixed(digits)}%`
 }
 
+/** Exact grouped count. A blank stays an em dash. */
+export function exactCount(value: number | null | undefined): string {
+  if (value == null || Number.isNaN(Number(value))) return '—'
+  return Number(value).toLocaleString('en-US')
+}
+
+/** Signed file-points gap with one decimal. Zero prints 0.0, a blank stays blank. */
+export function signedPoints(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return ''
+  if (n === 0) return '0.0'
+  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
+}
+
 /**
  * Formats raw numeric count, preserving explicit 0 vs missing.
  * Missing or null returns '—' by default (never coercing missing to zero).

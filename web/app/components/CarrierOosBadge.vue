@@ -50,8 +50,8 @@ const description = computed(() => [
 }
 .carrier-oos-badge svg { width: 14px; height: 14px; }
 .carrier-oos-badge--unknown {
-  border-color: #cbd5e1;
+  border-color: var(--omc-slate-300);
   background: #f1f5f9;
-  color: #475569;
+  color: var(--omc-slate-600);
 }
 </style>

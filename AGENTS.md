@@ -12,6 +12,7 @@ The app shows the published record: the filing, the fleet, the inspections, the 
 - `web/app/composables/useDatasetCache.ts` — artifact resolution and OPFS.
 - `web/app/pages/index.vue` — search, filters, URL state, lists, export.
 - `web/app/composables/useFieldLabels.ts`, `useCarrierPresentation.ts` — codes and formatting.
+- [docs/FEATURES.md](docs/FEATURES.md) — visitor-facing feature register. Add or retire a row when a feature ships or leaves.
 - [docs/DATASETS.md](docs/DATASETS.md) — source IDs and output files.
 - [docs/DATA-SEMANTICS.md](docs/DATA-SEMANTICS.md) — field rules that are easy to get wrong.
 - [docs/OOS-REGRESSION.md](docs/OOS-REGRESSION.md) — named acceptance cases for OOS order selection before changing that SQL.
@@ -19,7 +20,7 @@ The app shows the published record: the filing, the fleet, the inspections, the 
 
 ## When you change code
 
-1. Follow the value: producer function → DuckDB query → component → export. Update the row in `docs/DATA-SEMANTICS.md` in the same change.
+1. Follow the value: producer function → DuckDB query → component → export. Update the row in `docs/DATA-SEMANTICS.md` in the same change. If the change adds, retires, or changes the status of a visitor-facing feature, update `docs/FEATURES.md` in the same change.
 2. Keep NULL, `0`, `N`, `Y`, and `X` distinct. Map codes explicitly. A missing safety rating is Unrated.
 3. Stay on the shared DuckDB connection. Reuse `resolveDataSource` and `siteUrl`. Do not open a database per row.
 4. Show loading, empty, error, and stale as different states. A failed query is not "no records."

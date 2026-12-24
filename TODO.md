@@ -16,6 +16,40 @@ The first build of the day died in the MC audit before upload. Five USDOTs each 
 - `truck_analytics.py` retries a transient Socrata failure and, if a finished `truck_analytics.json` is already on disk, leaves that file and exits 0. A missing file still stops the run. This keep-path has not been seen in a harvest log yet.
 - R2 still server-side copies an unchanged object into the new generation prefix. Point the receipt at the previous key only after `verify_public` and the browser can read that key. Until then a missing object under the new prefix is a 404.
 - The carrier row shows the latest 10 filing steps. The national feed opens on 24 hours and can query 90 days and 6 months. The lab row's "latest 10" caption is still an uncommitted edit on the Mac.
+- Recheck DOT 4217905 after every `p2mt-9ige` `rowsUpdatedAt` change until SODA and QCMobile agree. The watch recipe is below.
+
+## Watch: DOT 4217905 bulk OOS vs QCMobile
+
+Keep this USDOT until the bulk file and the live API name the same order. The snapshot follows `p2mt-9ige`. QCMobile can show a newer `oosDate` while SODA still has only the rescinded row. That lag is the measurement. Do not treat OOS `STATUS` as the order status. Selection uses `RESCIND_DATE`.
+
+Named case: USDOT `4217905`, legal name `TPI TRANSPORT`.
+
+First recorded live sighting: harvest audit 2026-12-22T11:29:14Z logged `FN [rescinded_hidden] DOT 4217905: we show NO order but API oosDate=2026-12-22`. The 11:29 UTC harvest then failed. The 11:35 UTC harvest downloaded OOS after SODA `rowsUpdatedAt` 2026-12-22T11:33:51Z, sampled FN=0, and published. That later sample did not prove this DOT was rechecked.
+
+Receipts read 2026-12-22T22:12Z:
+
+| Surface | What it showed |
+|---|---|
+| SODA `p2mt-9ige` `rowsUpdatedAt` | `1797939231` = 2026-12-22T11:33:51Z |
+| SODA rows for DOT 4217905 | 1 row: `oos_date=2025-07-11`, `status=ACTIVE`, `rescind_date=2025-09-17`, reason `New Entrant Revoked - Refusal of Audit/No Contact` |
+| SODA `oos_date=2026-12-22` | 0 rows. `max(oos_date)=2026-12-21`. 129 rows dated 2026-12-21. 408,208 rows total |
+| VM `data/raw/oos_orders.csv` | mtime 2026-12-22T11:35:56Z. Same 4217905 row. Same 0 / 129 / 408,208 counts |
+| VM `carriers_details.parquet` | `oos_date` NULL, `oos_reason` NULL, `oos_rescinded_date=2025-09-17`, `allowed_to_operate` NULL |
+| Published generation | `20261222T180846Z-9c457c6b4842`, `generated_at` 2026-12-22T18:06:34Z, OOS source stamp still `1797939231` |
+| QCMobile `carriers/4217905` | HTTP 200. `oosDate=2026-12-22`, `allowedToOperate=N`, `statusCode=A` |
+
+The producer hid the order because the only bulk row is rescinded. QCMobile still reports an order dated 2026-12-22. Bulk and live disagree.
+
+On each later check, write the UTC time and these four answers:
+
+1. SODA `https://data.transportation.gov/api/views/p2mt-9ige.json` `rowsUpdatedAt`.
+2. SODA `https://data.transportation.gov/resource/p2mt-9ige.json?dot_number=4217905` every row: `oos_date`, `status`, `rescind_date`.
+3. SODA count of `oos_date` equal to the QCMobile `oosDate`, and `max(oos_date)`.
+4. QCMobile `oosDate` and `allowedToOperate` for DOT 4217905. The publisher key stays in `/etc/fmcsa-census.env`. Do not put the key in this file.
+
+The time proof is the first UTC time when SODA contains an unrescinded row for DOT 4217905 whose `oos_date` equals the live `oosDate`, plus the harvest download time and the published generation that first shows that `oos_date`. Lag is that SODA time minus 2026-12-22T11:29:14Z, the first recorded QCMobile sighting. If SODA later adds a different order date, record that date. If QCMobile later returns a blank `oosDate` while SODA still has only the 2025 rescinded row, record that too.
+
+A 250-DOT stratified sample with FN=0 does not close this watch. Close it only when this DOT has matching receipts on SODA, the VM CSV, the published profile, and QCMobile.
 
 `safety.parquet` and `changes.parquet` are still rewritten on every rebuild. Inspection history and shippers are rewritten only when the inspections CSV changes, and that rewrite still scans the whole file. Leave the search files one row per USDOT. Do not fold the fact tables into them. Do not send a row patch to R2.
 
@@ -48,3 +82,7 @@ Generations are never deleted. The bucket held 29.56 GB across 48 generations on
 ## Old R2 prefix
 
 `data.ohmycarrier.com/data/` still serves the 2026-10-28 `meta.json`. The site selector points at `generations/`. The old objects are still on R2.
+
+## Parked: mail DNS notice
+
+Experimental. Not scheduled. Private SPF/DMARC scan of company domains from filed emails, then one notice to the filed mailbox with the DNS readout and the fix. Validate scope, consumer-host skip list, shared mailboxes, bounce/opt-out, and false positives before any build. No public weak-domain list.

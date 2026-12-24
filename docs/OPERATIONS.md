@@ -57,8 +57,10 @@ Companion files are published when the harvest wrote them. They are not in the s
 - `inspection_violations.parquet` from `876r-jsdb`, joined to the inspection file on `inspection_id`
 - `authority_history.parquet` from `9mw4-x3tu`
 - `roadside_units.parquet` from the roadside CSV already on disk. `fetch_publish.sh` builds it when the parquet is missing or older than that CSV, including on a run whose census sources did not change
+- `vin_decode.parquet` and `vin_undecoded.json` from those roadside VINs through NHTSA vPIC. `fetch_publish.sh` rebuilds them when the decode cache is missing or older than the roadside parquet
 - `insurance_filings.parquet` from the insurance CSV
 - `inactive_census.parquet` from status I rows of the census CSV
+- `oos_orders.parquet` and `oos_recent.json` from the OOS CSV already on disk. `/stats?tab=oos` reads the JSON.
 
 `meta.json` must give matching `sha256` and `bytes` entries for all seven.
 Companions are `change-feed-meta.json`, `inspection_analytics.json`,

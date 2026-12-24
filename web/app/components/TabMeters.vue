@@ -127,7 +127,7 @@ onUnmounted(() => {
 }
 
 .tab-meters b {
-  color: #f2b701;
+  color: var(--omc-mark);
   font-size: 14px;
   font-weight: 750;
   letter-spacing: 0;

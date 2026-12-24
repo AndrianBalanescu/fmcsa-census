@@ -141,7 +141,7 @@ useLiveChart(canvas, () => {
   padding: 1px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.9);
-  color: #172b3a;
+  color: var(--omc-ink);
   line-height: 1.3;
 }
 .stat i {
@@ -150,7 +150,7 @@ useLiveChart(canvas, () => {
   font-weight: 750;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #526777;
+  color: var(--omc-muted);
 }
 .stat b {
   font-size: 12px;
@@ -162,9 +162,9 @@ useLiveChart(canvas, () => {
   font-size: 10px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: #526777;
+  color: var(--omc-muted);
 }
-.stat em.up { color: #8a5344; }
-.stat em.down { color: #008938; }
-.ico { color: #172b3a; }
+.stat em.up { color: var(--omc-num-crash); }
+.stat em.down { color: var(--omc-accent); }
+.ico { color: var(--omc-ink); }
 </style>

@@ -680,7 +680,7 @@ const contactTitle = computed(() => {
   border-radius: 0 !important;
   border: 0 !important;
   background: transparent !important;
-  color: #64748b !important;
+  color: var(--omc-slate-500) !important;
   cursor: pointer !important;
   padding: 0 !important;
   opacity: 0 !important;
@@ -694,7 +694,7 @@ const contactTitle = computed(() => {
 }
 .ec-action-btn:hover {
   background: transparent !important;
-  color: #0f172a !important;
+  color: var(--omc-slate-900) !important;
 }
 .ec-gmaps-btn:hover {
   background: transparent !important;
@@ -733,13 +733,13 @@ button.ec-num-badge {
 
 /* Company / Carrier Identity */
 .ec-company {
-  background: #f8fafc !important;
+  background: var(--omc-slate-50) !important;
   color: #122836 !important;
   font-weight: 700 !important;
 }
 a.ec-company:hover {
   background: #f1f5f9 !important;
-  color: #008938 !important;
+  color: var(--omc-accent) !important;
   box-shadow: 0 2px 6px rgba(18, 40, 54, 0.08) !important;
 }
 
@@ -779,8 +779,8 @@ button.ec-state {
   cursor: pointer !important;
 }
 button.ec-state:hover {
-  background: #008938 !important;
-  color: #ffffff !important;
+  background: var(--omc-accent) !important;
+  color: var(--omc-surface) !important;
   box-shadow: 0 2px 6px rgba(8, 117, 104, 0.20) !important;
 }
 
@@ -797,7 +797,7 @@ button.ec-state:hover {
 /* Level Badges */
 .ec-level {
   background: #1e293b !important;
-  color: #ffffff !important;
+  color: var(--omc-surface) !important;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
 }
 .ec-lvl-1 { background: #0c5750 !important; }
@@ -808,7 +808,7 @@ button.ec-state:hover {
 
 /* Source Office */
 .ec-office {
-  background: #f8fafc !important;
+  background: var(--omc-slate-50) !important;
   color: #1e293b !important;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
   font-weight: 700 !important;

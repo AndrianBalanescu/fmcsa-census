@@ -2,7 +2,8 @@
 """
 TransparentDOT — Class-8 Tractor Intelligence (rbkj-cgst)
 Aggregates FMCSA SMS Input - Inspection (rbkj-cgst) for Class-8 TRUCK TRACTOR units.
-Decodes VIN (49 CFR Part 565) for Make (WMI), Model (VDS), Year (char 10).
+Make, model, model year, engine, and trailer fields come from the NHTSA vPIC
+decode cache when that file is present. A blank NHTSA field stays blank.
 Normalizes unit_make variants and calculates Vehicle OOS % and Driver OOS %.
 Exports truck_analytics.json for web /stats.
 Counts are source rows, not unique vehicles or an exposure-adjusted safety rate.
@@ -186,10 +187,165 @@ def _rates(total, vehicle, driver):
             'driver_oos_rate': round(driver / total * 100, 2)}
 
 
+def _first_file(candidates):
+    for path in candidates:
+        if path and Path(path).is_file() and Path(path).stat().st_size > 0:
+            return Path(path)
+    return None
+
+
+def _sql_path(path: Path) -> str:
+    return str(path).replace("'", "''")
+
+
+def _nhtsa_groups(roadside: Path, decode: Path, kind: str):
+    """Group roadside sightings by NHTSA make, model, year, and powertrain or trailer body."""
+    import duckdb
+    con = duckdb.connect()
+    src = _sql_path(roadside)
+    dec = _sql_path(decode)
+    reader = f"read_parquet('{src}')" if roadside.suffix.lower() != '.csv' else f"read_csv('{src}', header=true, all_varchar=true)"
+    cols = {str(row[0]).lower() for row in con.execute(f"DESCRIBE SELECT * FROM {reader}").fetchall()}
+    type1 = "upper(trim(coalesce(unit_type_desc, '')))" if 'unit_type_desc' in cols else "''"
+    type2 = "upper(trim(coalesce(unit_type_desc2, '')))" if 'unit_type_desc2' in cols else "''"
+    vin2 = "vin2" if 'vin2' in cols else "NULL"
+    voos = "try_cast(vehicle_oos_total AS INTEGER)" if 'vehicle_oos_total' in cols else "NULL"
+    doos = "try_cast(driver_oos_total AS INTEGER)" if 'driver_oos_total' in cols else "NULL"
+    if kind == 'tractor':
+        recorded = "(d.recorded_type = 'TRUCK TRACTOR')"
+        decoded = "upper(coalesce(d.body_class, '')) LIKE '%TRACTOR%'"
+    else:
+        recorded = "(d.recorded_type LIKE '%TRAILER%' OR d.recorded_type = 'INTERMODAL CHASSIS')"
+        decoded = "(upper(coalesce(d.vehicle_type, '')) = 'TRAILER' OR upper(coalesce(d.body_class, '')) = 'TRAILER')"
+    has_type = 'unit_type_desc' in cols
+    keep1 = recorded if has_type else decoded
+    keep2 = keep1
+    joined = f"""
+        WITH raw AS (
+            SELECT upper(trim(CAST(vin AS VARCHAR))) AS vin,
+                   {voos} AS vehicle_oos, {doos} AS driver_oos,
+                   {type1} AS recorded_type, 1 AS slot
+            FROM {reader}
+            UNION ALL
+            SELECT upper(trim(CAST({vin2} AS VARCHAR))),
+                   {voos}, {doos},
+                   {type2}, 2
+            FROM {reader}
+        ),
+        keyed AS (
+            SELECT raw.vin, raw.vehicle_oos, raw.driver_oos, raw.recorded_type, raw.slot,
+                   substr(raw.vin, 1, 8) || substr(raw.vin, 10, 1) AS pattern,
+                   substr(raw.vin, 10, 1) AS year_code,
+                   d.make, d.model, d.model_year, d.engine_model, d.body_class, d.gvwr,
+                   d.trailer_type, d.trailer_body, d.vehicle_type
+            FROM raw
+            LEFT JOIN read_parquet('{dec}') d
+              ON d.pattern = substr(raw.vin, 1, 8) || substr(raw.vin, 10, 1)
+            WHERE length(raw.vin) = 17
+        ),
+        kept AS (
+            SELECT * FROM keyed d
+            WHERE CASE WHEN slot = 1 THEN {keep1} ELSE {keep2} END
+        )
+    """
+    rows = con.execute(f"""
+        {joined}
+        SELECT coalesce(make, '') AS make,
+               coalesce(model, '') AS model,
+               model_year,
+               coalesce(engine_model, '') AS engine_model,
+               coalesce(body_class, '') AS body_class,
+               coalesce(gvwr, '') AS gvwr,
+               coalesce(trailer_type, '') AS trailer_type,
+               coalesce(trailer_body, '') AS trailer_body,
+               coalesce(vehicle_type, '') AS vehicle_type,
+               count(*)::BIGINT AS total,
+               count(*) FILTER (WHERE vehicle_oos > 0)::BIGINT AS vehicle_oos,
+               count(*) FILTER (WHERE driver_oos > 0)::BIGINT AS driver_oos,
+               list(DISTINCT pattern ORDER BY pattern)[:8] AS patterns
+        FROM kept
+        GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
+        ORDER BY total DESC, make, model, model_year
+    """).fetchall()
+    years = con.execute(f"""
+        {joined}
+        SELECT model_year, year_code,
+               count(*)::BIGINT AS total,
+               count(*) FILTER (WHERE vehicle_oos > 0)::BIGINT AS vehicle_oos,
+               count(*) FILTER (WHERE driver_oos > 0)::BIGINT AS driver_oos
+        FROM kept
+        WHERE model_year IS NOT NULL
+        GROUP BY 1, 2
+        ORDER BY 1 DESC
+    """).fetchall()
+    coverage = con.execute(f"""
+        {joined}
+        SELECT count(*)::BIGINT AS sightings,
+               count(*) FILTER (WHERE make IS NOT NULL AND make <> '')::BIGINT AS decoded,
+               count(*) FILTER (WHERE make IS NULL OR make = '')::BIGINT AS undecoded
+        FROM kept
+    """).fetchone()
+    con.close()
+    groups = []
+    for row in rows:
+        make, model, year, engine, body, gvwr, trailer_type, trailer_body, vehicle_type, total, vehicle, driver, patterns = row
+        label_model = model or ''
+        extra = engine if kind == 'tractor' else (trailer_body or trailer_type)
+        display = ' '.join(part for part in [str(year) if year else '', label_model, extra] if part).strip()
+        groups.append({
+            'final_make': make or '',
+            'final_model': display or label_model,
+            'model': label_model,
+            'model_year': year,
+            'engine_model': engine,
+            'body_class': body,
+            'gvwr': gvwr,
+            'trailer_type': trailer_type,
+            'trailer_body': trailer_body,
+            'vehicle_type': vehicle_type,
+            'vds_codes': list(patterns or []),
+            'decoded': bool(make),
+            **_rates(int(total), int(vehicle), int(driver)),
+        })
+    year_rows = []
+    for year, year_code, total, vehicle, driver in years:
+        year_rows.append({
+            'final_year': int(year),
+            'year_code': year_code,
+            **_rates(int(total), int(vehicle), int(driver)),
+        })
+    return groups, year_rows, {
+        'sightings': int(coverage[0] or 0),
+        'decoded_sightings': int(coverage[1] or 0),
+        'undecoded_sightings': int(coverage[2] or 0),
+        'unit_type_filter': has_type,
+        'kind': kind,
+        'roadside': str(roadside),
+        'decode': str(decode),
+    }
+
+
+def _undecoded_counts(args) -> dict | None:
+    path = _first_file([
+        args.undecoded,
+        Path('data/export/vin_undecoded.json'),
+        args.output_dir / 'vin_undecoded.json',
+        args.output_dir.parent / 'vin_undecoded.json',
+    ])
+    if not path:
+        return None
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    counts = payload.get('counts')
+    return counts if isinstance(counts, dict) else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, default=WEB_PUBLIC_DATA_DIR,
                         help='Exact directory for truck_analytics.json')
+    parser.add_argument('--roadside', type=Path, default=None)
+    parser.add_argument('--decode', type=Path, default=None)
+    parser.add_argument('--undecoded', type=Path, default=None)
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     target = args.output_dir / 'truck_analytics.json'
@@ -240,19 +396,39 @@ def _export(args, target: Path):
     grouped_models = {}
     for row in models:
         code = row['model_code']
-        make, name = MODEL_CATALOG.get(code, ('Specialty', f'Chassis VDS {code}'))
-        group = grouped_models.setdefault((make, name), {'counts': [0, 0, 0], 'codes': []})
+        make, name = MODEL_CATALOG.get(code, ('', ''))
+        group = grouped_models.setdefault((make, name or code), {'counts': [0, 0, 0], 'codes': []})
         for i, count in enumerate(_counts(row)):
             group['counts'][i] += count
         group['codes'].append(code)
     model_analytics = [dict(final_make=make, final_model=name,
-                            vds_codes=sorted(group['codes']), **_rates(*group['counts']))
+                            vds_codes=sorted(group['codes']), decoded=bool(make and name),
+                            **_rates(*group['counts']))
                        for (make, name), group in sorted(grouped_models.items(),
                            key=lambda item: (-item[1]['counts'][0], item[0]))]
     year_analytics = [dict(final_year=YEAR_MAP[row['char10']], year_code=row['char10'],
                            **_rates(*_counts(row)))
                       for row in years if row.get('char10') in YEAR_MAP]
     year_analytics.sort(key=lambda row: row['final_year'], reverse=True)
+    trailer_analytics = []
+    nhtsa_scope = None
+    roadside = _first_file([
+        args.roadside,
+        Path('data/export/roadside_units.parquet'),
+        Path('data/raw/roadside_units.csv'),
+    ])
+    decode = _first_file([
+        args.decode,
+        Path('data/export/vin_decode.parquet'),
+        args.output_dir / 'vin_decode.parquet',
+        args.output_dir.parent / 'vin_decode.parquet',
+    ])
+    if roadside and decode:
+        model_analytics, year_from_nhtsa, nhtsa_scope = _nhtsa_groups(roadside, decode, 'tractor')
+        trailer_analytics, _, trailer_scope = _nhtsa_groups(roadside, decode, 'trailer')
+        if year_from_nhtsa:
+            year_analytics = year_from_nhtsa
+        nhtsa_scope = {**nhtsa_scope, 'trailer': trailer_scope}
     state_analytics = {}
     for row in states:
         state = (row.get('report_state') or '').strip()
@@ -275,18 +451,30 @@ def _export(args, target: Path):
             'make_and_state': POPULATION,
             'model_and_year': VIN_POPULATION,
             'vin_population_rows': model_counts[0],
-            'model_labels': 'Local partial VIN-prefix catalog, not federal model or engine verification',
-            'year_labels': 'Local partial character-10 mapping; VIN year codes repeat every 30 years and do not establish a unique model year',
-            'year_mapped_rows': sum(row['total_inspections'] for row in year_analytics)},
+            'model_labels': (
+                'NHTSA vPIC make, model, model year, engine, and trailer fields joined on VIN positions 1-8 plus position 10'
+                if nhtsa_scope else
+                'NHTSA decode cache absent; model rows keep the 7-character VIN prefix and leave an unmapped name blank'
+            ),
+            'year_labels': (
+                'NHTSA vPIC ModelYear for the decode key'
+                if nhtsa_scope else
+                'Local partial character-10 mapping; VIN year codes repeat every 30 years and do not establish a unique model year'
+            ),
+            'year_mapped_rows': sum(row['total_inspections'] for row in year_analytics),
+            'nhtsa': nhtsa_scope},
         'total_tractor_inspections': total,
         'total_vehicle_oos': vehicle,
         'national_vehicle_oos_rate': round(vehicle / total * 100, 2),
         'total_driver_oos': driver,
         'national_driver_oos_rate': round(driver / total * 100, 2),
         'make_analytics': make_analytics, 'model_analytics': model_analytics,
+        'trailer_analytics': trailer_analytics,
         'year_analytics': year_analytics, 'state_analytics': state_analytics,
-        'vin_decoder_info': {'wmi_map': WMI_MAKE_MAP,
-                             'vds_map': {k[3:]: v[1] for k, v in MODEL_CATALOG.items()},
+        'undecoded_counts': _undecoded_counts(args),
+        'vin_decoder_info': {'source': 'NHTSA vPIC DecodeVINValuesBatch',
+                             'decode_key': 'VIN positions 1-8 plus position 10',
+                             'wmi_map': WMI_MAKE_MAP,
                              'year_map': YEAR_MAP}}
     temporary = target.with_suffix('.json.part')
     try:

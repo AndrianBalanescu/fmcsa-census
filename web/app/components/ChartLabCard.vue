@@ -85,7 +85,7 @@ defineExpose({ repaint: paint })
 
 <style scoped>
 .lab-card {
-  background: #fff;
+  background: var(--omc-surface);
   border: 1px solid #d5e2ea;
   border-radius: 8px;
   padding: 4px 4px 2px;
@@ -124,7 +124,7 @@ h2 {
   margin: 0;
   font-size: 15px;
   letter-spacing: -0.02em;
-  color: #172b3a;
+  color: var(--omc-ink);
 }
 .lab-views {
   display: flex;
@@ -134,7 +134,7 @@ h2 {
 .lab-views button {
   border: 1px solid #d5e2ea;
   background: #f7fbfc;
-  color: #526777;
+  color: var(--omc-muted);
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 11px;
@@ -142,9 +142,9 @@ h2 {
   cursor: pointer;
 }
 .lab-views button.on {
-  background: #172b3a;
-  border-color: #172b3a;
-  color: #fff;
+  background: var(--omc-ink);
+  border-color: var(--omc-ink);
+  color: var(--omc-surface);
 }
 .lab-frame {
   position: relative;
@@ -161,13 +161,13 @@ h2 {
   margin: 0;
   font-size: 12px;
   line-height: 1.45;
-  color: #526777;
+  color: var(--omc-muted);
 }
 .lab-vote {
   margin: 0;
   font-size: 12px;
   line-height: 1.4;
-  color: #172b3a;
+  color: var(--omc-ink);
   background: #eef7f2;
   border: 1px solid #cfe3dd;
   border-radius: 8px;

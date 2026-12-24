@@ -1140,7 +1140,7 @@ WHERE c.dot = {{ carrier.dot }};
   font-weight: bold;
 }
 .qc-diff-field {
-  color: #64748b;
+  color: var(--omc-slate-500);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

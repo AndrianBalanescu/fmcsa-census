@@ -756,51 +756,7 @@ export async function getInsuranceFilings(dot: number): Promise<InsuranceFilingR
     underlyingLimit: row.underl_lim_amount ? String(row.underl_lim_amount) : null,
     posted: ymd(row.trans_date)
   }))
-}
-
-export async function getBrokerBondInfo(dotNumber: number): Promise<BrokerBondRecord | null> {
-  const cleanDot = Math.floor(Number(dotNumber))
-  if (!cleanDot || cleanDot <= 0) return null
-
-  const { db, conn } = await getDuckDB()
-  const bondsUrl = await resolveDataSource(db, 'broker_bonds.parquet')
-  const bondsSource = `'${bondsUrl}'`
-
-  try {
-    const sql = `
-      SELECT 
-        dot::BIGINT as dot,
-        docket,
-        form_code,
-        surety_company,
-        policy_no,
-        strftime(effective_date, '%Y-%m-%d') as effective_date,
-        strftime(cancel_date, '%Y-%m-%d') as cancel_date
-      FROM ${bondsSource}
-      WHERE dot = ${cleanDot}
-      ORDER BY effective_date DESC
-      LIMIT 1
-    `
-    const res = await conn.query(sql)
-    const rows = res.toArray()
-    if (!rows.length) return null
-    const r = rows[0] as any
-    return {
-      dot: Number(r.dot),
-      docket: String(r.docket || ''),
-      formCode: String(r.form_code || ''),
-      suretyCompany: String(r.surety_company || ''),
-      policyNo: r.policy_no ? String(r.policy_no) : null,
-      effectiveDate: r.effective_date ? String(r.effective_date) : null,
-      cancelDate: r.cancel_date ? String(r.cancel_date) : null
-    }
-  } catch (err) {
-    console.warn(`Could not query broker bond for DOT ${cleanDot}:`, err)
-    return null
-  }
-}
-
-export interface CarrierShipperRecord {
+}export interface CarrierShipperRecord {
   dot: number
   shipper: string
   loads: number
@@ -1095,44 +1051,7 @@ export async function getTopShippersLeaderboard(
     console.warn('Could not query top shippers leaderboard:', err)
     return []
   }
-}
-
-export async function findCarriersByShipper(shipperName: string, limit = 50): Promise<{ dot: number; shipper: string; loads: number; lastDate: number }[]> {
-  const cleanName = String(shipperName || '').trim().toUpperCase()
-  if (!cleanName || cleanName.length < 2) return []
-
-  const { db, conn } = await getDuckDB()
-  const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
-  const shippersSource = `'${shippersUrl}'`
-  const escaped = sqlLiteral(cleanName)
-
-  try {
-    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
-    const sql = `
-      SELECT 
-        dot::BIGINT as dot,
-        shipper,
-        loads::INTEGER as loads,
-        last_date::INTEGER as last_date
-      FROM ${shippersSource}
-      WHERE shipper ILIKE '%${escaped}%'
-      ORDER BY loads DESC, last_date DESC
-      LIMIT ${safeLimit}
-    `
-    const res = await conn.query(sql)
-    return res.toArray().map((r: any) => ({
-      dot: Number(r.dot),
-      shipper: String(r.shipper || ''),
-      loads: Number(r.loads || 0),
-      lastDate: Number(r.last_date || 0)
-    }))
-  } catch (err) {
-    console.warn(`Could not query carriers for shipper "${cleanName}":`, err)
-    return []
-  }
-}
-
-function mapInspectionRow(r: any): InspectionRecord {
+}function mapInspectionRow(r: any): InspectionRecord {
   return {
     dot: Number(r.dot),
     st: String(r.st || ''),
@@ -1579,45 +1498,7 @@ export async function getCurrentCleanStreak(dotNumber: number): Promise<number |
     console.warn(`Could not count the clean inspection run for DOT ${cleanDot}:`, err)
     return null
   }
-}
-
-/** Longest run of consecutive clean inspections in the history file.
- *  Same clean rule as getCurrentCleanStreak. Order is date, then the row keys.
- *  Null means the query failed. Zero means no clean row. */
-export async function getBestCleanStreak(dotNumber: number): Promise<number | null> {
-  const cleanDot = Math.floor(Number(dotNumber))
-  if (!cleanDot || cleanDot <= 0) return null
-  const { db, conn } = await getDuckDB()
-  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
-  const historySource = `'${sqlLiteral(historyUrl)}'`
-  const order = await runOrder(conn, historyUrl)
-  try {
-    const sql = `
-      WITH ordered AS (
-        SELECT row_number() OVER (ORDER BY ${order}) AS n,
-          (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
-            AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean
-        FROM ${historySource}
-        WHERE dot = ${cleanDot}
-      ),
-      islands AS (
-        SELECT n - row_number() OVER (ORDER BY n) AS grp
-        FROM ordered
-        WHERE clean
-      )
-      SELECT coalesce(max(cnt), 0)::INTEGER AS streak
-      FROM (SELECT count(*)::INTEGER AS cnt FROM islands GROUP BY grp)
-    `
-    const res = await conn.query(sql)
-    const row = res.toArray()[0] as { streak?: number } | undefined
-    return row ? Number(row.streak) : 0
-  } catch (err) {
-    console.warn(`Could not count the longest clean inspection run for DOT ${cleanDot}:`, err)
-    return null
-  }
-}
-
-/** Pooled OOS rates for the safety file the page opened.
+}/** Pooled OOS rates for the safety file the page opened.
  *  All out-of-service results of that kind divided by all inspections of that kind.
  *  This is not the 2009-2010 constant stored on each row. Null means the query failed. */
 export interface SnapshotOosMarket {
@@ -2056,44 +1937,127 @@ export interface RunPlace {
   carriers: number
 }
 
-/** Place of this USDOT's longest clear run. Place 1 is the longest run in the history file.
- *  Null means the run data is not available, the query failed, or this USDOT has no such run. */
-export async function getClearRunPlace(dotNumber: number, kind: 'vclear' | 'dclear'): Promise<RunPlace | null> {
-  const dot = Math.floor(Number(dotNumber))
-  if (!dot || dot <= 0) return null
-  const column = kind === 'vclear' ? 'run_vclear' : 'run_dclear'
+export interface ClearRunPlaces {
+  vehicle: RunPlace | null
+  driver: RunPlace | null
+}
+
+const runPlaceCache = new Map<number, ClearRunPlaces>()
+const runPlaceWaiters = new Map<number, Array<(value: ClearRunPlaces) => void>>()
+let runPlaceTimer: ReturnType<typeof setTimeout> | null = null
+let runPlaceFlush: Promise<void> = Promise.resolve()
+
+function scheduleClearRunPlaceFlush() {
+  if (runPlaceTimer) return
+  runPlaceTimer = setTimeout(() => {
+    runPlaceTimer = null
+    runPlaceFlush = runPlaceFlush.then(flushClearRunPlaces, flushClearRunPlaces)
+  }, 40)
+}
+
+function mapClearRunPlaces(rows: Array<Record<string, unknown>>, dots: number[]): Map<number, ClearRunPlaces> {
+  const out = new Map<number, ClearRunPlaces>()
+  for (const dot of dots) out.set(dot, { vehicle: null, driver: null })
+  for (const row of rows) {
+    const dot = Number(row.dot)
+    const entry = out.get(dot)
+    if (!entry) continue
+    if (row.v_place != null && row.v_carriers != null) {
+      entry.vehicle = { place: Number(row.v_place), carriers: Number(row.v_carriers) }
+    }
+    if (row.d_place != null && row.d_carriers != null) {
+      entry.driver = { place: Number(row.d_place), carriers: Number(row.d_carriers) }
+    }
+  }
+  return out
+}
+
+/** Places of the longest clear runs for a set of USDOTs in one read.
+ *  Place 1 is the longest run in the history file; ties share the place.
+ *  Null per kind means the run data is not available or this USDOT has no such run. */
+async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunPlaces>> {
   const signals = await signalsSource()
   if (signals) {
     const { conn } = await getDuckDB()
-    try {
-      const row = (await conn.query(`
-        SELECT
-          (SELECT count(*)::INTEGER FROM ${signals} WHERE ${column} > coalesce((SELECT ${column} FROM ${signals} WHERE dot = ${dot}), -1)) + 1 AS place,
-          (SELECT count(*)::INTEGER FROM ${signals} WHERE ${column} IS NOT NULL) AS carriers,
-          (SELECT ${column} FROM ${signals} WHERE dot = ${dot}) AS streak
-      `)).toArray()[0] as { place?: number; carriers?: number; streak?: number } | undefined
-      if (!row || row.streak == null) return null
-      return { place: Number(row.place), carriers: Number(row.carriers) }
-    } catch (err) {
-      console.warn(`Could not place the ${kind} run for DOT ${dot}:`, err)
-      return null
-    }
+    const values = dots.map(dot => `(${dot})`).join(', ')
+    const res = await conn.query(`
+      WITH v AS (
+        SELECT dot, rank() OVER (ORDER BY run_vclear DESC)::INTEGER AS place,
+          count(*) OVER ()::INTEGER AS carriers
+        FROM ${signals} WHERE run_vclear IS NOT NULL
+      ),
+      d AS (
+        SELECT dot, rank() OVER (ORDER BY run_dclear DESC)::INTEGER AS place,
+          count(*) OVER ()::INTEGER AS carriers
+        FROM ${signals} WHERE run_dclear IS NOT NULL
+      )
+      SELECT x.dot,
+        v.place AS v_place, v.carriers AS v_carriers,
+        d.place AS d_place, d.carriers AS d_carriers
+      FROM (VALUES ${values}) AS x(dot)
+      LEFT JOIN v ON v.dot = x.dot
+      LEFT JOIN d ON d.dot = x.dot
+    `)
+    return mapClearRunPlaces(res.toArray() as Array<Record<string, unknown>>, dots)
   }
-  if (!await ensureHistoryRuns()) return null
+  if (!await ensureHistoryRuns()) {
+    const out = new Map<number, ClearRunPlaces>()
+    for (const dot of dots) out.set(dot, { vehicle: null, driver: null })
+    return out
+  }
   const { conn } = await getDuckDB()
+  const values = dots.map(dot => `(${dot})`).join(', ')
+  const res = await conn.query(`
+    WITH v AS (
+      SELECT dot, rank() OVER (ORDER BY streak DESC)::INTEGER AS place,
+        count(*) OVER ()::INTEGER AS carriers
+      FROM run_best WHERE kind = 'vclear'
+    ),
+    d AS (
+      SELECT dot, rank() OVER (ORDER BY streak DESC)::INTEGER AS place,
+        count(*) OVER ()::INTEGER AS carriers
+      FROM run_best WHERE kind = 'dclear'
+    )
+    SELECT x.dot,
+      v.place AS v_place, v.carriers AS v_carriers,
+      d.place AS d_place, d.carriers AS d_carriers
+    FROM (VALUES ${values}) AS x(dot)
+    LEFT JOIN v ON v.dot = x.dot
+    LEFT JOIN d ON d.dot = x.dot
+  `)
+  return mapClearRunPlaces(res.toArray() as Array<Record<string, unknown>>, dots)
+}
+
+async function flushClearRunPlaces() {
+  const waiters = new Map(runPlaceWaiters)
+  runPlaceWaiters.clear()
+  const dots = [...waiters.keys()]
+  if (!dots.length) return
+  let found: Map<number, ClearRunPlaces> | null = null
   try {
-    const row = (await conn.query(`
-      SELECT
-        (SELECT count(*)::INTEGER FROM run_best WHERE kind = '${kind}' AND streak > coalesce((SELECT streak FROM run_best WHERE kind = '${kind}' AND dot = ${dot}), -1)) + 1 AS place,
-        (SELECT count(*)::INTEGER FROM run_best WHERE kind = '${kind}') AS carriers,
-        (SELECT streak FROM run_best WHERE kind = '${kind}' AND dot = ${dot}) AS streak
-    `)).toArray()[0] as { place?: number; carriers?: number; streak?: number } | undefined
-    if (!row || row.streak == null) return null
-    return { place: Number(row.place), carriers: Number(row.carriers) }
+    found = await readClearRunPlaces(dots)
   } catch (err) {
-    console.warn(`Could not place the ${kind} run for DOT ${dot}:`, err)
-    return null
+    console.warn('Could not place the clear runs for the visible USDOTs:', err)
   }
+  for (const dot of dots) {
+    const value = found?.get(dot) ?? { vehicle: null, driver: null }
+    if (found) runPlaceCache.set(dot, value)
+    for (const waiter of waiters.get(dot) || []) waiter(value)
+  }
+}
+
+/** Places of this USDOT's longest clear runs. Visible list rows that ask together share one read. */
+export function getClearRunPlaces(dotNumber: number): Promise<ClearRunPlaces> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return Promise.resolve({ vehicle: null, driver: null })
+  const cached = runPlaceCache.get(dot)
+  if (cached) return Promise.resolve(cached)
+  return new Promise((resolve) => {
+    const list = runPlaceWaiters.get(dot) || []
+    list.push(resolve)
+    runPlaceWaiters.set(dot, list)
+    scheduleClearRunPlaceFlush()
+  })
 }
 
 async function describeSource(conn: { query: (sql: string) => Promise<{ toArray: () => unknown[] }> }, source: string): Promise<Set<string>> {
@@ -4985,115 +4949,7 @@ export interface SenderMatchResult {
 
 function normalizeEmail(raw: string): string {
   return String(raw || '').trim().toLowerCase()
-}
-
-export async function findCarriersByEmail(
-  email: string,
-  claimedDot?: number | null,
-  limit = 25
-): Promise<SenderMatchResult> {
-  const queried = normalizeEmail(email)
-  const parsedDot = claimedDot != null ? Number(claimedDot) : null
-  const claimed = parsedDot != null && Number.isSafeInteger(parsedDot) && parsedDot > 0 && parsedDot <= 4294967295
-    ? parsedDot
-    : null
-  const empty: SenderMatchResult = {
-    verdict: 'no-record',
-    queriedEmail: queried,
-    claimedDot: claimed,
-    total: 0,
-    carriers: [],
-    snapshot: null
-  }
-  // A string that cannot be an address is not a record we can fail to match.
-  if (!queried || !queried.includes('@') || queried.startsWith('@') || queried.endsWith('@')) {
-    return empty
-  }
-
-  const { db, conn } = await getDuckDB()
-  const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-  const dcols = await availableColumns(conn, detailsUrl)
-  if (!dcols.has('email')) {
-    // The column is absent, so nothing about the address was checked. Reporting
-    // "no record" here would assert an absence we never looked for.
-    return { ...empty, verdict: 'unknown' }
-  }
-
-  const escaped = sqlLiteral(queried)
-  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)))
-
-  // Compare lowercase-trimmed on both sides: the stored values are inconsistent
-  // in case and trailing space, and a raw equality check would report an honest
-  // carrier as a mismatch for that reason alone.
-  //
-  // This page is for DISPLAY only. It is never the basis of the verdict: 162
-  // addresses are shared by more than 25 active USDOTs, and 10,434 carriers that
-  // do publish their own shared address fall beyond this page. Deciding "match"
-  // from a truncated page reported a red, company-level mismatch to those honest
-  // carriers. The verdict below is an exact lookup on the claimed USDOT instead.
-  const sql = `
-    SELECT dot, name, st
-    FROM '${detailsUrl}'
-    WHERE lower(trim(email)) = '${escaped}'
-      AND status IN ('A','P')
-    ORDER BY power_units DESC, dot ASC
-    LIMIT ${safeLimit}
-  `
-
-  // The total is a separate count so the UI never reports the page size as if it
-  // were the population. An address shared by 803 carriers must say 803.
-  const countSql = `
-    SELECT count(DISTINCT dot)::INTEGER AS total
-    FROM '${detailsUrl}'
-    WHERE lower(trim(email)) = '${escaped}'
-      AND status IN ('A','P')
-  `
-
-  try {
-    const rows = (await conn.query(sql)).toArray().map((r: any) => ({
-      dot: Number(r.dot),
-      name: String(r.name || ''),
-      st: r.st ? String(r.st) : null
-    }))
-
-    const countRow = (await conn.query(countSql)).toArray()[0] as any
-    const total = Number(countRow?.total ?? rows.length)
-
-    // With a claimed USDOT, "match" means this exact address is published for that
-    // exact USDOT. Without one, a match is only meaningful when the address points
-    // to a single carrier — otherwise it cannot discriminate and we say so.
-    let verdict: SenderMatchVerdict
-    let onFileEmail: string | null = null
-    let onFilePhone: string | null = null
-    if (claimed != null) {
-      // Exact lookup on the claimed USDOT: independent of page size, ordering and
-      // how many other carriers share the address.
-      const record = (await conn.query(`
-        SELECT email, phone FROM '${detailsUrl}' WHERE dot = ${claimed} LIMIT 1
-      `)).toArray()[0] as any
-      if (record === undefined) {
-        // The claimed USDOT is not in this snapshot at all. That is not a finding
-        // about the address, so it must not render as a mismatch.
-        verdict = 'unknown'
-      } else {
-        onFileEmail = record.email ? String(record.email).trim() : null
-        onFilePhone = record.phone ? String(record.phone).trim() : null
-        const onFileNorm = onFileEmail ? normalizeEmail(onFileEmail) : ''
-        if (!onFileNorm) verdict = 'no-record'
-        else verdict = onFileNorm === queried ? 'match' : 'mismatch'
-      }
-    } else {
-      verdict = rows.length === 0 ? 'mismatch' : (total === 1 ? 'match' : 'shared')
-    }
-
-    return { ...empty, verdict, onFileEmail, onFilePhone, total, carriers: rows, snapshot: await snapshotStamp() }
-  } catch {
-    // A failed query is not a negative finding. Caller renders this as unknown.
-    return { ...empty, verdict: 'unknown' }
-  }
-}
-
-// Every answer carries its vintage. Cached once per page load; a missing manifest
+}// Every answer carries its vintage. Cached once per page load; a missing manifest
 // is not an error, it just means the answer cannot be dated.
 let snapshotPromise: Promise<string | null> | null = null
 async function snapshotStamp(): Promise<string | null> {

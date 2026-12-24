@@ -192,13 +192,7 @@ export function predicateUsesSafety(predicate: CarrierPredicate): boolean {
   if (predicate.kind === 'range') return SAFETY_FIELDS.has(predicate.field)
   if (predicate.kind === 'age') return true
   return false
-}
-
-export function predicatesUseSafety(predicates: CarrierPredicate[]): boolean {
-  return predicates.some(predicateUsesSafety)
-}
-
-/** Columns the predicate reads. A missing column fails the query instead of matching everyone. */
+}/** Columns the predicate reads. A missing column fails the query instead of matching everyone. */
 export function predicateColumns(predicate: CarrierPredicate): { census: string[]; safety: string[] } {
   switch (predicate.kind) {
     case 'states': return { census: ['st'], safety: [] }

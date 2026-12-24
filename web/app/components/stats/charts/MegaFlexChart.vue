@@ -768,11 +768,11 @@ watch(timelineOn, async (on) => {
 
 <style scoped>
 .cockpit {
-  --ink: #172b3a;
+  --ink: var(--omc-ink);
   --muted: #5a7382;
   --line: #d7e4ea;
   --panel: #f2f7f9;
-  background: #fff;
+  background: var(--omc-surface);
   border: 1px solid var(--line);
   border-radius: 0;
   border-left: 0;
@@ -844,7 +844,7 @@ watch(timelineOn, async (on) => {
 .cockpit-span button.on {
   background: var(--ink);
   border-color: var(--ink);
-  color: #fff;
+  color: var(--omc-surface);
 }
 .cockpit-span button.ghost {
   background: transparent;
@@ -865,7 +865,7 @@ watch(timelineOn, async (on) => {
 }
 .cockpit-focus-row button {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--omc-surface);
   color: #0c5d56;
   border-radius: 999px;
   padding: 2px 8px;
@@ -877,7 +877,7 @@ watch(timelineOn, async (on) => {
 .cockpit-focus-row button.on {
   background: #0c5d56;
   border-color: #0c5d56;
-  color: #fff;
+  color: var(--omc-surface);
 }
 .cockpit-stage {
   height: min(78vh, 720px);
@@ -935,7 +935,7 @@ watch(timelineOn, async (on) => {
   padding: 0 2px;
   font-size: 10px;
   line-height: 1.3;
-  color: #6b7e89;
+  color: var(--omc-chart-muted);
 }
 
 .cockpit-side {
@@ -956,7 +956,7 @@ watch(timelineOn, async (on) => {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: #fff;
+  background: var(--omc-surface);
   color: #0c5d56;
   font-size: 13px;
   font-weight: 750;
@@ -990,14 +990,14 @@ watch(timelineOn, async (on) => {
   margin: -2px 0 2px;
   padding: 0 2px;
   font-size: 9px;
-  color: #6b7e89;
+  color: var(--omc-chart-muted);
   line-height: 1.25;
 }
 .side-empty {
   margin: 0;
   padding: 4px 6px;
   font-size: 10px;
-  color: #8a5344;
+  color: var(--omc-num-crash);
   background: rgba(255, 255, 255, 0.55);
   border-radius: 5px;
   border: 1px dashed #e0c8c0;
@@ -1024,13 +1024,13 @@ watch(timelineOn, async (on) => {
     transform 0.12s ease;
 }
 .chip:hover {
-  background: #fff;
+  background: var(--omc-surface);
   border-color: #cfe0e8;
   color: var(--ink);
 }
 .chip:active { transform: scale(0.985); }
 .chip.on {
-  background: #fff;
+  background: var(--omc-surface);
   border-color: color-mix(in srgb, var(--swatch) 35%, #d5e2ea);
   color: var(--ink);
   box-shadow: inset 2px 0 0 var(--swatch);
@@ -1051,7 +1051,7 @@ watch(timelineOn, async (on) => {
   height: 14px;
   border-radius: 4px;
   border: 1.5px solid #b7c9d2;
-  background: #fff;
+  background: var(--omc-surface);
   display: grid;
   place-items: center;
   color: transparent;
@@ -1067,7 +1067,7 @@ watch(timelineOn, async (on) => {
 .chip.on .box {
   background: var(--swatch);
   border-color: var(--swatch);
-  color: #fff;
+  color: var(--omc-surface);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--swatch) 22%, transparent);
 }
 .chip.on .box svg {
@@ -1110,7 +1110,7 @@ watch(timelineOn, async (on) => {
       inset 2px 0 0 var(--swatch),
       0 0 0 2px color-mix(in srgb, var(--swatch) 35%, transparent),
       0 0 12px color-mix(in srgb, var(--swatch) 40%, transparent);
-    background: color-mix(in srgb, var(--swatch) 12%, #fff);
+    background: color-mix(in srgb, var(--swatch) 12%, var(--omc-surface));
   }
 }
 

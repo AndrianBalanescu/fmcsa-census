@@ -6,6 +6,8 @@ roadside producer. DuckDB ``strptime(..., '%y')`` is a different rule
 used for these columns.
 """
 
+from datetime import datetime, timedelta, timezone
+
 _MONTHS = {
     "JAN": "01", "FEB": "02", "MAR": "03", "APR": "04",
     "MAY": "05", "JUN": "06", "JUL": "07", "AUG": "08",
@@ -49,3 +51,12 @@ def federal_ymd_sql(column: str) -> str:
 def federal_date_sql(column: str) -> str:
     """SQL DATE for a DD-MON-YY expression. Unparseable text is NULL."""
     return f"try_strptime(printf('%08d', {federal_ymd_sql(column)}), '%Y%m%d')"
+
+
+def get_24_month_cutoff() -> str:
+    """YYYYMMDD cut-off of the 24-month file, in UTC.
+
+    Every producer that filters on the 24-month window calls this one helper so
+    a local-time shift cannot move the cut-off by a day between outputs.
+    """
+    return (datetime.now(timezone.utc) - timedelta(days=731)).strftime("%Y%m%d")

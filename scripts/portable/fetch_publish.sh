@@ -222,15 +222,19 @@ else
     case "$changed" in true|false) ;; *) log 'Missing/invalid pipeline changed output'; exit 1;; esac
     log "FMCSA changed=$changed"
 fi
-if [[ "$changed" == true || ! -s data/export/processed/truck_analytics.json ]]; then
-    "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed"
+if [[ -s "$STATE_DIR/export/roadside_units.parquet" && ( "$changed" == true || ! -s "$STATE_DIR/export/vin_decode.parquet" || ! -s "$STATE_DIR/export/vin_undecoded.json" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/vin_decode.parquet" ) ]]; then
+    log "Decoding roadside VINs with NHTSA vPIC"
+    "$PYTHON" "$PROJECT_DIR/ingest/vin_decode.py" --source "$STATE_DIR/export/roadside_units.parquet" --output-dir "$STATE_DIR/export"
+fi
+if [[ "$changed" == true || ! -s "$STATE_DIR/export/processed/truck_analytics.json" || ( -s "$STATE_DIR/export/vin_decode.parquet" && "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/processed/truck_analytics.json" ) ]]; then
+    "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --undecoded "$STATE_DIR/export/vin_undecoded.json"
 fi
 # Stage complete outputs even on unchanged runs: footer and auditor read here.
 for name in carriers_details safety changes inspections_history carrier_shippers broker_bonds vin_plate_index; do
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
-for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json; do
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json oos_orders.parquet oos_recent.json vin_decode.parquet vin_undecoded.json; do
     if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"

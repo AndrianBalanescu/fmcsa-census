@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Chart, ChartConfiguration } from 'chart.js'
-import { CHART_PALETTE, destroyChart, mountChart, replaceChartData } from '~/composables/useChartCanvas'
+import { chartPalette, destroyChart, mountChart, replaceChartData } from '~/composables/useChartCanvas'
+
+const palette = chartPalette()
 import { VIOLATION_BASICS } from '~/composables/useCarrierViolations'
 
 const props = defineProps<{
@@ -66,7 +68,7 @@ const view = computed(() => {
     key,
     points,
     total: points.reduce((sum, n) => sum + n, 0),
-    color: CHART_PALETTE[i % CHART_PALETTE.length] || '#4d6472',
+    color: palette[i % palette.length] || '#4d6472',
     basic: key === 'Other groups' ? '' : [...(basicOf.get(key) || [])].sort().join(', ')
   }))
   const basics = [...basicTotals.entries()]
@@ -204,36 +206,36 @@ function hideAll() {
 .cat-chart {
   margin: 8px 0 12px;
   padding: 12px 12px 8px;
-  border: 1px solid #e4eef2;
+  border: 1px solid var(--omc-chart-grid);
   border-radius: 12px;
-  background: #fff;
+  background: var(--omc-surface);
 }
 .cat-chart.embedded { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
-.cat-chart h3 { margin: 0; font-size: 14px; font-weight: 700; color: #172b3a; }
-.cat-chart header p { margin: 4px 0 0; max-width: 70ch; font-size: 11px; line-height: 1.4; color: #6b7e89; }
-.cat-tools { display: flex; align-items: center; gap: 4px; margin: 8px 0; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7e89; }
+.cat-chart h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--omc-ink); }
+.cat-chart header p { margin: 4px 0 0; max-width: 70ch; font-size: 11px; line-height: 1.4; color: var(--omc-chart-muted); }
+.cat-tools { display: flex; align-items: center; gap: 4px; margin: 8px 0; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-chart-muted); }
 .cat-tools button, .cat-legend > button {
-  border: 0; border-radius: 999px; background: #f4f8fa; color: #3d5564;
+  border: 0; border-radius: 999px; background: var(--omc-chart-soft); color: #3d5564;
   font-size: 11px; font-weight: 650; line-height: 1; padding: 4px 8px; cursor: pointer;
 }
-.cat-tools button.on { background: #172b3a; color: #fff; }
+.cat-tools button.on { background: var(--omc-ink); color: var(--omc-surface); }
 .cat-plot { height: 220px; }
-.cat-state { margin: 8px 0; font-size: 12px; color: #6b7e89; }
+.cat-state { margin: 8px 0; font-size: 12px; color: var(--omc-chart-muted); }
 .cat-legend { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .cat-key {
   display: inline-flex; align-items: center; gap: 4px;
-  border: 1px solid #e4eef2; border-radius: 999px; background: #fff;
-  color: #172b3a; font-size: 11px; line-height: 1; padding: 3px 8px 3px 6px; cursor: pointer;
+  border: 1px solid var(--omc-chart-grid); border-radius: 999px; background: var(--omc-surface);
+  color: var(--omc-ink); font-size: 11px; line-height: 1; padding: 3px 8px 3px 6px; cursor: pointer;
 }
 .cat-key i { width: 8px; height: 8px; border-radius: 99px; }
-.cat-key em { font-style: normal; color: #6b7e89; font-weight: 500; }
+.cat-key em { font-style: normal; color: var(--omc-chart-muted); font-weight: 500; }
 .cat-key b { font-variant-numeric: tabular-nums; font-weight: 650; }
 .cat-key.off { opacity: 0.4; }
 .cat-basics { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; }
-.cat-basics > span:first-child { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7e89; }
+.cat-basics > span:first-child { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-chart-muted); }
 .cat-basic-n {
-  border: 1px solid #e4eef2; border-radius: 999px; background: #fff;
-  color: #172b3a; font-size: 11px; line-height: 1; padding: 3px 8px;
+  border: 1px solid var(--omc-chart-grid); border-radius: 999px; background: var(--omc-surface);
+  color: var(--omc-ink); font-size: 11px; line-height: 1; padding: 3px 8px;
 }
 .cat-basic-n b { font-variant-numeric: tabular-nums; font-weight: 650; }
 </style>

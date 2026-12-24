@@ -126,38 +126,3 @@ export function googleImagesSearchUrl(
   params.set('udm', '2')
   return `${IMAGES_SEARCH_URL}?${params.toString()}`
 }
-
-/**
- * Anchor attributes for opening a link in a new tab with a noopener
- * relationship. Anchors are the preferred mechanism for callers; use
- * this so `rel="noopener noreferrer"` is never mistyped.
- */
-export interface NewTabAnchorAttrs {
-  target: '_blank'
-  rel: 'noopener noreferrer'
-}
-
-export function newTabAnchorAttrs(): NewTabAnchorAttrs {
-  return { target: '_blank', rel: 'noopener noreferrer' }
-}
-
-/**
- * Programmatic new-tab opener, browser-only safe: on the server
- * (or any non-browser environment) it is a no-op returning `false`
- * instead of throwing. Opening is disabled until the popup gains an
- * `opener`; setting `opener = null` belt-and-braces the noopener
- * guarantee for engines that ignore feature strings.
- */
-export function openInNewTab(url: string): boolean {
-  if (typeof window === 'undefined' || typeof window.open !== 'function') return false
-  const popup = window.open(url, '_blank', 'noopener,noreferrer')
-  if (popup) {
-    try {
-      popup.opener = null
-    } catch {
-      // Cross-origin popups can refuse property writes; noopener was
-      // already requested via window.open features.
-    }
-  }
-  return popup !== null
-}

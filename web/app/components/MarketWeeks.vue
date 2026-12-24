@@ -571,40 +571,42 @@ watch(loading, async (v) => {
 
       <h3>Published snapshots</h3>
       <p class="axis">Each row is one published safety file. The company-order columns are the profile, not the inspection rates.</p>
-      <table v-if="snapshots.length">
-        <thead>
-          <tr>
-            <th>Snapshot</th>
-            <th>Driver</th>
-            <th>Vehicle</th>
-            <th>Hazmat</th>
-            <th>Inspections</th>
-            <th>Crashes</th>
-            <th>Profile</th>
-            <th>Open order</th>
-            <th>Past rescind</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in snapshots" :key="row.dataset_version">
-            <td>{{ row.dataset_version }}</td>
-            <td>{{ snapRate(row.driver_oos, row.driver_insp) }}</td>
-            <td>{{ snapRate(row.vehicle_oos, row.vehicle_insp) }}</td>
-            <td>{{ snapRate(row.hazmat_oos, row.hazmat_insp) }}</td>
-            <td>{{ num(row.insp_total) }}</td>
-            <td>{{ num(row.crash_total) }}</td>
-            <td>{{ num(row.profile_rows) }}</td>
-            <td>{{ num(row.live_orders) }}</td>
-            <td>{{ num(row.past_rescind_rows) }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-if="snapshots.length" class="snap-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Snapshot</th>
+              <th>Driver</th>
+              <th>Vehicle</th>
+              <th>Hazmat</th>
+              <th>Inspections</th>
+              <th>Crashes</th>
+              <th>Profile</th>
+              <th>Open order</th>
+              <th>Past rescind</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in snapshots" :key="row.dataset_version">
+              <td>{{ row.dataset_version }}</td>
+              <td>{{ snapRate(row.driver_oos, row.driver_insp) }}</td>
+              <td>{{ snapRate(row.vehicle_oos, row.vehicle_insp) }}</td>
+              <td>{{ snapRate(row.hazmat_oos, row.hazmat_insp) }}</td>
+              <td>{{ num(row.insp_total) }}</td>
+              <td>{{ num(row.crash_total) }}</td>
+              <td>{{ num(row.profile_rows) }}</td>
+              <td>{{ num(row.live_orders) }}</td>
+              <td>{{ num(row.past_rescind_rows) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.mix { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #d5e2ea; border-radius: 12px; background: #fff; }
+.mix { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #d5e2ea; border-radius: 12px; background: var(--omc-surface); min-width: 0; max-width: 100%; }
 .mix-head {
   position: sticky;
   top: var(--stats-nav-stack, 110px);
@@ -615,29 +617,37 @@ watch(loading, async (v) => {
   align-items: end;
   margin: -4px -6px 8px;
   padding: 8px 6px;
-  background: #fff;
+  background: var(--omc-surface);
   border-bottom: 1px solid #e8f0f4;
 }
 .mix-head-copy { flex: 1; min-width: 180px; }
-.mix-head p { margin: 0; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b7e89; }
-h2 { margin: 2px 0 0; font-size: 16px; color: #172b3a; }
-h3 { margin: 14px 0 4px; font-size: 13px; color: #172b3a; }
+.mix-head p { margin: 0; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-chart-muted); }
+h2 { margin: 2px 0 0; font-size: 16px; color: var(--omc-ink); }
+h3 { margin: 14px 0 4px; font-size: 13px; color: var(--omc-ink); }
 .toggles { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; align-items: center; }
 .tog-gap { width: 6px; }
-button { border: 1px solid #d5e2ea; background: #fff; color: #526777; border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 650; cursor: pointer; }
-button.on { background: #172b3a; color: #fff; border-color: #172b3a; }
+button { border: 1px solid #d5e2ea; background: var(--omc-surface); color: var(--omc-muted); border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 650; cursor: pointer; }
+button.on { background: var(--omc-ink); color: var(--omc-surface); border-color: var(--omc-ink); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-.note, .reading, .axis { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: #526777; }
-.reading { color: #172b3a; }
+.note, .reading, .axis { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: var(--omc-muted); }
+.reading { color: var(--omc-ink); }
 .chart-frame { position: relative; width: 100%; margin-top: 6px; }
 .chart-frame.tall { height: 200px; }
 .chart-frame.mid { height: 150px; }
-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
-th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid #e4eef2; }
-th:first-child, td:first-child { text-align: left; }
-th { color: #6b7e89; font-weight: 600; }
+.snap-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+table { width: max-content; min-width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--omc-chart-grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--omc-surface); }
+th { color: var(--omc-chart-muted); font-weight: 600; }
 @media (max-width: 700px) {
   .chart-frame.tall { height: 180px; }
   .chart-frame.mid { height: 140px; }
+  h2 { font-size: 14px; }
+  h3 { font-size: 12px; }
 }
 </style>

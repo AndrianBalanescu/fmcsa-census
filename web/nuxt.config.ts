@@ -51,9 +51,9 @@ const dataProxy = devDataProxy()
 
 // Published generations still carry the thin catalog. A local harvest bite in
 // web/dev-bites lets the dev server answer those two files without the proxy.
-function localViolationBite(url: string | undefined): string | null {
+function localDevBite(url: string | undefined): string | null {
   const path = (url || '').split('?')[0]
-  const name = path === '/data/violation_codes.json' || path === '/data/violation_code_tops.json'
+  const name = path === '/data/violation_codes.json' || path === '/data/violation_code_tops.json' || path === '/data/oos_recent.json'
     ? path.slice('/data/'.length)
     : ''
   if (!name) return null
@@ -76,7 +76,7 @@ export default defineNuxtConfig({
           name: 'local-violation-bites',
           configureServer(server) {
             server.middlewares.use((req, res, next) => {
-              const file = localViolationBite(req.url)
+              const file = localDevBite(req.url)
               if (!file) {
                 next()
                 return
@@ -96,7 +96,7 @@ export default defineNuxtConfig({
               secure: true,
               rewrite: (path) => `${dataProxy.prefix}${path}`,
               bypass(req) {
-                return localViolationBite(req.url) ? req.url : undefined
+                return localDevBite(req.url) ? req.url : undefined
               }
             }
           }

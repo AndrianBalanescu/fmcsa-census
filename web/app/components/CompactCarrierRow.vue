@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { useCopyFlash } from '~/composables/useCopyFlash'
+import { observeSharedResize } from '~/composables/useSharedResize'
 import { getHistoryMix, type CarrierSearchResult, type HistoryMix, type MeanFilePointPlace, type SnapshotOosMarket } from '~/composables/useDuckDB'
 import EntityChip from '~/components/EntityChip.vue'
 import CarrierOosBadge from '~/components/CarrierOosBadge.vue'
@@ -23,7 +24,7 @@ import { carrierHeadline, formatDate, formatInsurance, highlightMatch } from '~/
 import { flagLabel } from '~/composables/useFieldLabels'
 import { ChevronDown, ExternalLink, User } from 'lucide-vue-next'
 
-const { showInactiveFilings } = useDeskSettings()
+const { showInactiveFilings, gapLabels } = useDeskSettings()
 const props = defineProps<{
   carrier: CarrierSearchResult
   vintage?: string | null
@@ -149,7 +150,7 @@ const pulseSeen = ref(false)
 const expandOnPulse = ref(false)
 const expandStyle = ref<Record<string, string> | undefined>(undefined)
 let pulseObserver: IntersectionObserver | undefined
-let fitObserver: ResizeObserver | undefined
+let fitStops: Array<() => void> = []
 
 function armPulse(el: HTMLElement | null) {
   pulseObserver?.disconnect()
@@ -170,14 +171,25 @@ function toolsNeededWidth(tools: HTMLElement): number {
   if (!kids.length) return 0
   const style = getComputedStyle(tools)
   const gap = Number.parseFloat(style.columnGap || style.gap || '0') || 0
-  return kids.reduce((sum, kid) => {
-    if (kid.classList.contains('insp-block')) {
+  const measure = (kid: HTMLElement): number => {
+    if (kid.classList.contains('insp-block') || kid.classList.contains('row-tools-left') || kid.classList.contains('row-tools-right')) {
       const last = kid.querySelector('.last-insp')
       const mix = kid.querySelector('.history-mix')
-      return sum + Math.max(last?.scrollWidth ?? 0, mix?.scrollWidth ?? 0)
+      const inner = [...kid.children] as HTMLElement[]
+      const innerGap = Number.parseFloat(getComputedStyle(kid).columnGap || getComputedStyle(kid).gap || '0') || 0
+      const innerWidth = inner.reduce((sum, child) => {
+        if (child.classList.contains('insp-block')) {
+          const childLast = child.querySelector('.last-insp')
+          const childMix = child.querySelector('.history-mix')
+          return sum + Math.max(childLast?.scrollWidth ?? 0, childMix?.scrollWidth ?? 0)
+        }
+        return sum + child.offsetWidth
+      }, 0) + innerGap * Math.max(0, inner.length - 1)
+      return Math.max(innerWidth, Math.max(last?.scrollWidth ?? 0, mix?.scrollWidth ?? 0))
     }
-    return sum + kid.offsetWidth
-  }, 0) + gap * (kids.length - 1)
+    return kid.offsetWidth
+  }
+  return kids.reduce((sum, kid) => sum + measure(kid), 0) + gap * (kids.length - 1)
 }
 
 function placeExpand() {
@@ -204,18 +216,18 @@ function placeExpand() {
 }
 
 function armFit() {
-  fitObserver?.disconnect()
-  fitObserver = undefined
+  for (const stop of fitStops) stop()
+  fitStops = []
   const crow = crowHost.value
   const tools = toolsHost.value
-  if (!crow || !tools || typeof ResizeObserver === 'undefined') {
+  if (!crow || !tools) {
     placeExpand()
     return
   }
-  fitObserver = new ResizeObserver(() => { placeExpand() })
-  fitObserver.observe(crow)
-  fitObserver.observe(tools)
-  if (pulseHost.value) fitObserver.observe(pulseHost.value)
+  const cb = () => { placeExpand() }
+  fitStops.push(observeSharedResize(crow, cb))
+  fitStops.push(observeSharedResize(tools, cb))
+  if (pulseHost.value) fitStops.push(observeSharedResize(pulseHost.value, cb))
   placeExpand()
 }
 
@@ -224,7 +236,8 @@ watch([crowHost, toolsHost, pulseHost, pulseSeen, historyMix, () => props.open],
 })
 onBeforeUnmount(() => {
   pulseObserver?.disconnect()
-  fitObserver?.disconnect()
+  for (const stop of fitStops) stop()
+  fitStops = []
   clearTimeout(copyTimer)
 })
 
@@ -323,9 +336,10 @@ const censusUrl = computed(() =>
       </span>
     </span>
     <span ref="pulseHost" class="row-pulse" @click.stop>
-      <span class="omc-basics" :class="{ labels: statLabelsOn }" :aria-label="statLabelsOn ? 'Category labels' : 'Category counts and gaps'">
+      <span class="omc-basics" :class="{ labels: statLabelsOn }" :aria-label="statLabelsOn ? 'Category labels' : gapLabels ? 'Category short labels, counts and gaps' : 'Category counts and gaps'">
         <span v-for="gap in cats" :key="gap.n" class="omc-basic" :class="[gap.tone, { labeled: statLabelsOn }]" :title="gap.title">
-          <span class="omc-basic-top">
+          <span v-if="gapLabels" class="omc-basic-short">{{ gap.short }}</span>
+          <span v-else class="omc-basic-top">
             <UnsafeDrivingMark v-if="gap.n === 1" />
             <StatGlyph v-else-if="gap.n === 2" kind="crash" />
             <HoursOfServiceMark v-else-if="gap.n === 3" />
@@ -342,16 +356,18 @@ const censusUrl = computed(() =>
       <InspectionPulse v-if="pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
     </span>
     <div ref="toolsHost" class="row-tools" @click.stop>
-      <slot name="watch" />
-      <div class="insp-block">
-        <LastInspPill :date="carrier.last_insp_date" />
-        <p
-          v-if="historyMix && historyMix.rows"
-          class="history-mix"
-          :title="`Inspection history rows for this USDOT. F is a scale. R is the roadside. A row with another facility code is in the row count and not in those two figures.`"
-        >
-          History file: <b>{{ historyMix.states.toLocaleString('en-US') }}</b> states · <b>{{ historyMix.scaleRows.toLocaleString('en-US') }}</b> scale · <b>{{ historyMix.roadRows.toLocaleString('en-US') }}</b> roadside.
-        </p>
+      <div class="row-tools-left">
+        <slot name="watch" />
+        <div class="insp-block">
+          <LastInspPill :date="carrier.last_insp_date" />
+          <p
+            v-if="historyMix && historyMix.rows"
+            class="history-mix"
+            :title="`Inspection history rows for this USDOT. F is a scale. R is the roadside. A row with another facility code is in the row count and not in those two figures.`"
+          >
+            History file: <b>{{ historyMix.states.toLocaleString('en-US') }}</b> states · <b>{{ historyMix.scaleRows.toLocaleString('en-US') }}</b> scale · <b>{{ historyMix.roadRows.toLocaleString('en-US') }}</b> roadside.
+          </p>
+        </div>
       </div>
       <button
         type="button"
@@ -362,12 +378,15 @@ const censusUrl = computed(() =>
         :aria-label="open ? 'Collapse this carrier record' : 'Open this carrier record'"
         @click="emit('toggle')"
       >
+        <ChevronDown class="w-3 h-3 omc-expand-lead" />
         <span>{{ open ? 'Collapse' : 'Expand' }}</span>
         <ChevronDown class="w-3 h-3" />
       </button>
-      <a :href="saferUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Open official FMCSA SAFER carrier snapshot">SAFER <ExternalLink class="w-2.5 h-2.5" /></a>
-      <a :href="censusUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Raw census JSON for this USDOT">census <ExternalLink class="w-2.5 h-2.5" /></a>
-      <slot name="tools" />
+      <div class="row-tools-right">
+        <a :href="saferUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Open official FMCSA SAFER carrier snapshot">SAFER <ExternalLink class="w-2.5 h-2.5" /></a>
+        <a :href="censusUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Raw census JSON for this USDOT">census <ExternalLink class="w-2.5 h-2.5" /></a>
+        <slot name="tools" />
+      </div>
     </div>
     <slot name="sheet" />
   </div>
@@ -387,7 +406,25 @@ const censusUrl = computed(() =>
 }
 .crow.open { background: #f0fdf8; }
 .who-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; }
-.row-tools { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 10px; width: 100%; min-width: 0; }
+.row-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+}
+.row-tools-left,
+.row-tools-right {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.row-tools-left { justify-content: flex-start; }
+.row-tools-right { justify-content: flex-end; }
 .insp-block {
   display: flex;
   flex-direction: column;
@@ -431,12 +468,13 @@ const censusUrl = computed(() =>
   box-shadow: none; flex: none;
 }
 .row-tools .omc-expand {
+  justify-self: center;
   flex: none;
 }
 .row-tools .omc-expand.on-pulse {
   margin: 0;
 }
-.row-tools :deep(> button:first-child) {
+.row-tools-left :deep(> button:first-child) {
   width: 16px; height: 16px; min-width: 16px; justify-content: flex-start;
 }
 .row-tools :deep(button:not(.share-item):not(.omc-expand):hover) { background: #e7f3f1; border-radius: 6px; box-shadow: none; }
@@ -444,14 +482,14 @@ const censusUrl = computed(() =>
 .row-tools :deep(.share-pop) {
   position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 6;
   min-width: 168px; margin: 0; padding: 4px;
-  background: #fff; border: 1px solid var(--omc-line); border-radius: 10px;
+  background: var(--omc-surface); border: 1px solid var(--omc-line); border-radius: 10px;
   box-shadow: 0 8px 24px rgba(16, 44, 54, 0.16);
 }
 .row-tools :deep(.share-item) {
   display: flex; align-items: center; gap: 8px;
   width: 100%; height: auto; min-height: 0; padding: 7px 8px;
   border: 0; border-radius: 7px; background: transparent;
-  color: #172b3a; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
+  color: var(--omc-ink); font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
   box-shadow: none;
 }
 .row-tools :deep(.share-item:hover) { background: #e7f3f1; }
@@ -486,7 +524,7 @@ const censusUrl = computed(() =>
   cursor: pointer;
 }
 .who-copy:hover strong { color: #126c61; }
-.who-copy.copied strong { color: #007c38; }
+.who-copy.copied strong { color: var(--omc-accent-ink); }
 .who-legal {
   display: block;
   max-width: min(42rem, 100%);
@@ -513,7 +551,7 @@ const censusUrl = computed(() =>
 .officer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 650; color: var(--omc-num-drivers); }
 .officer:hover .officer-name,
 .officer:hover .rail-icon { color: #143f96; }
-.officer.copied .officer-name { color: #007c38; }
+.officer.copied .officer-name { color: var(--omc-accent-ink); }
 .who-icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; min-width: 22px; min-height: 0; flex: none;
@@ -539,15 +577,15 @@ const censusUrl = computed(() =>
   cursor: text;
   text-align: left;
 }
-.who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-size: 11px; color: #64748b; }
-.who strong { font-size: 13px; color: #0f172a; cursor: pointer; }
+.who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-size: 11px; color: var(--omc-slate-500); }
+.who strong { font-size: 13px; color: var(--omc-slate-900); cursor: pointer; }
 .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; max-width: 100%; }
 .pill { font-size: 10px; font-weight: 750; letter-spacing: 0.01em; line-height: 1.2; padding: 1px 5px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
 .pill.carrier { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
 .pill.scope { background: #f4f7f8; color: #243b46; border-color: #d5e0e6; }
 .pill.scope.inter { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 .pill.broker { background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe; }
-.pill.ins { background: #f8fafc; color: #334155; border-color: #e2e8f0; font-variant-numeric: tabular-nums; }
+.pill.ins { background: var(--omc-slate-50); color: var(--omc-slate-700); border-color: var(--omc-slate-200); font-variant-numeric: tabular-nums; }
 .omc-trophy { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px 0 3px; border: 0; border-radius: 999px; background: #d4e06a; color: #24300a; font-size: 9px; font-weight: 750; letter-spacing: 0.04em; line-height: 16px; white-space: nowrap; cursor: pointer; }
 .pulse-trophy { flex: none; }
 .omc-avg { letter-spacing: 0.02em; }
@@ -555,7 +593,7 @@ const censusUrl = computed(() =>
 .who :deep(.carrier-oos-badge) { padding: 1px 5px; border-radius: 999px; font-size: 10px; gap: 3px; }
 .who :deep(.carrier-oos-badge svg) { width: 11px; height: 11px; }
 .who :deep(.last-insp) { max-width: none; }
-.row-pulse { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.row-pulse { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .row-pulse:has(.inspection-pulse) { min-height: 70px; }
 .row-pulse :deep(.inspection-pulse) { border-top: 0; background: transparent; padding: 0; }
 .pulse-scores { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -585,6 +623,7 @@ const censusUrl = computed(() =>
 }
 .omc-basics {
   display: flex;
+  flex-wrap: nowrap;
   gap: 3px;
   width: 100%;
   min-width: 0;
@@ -598,8 +637,8 @@ const censusUrl = computed(() =>
   align-items: center;
   line-height: 1.05;
   font-size: 9.5px;
-  color: #334155;
-  background: #e2e8f0;
+  color: var(--omc-slate-700);
+  background: var(--omc-slate-200);
   border-radius: 2px;
   padding: 1px 0;
 }
@@ -613,6 +652,7 @@ const censusUrl = computed(() =>
 }
 .omc-basic-gap { font-weight: 750; }
 .omc-basic.labeled .omc-basic-top,
+.omc-basic.labeled .omc-basic-short,
 .omc-basic.labeled .omc-basic-n { visibility: hidden; }
 .omc-basic-label {
   position: absolute;
@@ -632,14 +672,28 @@ const censusUrl = computed(() =>
   line-height: 1.08;
   letter-spacing: -0.04em;
 }
+.omc-basic-short {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 6.5px;
+  font-weight: 780;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
 .omc-basic-top { display: flex; align-items: center; gap: 1px; }
 .omc-basic-top :deep(svg),
 .omc-basic-top :deep(.stat-glyph) { width: 15px; height: 15px; flex: none; }
 .omc-basic-top :deep(svg.drugs-pair) { width: 21px; }
 .omc-basic.clean { color: #14532d; background: #cfe6b8; }
 .omc-basic.marked { color: #9f1239; background: #f6e4e6; }
-.omc-basic.same { color: #334155; background: #e2e8f0; }
-.omc-basic.none { color: #64748b; background: transparent; }
+.omc-basic.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
+.omc-basic.none { color: var(--omc-slate-500); background: transparent; }
 @container desk (max-width: 900px) {
   .omc-basic-top :deep(svg),
   .omc-basic-top :deep(.stat-glyph) { width: 15px; height: 15px; }
@@ -647,6 +701,7 @@ const censusUrl = computed(() =>
 @container desk (max-width: 480px) {
   .omc-basics { gap: 1px; }
   .omc-basic { font-size: 8.5px; }
+  .omc-basic-short { height: 13px; font-size: 6px; letter-spacing: 0.01em; }
   .omc-basic-top :deep(svg),
   .omc-basic-top :deep(.stat-glyph) { width: 13px; height: 13px; }
   .omc-basic-top :deep(svg.drugs-pair) { width: 18px; }
@@ -676,17 +731,34 @@ const censusUrl = computed(() =>
 }
 .cell :deep(.ec-addr-locality)::before { content: none !important; }
 @container desk (max-width: 720px) {
+  .row-tools-left,
+  .row-tools-right { flex-wrap: wrap; }
+  .insp-block :deep(.last-insp) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .history-mix { white-space: normal; }
+  .facts .cell.phone,
+  .facts .cell.email {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
   .facts .cell.phone :deep(.ec-chip-wrapper),
   .facts .cell.email :deep(.ec-chip-wrapper),
   .facts .cell.phone :deep(.ec-chip),
   .facts .cell.email :deep(.ec-chip),
   .facts .cell.phone :deep(.ec-val),
   .facts .cell.email :deep(.ec-val) {
-    flex-shrink: 0 !important;
-    min-width: max-content !important;
-    max-width: none !important;
-    overflow: visible !important;
+    flex-shrink: 1 !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
     text-overflow: clip !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
   }
 }
 @container desk (max-width: 480px) {

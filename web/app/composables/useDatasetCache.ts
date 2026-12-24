@@ -99,7 +99,7 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // vin_plate_index.parquet is fetched on demand for VIN/plate search but is not
 // part of DATASET_FILES (the offline bulk download set) — accept it here
 // without changing the offline plan.
-type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'inspection_violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet'
+type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'inspection_violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet' | 'vin_decode.parquet'
 
 const parquetProbe = new Map<string, Promise<ParquetProbe>>()
 

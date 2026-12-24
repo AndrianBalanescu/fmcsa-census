@@ -57,8 +57,11 @@ jobs:
           FMCSA_CHANGED: ${{ steps.freshness.outputs.changed }}
         run: |
           set -euo pipefail
-          if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/processed/truck_analytics.json ]; then
-            python ingest/truck_analytics.py --output-dir data/export/processed
+          if [ -s data/export/roadside_units.parquet ] && { [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/vin_decode.parquet ] || [ ! -s data/export/vin_undecoded.json ]; }; then
+            python ingest/vin_decode.py --source data/export/roadside_units.parquet --output-dir data/export
+          fi
+          if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/processed/truck_analytics.json ] || { [ -s data/export/vin_decode.parquet ] && [ data/export/vin_decode.parquet -nt data/export/processed/truck_analytics.json ]; }; then
+            python ingest/truck_analytics.py --output-dir data/export/processed --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --undecoded data/export/vin_undecoded.json
           fi
           test -s data/export/processed/truck_analytics.json
 
@@ -73,6 +76,7 @@ jobs:
           done
           test -s data/export/stats/index.json
           if [ -s data/export/category_pool.json ]; then cp data/export/category_pool.json web/public/data/; fi
+          if [ -s data/export/oos_recent.json ]; then cp data/export/oos_recent.json web/public/data/; fi
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
 
       - name: Require every FMCSA generation output
@@ -89,6 +93,7 @@ jobs:
           mkdir -p web/public/data
           cp data/export/inspection_analytics.json data/export/meta.json data/export/change-feed-meta.json web/public/data/
           if [ -s data/export/category_pool.json ]; then cp data/export/category_pool.json web/public/data/; fi
+          if [ -s data/export/oos_recent.json ]; then cp data/export/oos_recent.json web/public/data/; fi
           cp data/export/*.parquet web/public/data/
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
 
@@ -436,6 +441,8 @@ jobs:
             data/export/violation_code_tops.json
             data/export/authority_history.parquet
             data/export/roadside_units.parquet
+            data/export/vin_decode.parquet
+            data/export/vin_undecoded.json
             data/export/insurance_filings.parquet
             data/export/inactive_census.parquet
             data/export/trailer_seen.parquet
@@ -444,6 +451,8 @@ jobs:
             data/export/market_snapshots.json
             data/export/carrier_signals.parquet
             data/export/snapshot_stats.json
+            data/export/oos_orders.parquet
+            data/export/oos_recent.json
             data/export/category_pool.json
             data/export/source_versions.json
             data/export/change-feed-meta.json

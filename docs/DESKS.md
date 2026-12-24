@@ -1,5 +1,5 @@
-# Desks
+# Snapshot questions
 
-The public questions are on `/faq`. The source is `web/app/data/commonFaq.ts`.
+The public questions are on `/faq`. The source is `web/app/data/commonFaq.ts`. The page groups them as this site and the record, and it can search that list.
 
-The census filing is the company. The email and the phone are the person. A sensor on the truck answers a question about the truck. `email_coverage` in the generation's `meta.json` is the current email tally. Older webmail splits stay in the older essay.
+The census filing is the company. `email_coverage` in the generation's `meta.json` is the current email tally.

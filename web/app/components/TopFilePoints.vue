@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import BoardListModal from '~/components/BoardListModal.vue'
+import StatsBoardModal from '~/components/StatsBoardModal.vue'
 import { getMeanFilePointsBoard, type StreakBoardRow } from '~/composables/useDuckDB'
 import { siteUrl } from '~/composables/useSiteUrl'
 
@@ -46,7 +46,13 @@ onMounted(async () => {
 </script>
 
 <template>
-  <BoardListModal :title="`Top ${LIMIT} · AVG`" :search-href="searchHref" @close="emit('close')">
+  <StatsBoardModal
+    :open="true"
+    :title="`Top ${LIMIT} · AVG`"
+    eyebrow="Safety file · Snapshot ranking"
+    :search-href="searchHref"
+    @close="emit('close')"
+  >
     <p>
       Places 1 through {{ LIMIT }} on this safety file, highest AVG first. AVG is the average of the vehicle row and the driver row. A tie breaks on USDOT.
       <template v-if="fromPlace"> Opened from place {{ fromPlace.toLocaleString('en-US') }}.</template>
@@ -65,7 +71,7 @@ onMounted(async () => {
         <span class="step"><b :class="{ marked: row.value < 0 }">{{ pointsText(row.value) }}</b></span>
       </li>
     </ol>
-  </BoardListModal>
+  </StatsBoardModal>
 </template>
 
 <style scoped>

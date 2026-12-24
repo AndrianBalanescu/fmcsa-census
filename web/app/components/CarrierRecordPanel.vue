@@ -92,7 +92,10 @@ async function fitRecord() {
     measureFitBox(panel)
     await nextTick()
     const base = columnCount(panel.querySelector('.scr-body'))
-    for (const step of FIT_STEPS) {
+    const slot = panel.querySelector('.record-fit-slot')
+    const narrow = slot instanceof HTMLElement && slot.clientWidth < 720
+    const steps = narrow ? [1] : FIT_STEPS
+    for (const step of steps) {
       fit.value = step
       await nextTick()
       measureFitBox(panel)
@@ -277,7 +280,7 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   overflow: hidden;
   padding-top: 14px;
   background: #f7fafb;
-  border-bottom: 1px solid #dce5eb;
+  border-bottom: 1px solid var(--omc-line);
   box-shadow: 0 12px 32px rgba(16, 44, 54, 0.16);
 }
 .sheet-edge {
@@ -289,9 +292,9 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   min-width: 0;
   min-height: 0;
   padding: 0;
-  border: 1px solid #dce5eb;
+  border: 1px solid var(--omc-line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--omc-surface);
   color: #3d5564;
   box-shadow: 0 1px 3px rgba(16, 44, 54, 0.16);
   cursor: pointer;
@@ -327,8 +330,8 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
 .record-panel-row {
   flex: none;
   max-width: 100%;
-  background: #fff;
-  border-bottom: 1px solid #dce5eb;
+  background: var(--omc-surface);
+  border-bottom: 1px solid var(--omc-line);
 }
 .record-panel-row :deep(.crow) { border-bottom: 0; width: 100%; }
 .record-panel-body { flex: 1 1 auto; overflow: auto; min-height: 0; height: 100%; padding: 8px 12px 22px; }
@@ -342,7 +345,7 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   top: 0;
   bottom: 0;
   width: 2px;
-  background: repeating-linear-gradient(180deg, #f2b701 0 10px, #0e242c 10px 26px);
+  background: repeating-linear-gradient(180deg, var(--omc-mark) 0 10px, #0e242c 10px 26px);
 }
 .record-panel-edge-left { left: 0; }
 .record-panel-edge-right { right: 0; }
@@ -351,7 +354,7 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   right: 0;
   bottom: 0;
   height: 2px;
-  background: repeating-linear-gradient(90deg, #f2b701 0 10px, #0e242c 10px 26px);
+  background: repeating-linear-gradient(90deg, var(--omc-mark) 0 10px, #0e242c 10px 26px);
 }
 .record-panel-rail {
   position: fixed;
@@ -362,6 +365,20 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   gap: 6px;
   transform: translateY(-50%);
   pointer-events: none;
+}
+@media (max-width: 720px) {
+  .record-panel {
+    left: 0 !important;
+    width: 100% !important;
+  }
+  .record-panel-row {
+    width: 100% !important;
+    margin-left: 0 !important;
+    max-height: 42vh;
+    overflow: auto;
+  }
+  .record-panel-rail { display: none; }
+  .record-panel-body { padding: 8px 8px 28px; }
 }
 .record-panel-rail .sheet-edge,
 .record-panel-resize .sheet-edge { pointer-events: auto; }
@@ -383,7 +400,7 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   width: 42px;
   height: 4px;
   border-radius: 999px;
-  background: #94a3b8;
+  background: var(--omc-slate-400);
 }
 .record-panel-body :deep(ol.scr-fleet-note) {
   flex-direction: column;

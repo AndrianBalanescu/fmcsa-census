@@ -89,5 +89,5 @@ useLiveChart(canvas, () => {
 </template>
 
 <style scoped>
-.ico { color: #3d6f8a; }
+.ico { color: var(--omc-chart-teal); }
 </style>

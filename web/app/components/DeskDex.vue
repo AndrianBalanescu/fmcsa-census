@@ -88,7 +88,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           <p>Any truck is a fleet. Any driver,operator, or company is people. Any wreck is wrecks. If you need a paragraph for that, pull over.</p>
           <p><b class="person">Blue</b> is a person on the filing. Officer names, the driver count, the CDL count, and the driver-inspection count.</p>
           <p>Two Insp marks. The compact list puts drivers first, then fleet. The driver Insp mark is driver inspections, levels 1, 2, 3, and 6. The fleet Insp mark is vehicle inspections, levels 1, 2, 5, and 6. Both are the 24-month file. Under each Insp count: that kind's violation count, the violation mark, then that kind's out-of-service count. 0 stays 0. A missing violation count stays blank as an em dash. The opened record uses that same compact row.</p>
-          <p>The book opens these marks. Explain puts the column labels in the counts block, and the full category names on the seven chips, for 3 seconds. Those boxes keep the same size as the counts. The chips drop their icons while those names are on. The seven chips otherwise print the count and the signed gap: crash rows, and roadside stops with that violation. VINs is the distinct 17-character count seen on inspections. The plate mark is that count. The italic seen under the Explain label is the same fact.</p>
+          <p>The book opens these marks. Explain puts the column labels in the counts block, and the full category names on the seven chips, for 3 seconds. Those boxes keep the same size as the counts. The chips drop their icons while those names are on. The list-header Labels switch replaces those icons with short category names and leaves the count and signed gap on the chip. The seven chips otherwise print the count and the signed gap: crash rows, and roadside stops with that violation. VINs is the distinct 17-character count seen on inspections. The plate mark is that count. The italic seen under the Explain label is the same fact.</p>
         </section>
 
         <section>
@@ -133,11 +133,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
   max-height: min(86dvh, 820px);
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--omc-surface);
   border: 1px solid #d6e2e6;
   border-radius: 16px;
   box-shadow: 0 18px 50px #102c3630;
-  color: #172b3a;
+  color: var(--omc-ink);
 }
 header {
   display: flex;
@@ -158,7 +158,7 @@ header p {
 header h2 { margin: 2px 0 0; font-size: 1.15rem; letter-spacing: -0.03em; }
 header button {
   border: 1px solid #d6e2e6;
-  background: #fff;
+  background: var(--omc-surface);
   color: #344f5c;
   border-radius: 8px;
   width: 32px;
@@ -170,9 +170,9 @@ header button {
   cursor: pointer;
 }
 .dex-body { overflow: auto; padding: 8px 16px 18px; }
-section { padding: 12px 0; border-bottom: 1px solid #eef3f6; }
+section { padding: 12px 0; border-bottom: 1px solid var(--omc-bg); }
 section:last-child { border-bottom: 0; }
-h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: #526777; }
+h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-muted); }
 p, li { margin: 0; font-size: 13.5px; line-height: 1.45; color: #243b46; }
 p + p, p + ul, ul + p { margin-top: 8px; }
 ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }

@@ -269,7 +269,7 @@ onUnmounted(() => {
   padding: 0 6px 0 10px;
   border: 1px solid #d5e3e8;
   border-radius: 10px;
-  background: #fff;
+  background: var(--omc-surface);
   box-shadow: 0 1px 0 #183a4408;
   min-width: 0;
 }
@@ -331,7 +331,7 @@ onUnmounted(() => {
   padding: 6px;
   border: 1px solid #d5e3e8;
   border-radius: 12px;
-  background: #fff;
+  background: var(--omc-surface);
   box-shadow: 0 16px 40px #102c3624;
 }
 .desk-select-pop.grid {
@@ -380,11 +380,11 @@ onUnmounted(() => {
   font-weight: 750;
 }
 .desk-select-option.active { background: #f4f8f9; }
-.desk-select-option.on { background: #e7f6f2; color: #007c38; }
+.desk-select-option.on { background: #e7f6f2; color: var(--omc-accent-ink); }
 .desk-select-pop.grid .desk-select-option.on {
-  border-color: #007c38;
-  background: #007c38;
-  color: #fff;
+  border-color: var(--omc-accent-ink);
+  background: var(--omc-accent-ink);
+  color: var(--omc-surface);
 }
 .desk-select-check { width: 14px; height: 14px; flex: none; }
 .desk-select-check.hide { opacity: 0; }

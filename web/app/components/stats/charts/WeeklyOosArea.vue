@@ -110,6 +110,6 @@ useLiveChart(canvas, () => {
 </template>
 
 <style scoped>
-.ico.driver { color: #1a56c4; }
-.ico.vehicle { color: #8a5344; }
+.ico.driver { color: var(--omc-num-drivers); }
+.ico.vehicle { color: var(--omc-num-crash); }
 </style>

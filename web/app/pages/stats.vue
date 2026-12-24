@@ -8,9 +8,11 @@ import CarrierIdentity from '~/components/CarrierIdentity.vue'
 import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
 import TruckAnalytics from '~/components/TruckAnalytics.vue'
 import MarketWeeks from '~/components/MarketWeeks.vue'
+import OosOrderBoard from '~/components/OosOrderBoard.vue'
 import ChartLabBoard from '~/components/ChartLabBoard.vue'
 import CategoryMonthChart from '~/components/CategoryMonthChart.vue'
 import PulseBoard from '~/components/stats/PulseBoard.vue'
+import StatsBoardModal from '~/components/StatsBoardModal.vue'
 import {
   getTopShippersLeaderboard,
   getStreakBoards,
@@ -60,8 +62,7 @@ import {
   Scale,
   Search,
   Trophy,
-  Truck,
-  X
+  Truck
 } from 'lucide-vue-next'
 
 const censusPulse = ref<CensusPulse | null>(null)
@@ -82,7 +83,8 @@ const showStateMenu = ref(false)
 const stateQuery = ref('')
 const timeWindow = ref<6 | 12 | 24>(12)
 const activeCategory = ref('')
-const primaryTab = ref<'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'changes'>('observatory')
+const primaryTab = ref<'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'recent'>('observatory')
+const recentPane = ref<'changes' | 'oos'>('changes')
 const levelRows = ref<InspectionLevelMonth[] | null>(null)
 const levelLoading = ref(false)
 const levelError = ref('')
@@ -97,7 +99,6 @@ async function loadLevelMonths() {
 }
 const route = useRoute()
 const router = useRouter()
-const modal = ref<HTMLDialogElement | null>(null)
 let previousFocus: HTMLElement | null = null
 
 // Inspection Observatory interactive controls
@@ -815,10 +816,7 @@ async function open(category: string) {
   if (category.startsWith('gap_')) void loadGapBoards()
   if (category === 'clean_run' || category === 'viol_run' || category === 'vclear_run' || category === 'dclear_run') void loadStreakBoards()
   activeCategory.value = category
-  await nextTick()
-  modal.value?.showModal()
 }
-function close() { modal.value?.close() }
 function onClose() { activeCategory.value = ''; previousFocus?.focus() }
 const SEARCH_LIST: Record<string, string> = {
   fleets: 'largest_fleets',
@@ -838,7 +836,6 @@ const SEARCH_LIST: Record<string, string> = {
 const searchListTo = computed(() => {
   const category = activeCategory.value
   if (!category) return null
-  if (isStandoutBoard(category)) return null
   const published = SEARCH_LIST[category]
   if (selectedState.value === 'ALL' && published) return { path: '/', hash: `#${published}` }
   const dots = entries(category)
@@ -907,7 +904,21 @@ function itemTitle(item: StatLeaderItem, category = ''): string {
   if (extra) bits.push(extra)
   return bits.filter(Boolean).join(' · ')
 }
-function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'changes') {
+function applyOpenedTab(tab: string | null | undefined) {
+  if (tab === 'charts') {
+    primaryTab.value = 'charts'
+    return
+  }
+  if (tab === 'changes' || tab === 'oos') {
+    primaryTab.value = 'recent'
+    recentPane.value = tab
+    return
+  }
+  if (tab === 'recent') {
+    primaryTab.value = 'recent'
+  }
+}
+function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'recent') {
   primaryTab.value = tab
   if (tab === 'leaderboards') {
     void loadStreakBoards()
@@ -918,8 +929,19 @@ function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderb
   for (const [name, value] of Object.entries(route.query)) {
     if (typeof value === 'string' || Array.isArray(value)) query[name] = value
   }
-  if (tab === 'changes' || tab === 'charts') query.tab = tab
+  if (tab === 'charts') query.tab = 'charts'
+  else if (tab === 'recent') query.tab = recentPane.value
   else delete query.tab
+  void router.replace({ query })
+}
+function selectRecentPane(pane: 'changes' | 'oos') {
+  primaryTab.value = 'recent'
+  recentPane.value = pane
+  const query: Record<string, string | string[]> = {}
+  for (const [name, value] of Object.entries(route.query)) {
+    if (typeof value === 'string' || Array.isArray(value)) query[name] = value
+  }
+  query.tab = pane
   void router.replace({ query })
 }
 function openChangedCarrier(dot: number) {
@@ -951,10 +973,10 @@ function measureStickyOffsets() {
 }
 
 watch(activeCategory, value => { document.body.style.overflow = value ? 'hidden' : '' })
+watch(() => route.query.tab, tab => { applyOpenedTab(typeof tab === 'string' ? tab : null) })
 onMounted(async () => {
   const params = new URLSearchParams(window.location.search)
-  const openedTab = params.get('tab')
-  if (openedTab === 'changes' || openedTab === 'charts') primaryTab.value = openedTab
+  applyOpenedTab(params.get('tab'))
   await nextTick()
   measureStickyOffsets()
   stickyRo = new ResizeObserver(() => measureStickyOffsets())
@@ -1062,7 +1084,6 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
         >
           <BarChart3 :size="15" aria-hidden="true" />
           <span class="tab-copy"><span class="tab-full">Charts</span><span class="tab-short">Charts</span></span>
-          <span class="tab-badge">Cockpit</span>
         </button>
         <button
           role="tab"
@@ -1072,8 +1093,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
           @click="selectPerspective('observatory')"
         >
           <Scale :size="15" aria-hidden="true" />
-          <span class="tab-copy"><span class="tab-full">Highway Enforcement &amp; Weigh Stations</span><span class="tab-short">Weigh</span></span>
-          <span class="tab-badge">MCMIS fx4q</span>
+          <span class="tab-copy"><span class="tab-full">Weigh stations</span><span class="tab-short">Weigh</span></span>
         </button>
         <button
           role="tab"
@@ -1083,8 +1103,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
           @click="selectPerspective('tractors')"
         >
           <Truck :size="15" aria-hidden="true" />
-          <span class="tab-copy"><span class="tab-full">Class-8 Tractors &amp; VIN Decoder</span><span class="tab-short">Trucks</span></span>
-          <span class="tab-badge">rbkj 3.96M</span>
+          <span class="tab-copy"><span class="tab-full">Tractors</span><span class="tab-short">Trucks</span></span>
         </button>
         <button
           role="tab"
@@ -1094,19 +1113,35 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
           @click="selectPerspective('leaderboards')"
         >
           <Trophy :size="15" aria-hidden="true" />
-          <span class="tab-copy"><span class="tab-full">Fleet &amp; Carrier Leaderboards</span><span class="tab-short">Ranks</span></span>
-          <span class="tab-badge">Top 100</span>
+          <span class="tab-copy"><span class="tab-full">Leaderboards</span><span class="tab-short">Ranks</span></span>
         </button>
         <button
           role="tab"
-          :aria-selected="primaryTab === 'changes'"
-          :class="{ selected: primaryTab === 'changes' }"
-          aria-label="Filing changes"
-          @click="selectPerspective('changes')"
+          :aria-selected="primaryTab === 'recent'"
+          :class="{ selected: primaryTab === 'recent' }"
+          aria-label="Recent filing changes and company out-of-service orders"
+          @click="selectPerspective('recent')"
         >
           <History :size="15" aria-hidden="true" />
-          <span class="tab-copy"><span class="tab-full">Filing changes</span><span class="tab-short">Changes</span></span>
-          <span class="tab-badge">24 hours</span>
+          <span class="tab-copy"><span class="tab-full">Recent</span><span class="tab-short">Recent</span></span>
+        </button>
+      </nav>
+      <nav v-if="primaryTab === 'recent'" class="stats-sub-nav" role="tablist" aria-label="Recent lists">
+        <button
+          role="tab"
+          :aria-selected="recentPane === 'changes'"
+          :class="{ selected: recentPane === 'changes' }"
+          @click="selectRecentPane('changes')"
+        >
+          Filing changes
+        </button>
+        <button
+          role="tab"
+          :aria-selected="recentPane === 'oos'"
+          :class="{ selected: recentPane === 'oos' }"
+          @click="selectRecentPane('oos')"
+        >
+          Company OOS orders
         </button>
       </nav>
 
@@ -1764,70 +1799,71 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
       </section>
       </div>
 
-      <div v-if="primaryTab === 'changes'">
+      <div v-if="primaryTab === 'recent' && recentPane === 'changes'">
         <CarrierChangesTimeline @navigate-carrier="openChangedCarrier" />
+      </div>
+
+      <div v-if="primaryTab === 'recent' && recentPane === 'oos'">
+        <OosOrderBoard />
       </div>
 
       <aside class="insights-notice"><strong>What these counts are.</strong> A shared phone, email, or address is a contact match on the census. Crash and violation counts are rows in the 24-month file. Fleet and driver values are the MCS-150 filing.</aside>
     </main>
-    <dialog ref="modal" class="insights-dialog" @close="onClose" @click="($event.target === modal) && close()">
-      <div class="insights-dialog-heading">
-        <div>
-          <p class="insights-eyebrow"><Trophy :size="13" /> {{ selectedState === 'ALL' ? 'All jurisdictions (National)' : selectedState }} · Snapshot ranking</p>
-          <h2>{{ active?.title }}</h2>
-          <p v-if="gapBoard(activeCategory)" class="insights-eyebrow">{{ gapBoard(activeCategory)?.topTied.toLocaleString('en-US') }} on {{ signedPoints(gapBoard(activeCategory)?.max) }} · lowest step shown {{ signedPoints(gapBoard(activeCategory)?.min) }} · mean of these steps {{ signedPoints(gapBoard(activeCategory)?.mean) }}</p>
-          <div v-if="activeCategory === 'reported_miles'" class="insights-window miles-window" role="tablist" aria-label="Reported miles year">
-            <button type="button" role="tab" :class="{ selected: milesWindow === 'recent' }" :aria-selected="milesWindow === 'recent'" @click="milesWindow = 'recent'">{{ milesYearLabel }}</button>
-            <button type="button" role="tab" :class="{ selected: milesWindow === 'any' }" :aria-selected="milesWindow === 'any'" @click="milesWindow = 'any'">Any year on file</button>
-          </div>
+    <StatsBoardModal
+      :open="!!activeCategory"
+      :title="active?.title || 'Top 100'"
+      :eyebrow="`${selectedState === 'ALL' ? 'All jurisdictions (National)' : selectedState} · Snapshot ranking`"
+      :search-to="searchListTo"
+      close-label="Close Top 100"
+      @close="onClose"
+    >
+      <template #tools>
+        <p v-if="gapBoard(activeCategory)" class="insights-eyebrow">{{ gapBoard(activeCategory)?.topTied.toLocaleString('en-US') }} on {{ signedPoints(gapBoard(activeCategory)?.max) }} · lowest step shown {{ signedPoints(gapBoard(activeCategory)?.min) }} · mean of these steps {{ signedPoints(gapBoard(activeCategory)?.mean) }}</p>
+        <div v-if="activeCategory === 'reported_miles'" class="insights-window miles-window" role="tablist" aria-label="Reported miles year">
+          <button type="button" role="tab" :class="{ selected: milesWindow === 'recent' }" :aria-selected="milesWindow === 'recent'" @click="milesWindow = 'recent'">{{ milesYearLabel }}</button>
+          <button type="button" role="tab" :class="{ selected: milesWindow === 'any' }" :aria-selected="milesWindow === 'any'" @click="milesWindow = 'any'">Any year on file</button>
         </div>
-        <button aria-label="Close Top 100" class="insights-control" @click="close"><X :size="16" /></button>
-      </div>
-      <div class="insights-dialog-body">
-        <table class="obs-table insights-rank-table">
-          <thead>
-            <tr>
-              <th>Rank</th>
-              <th>{{ activeCategory === 'states' ? 'Jurisdiction' : 'Name' }}</th>
-              <th v-if="activeCategory !== 'states'">Place</th>
-              <th class="num">{{ active?.label }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(item, index) in entries(activeCategory)" :key="`${item.dot || item.name}-${index}`">
-              <td class="obs-rank">{{ String(index + 1).padStart(2, '0') }}</td>
-              <td>
-                <a v-if="tiedStep(item, activeCategory) && itemUrl(item, activeCategory)" class="insights-rank-name" :href="itemUrl(item, activeCategory)!" :title="itemTitle(item, activeCategory)">{{ tiedShareText(item, activeCategory) }}</a>
-                <a v-else-if="itemUrl(item, activeCategory)" class="insights-rank-name" :href="itemUrl(item, activeCategory)" :title="itemTitle(item, activeCategory)">{{ item.name }}</a>
-                <span v-else class="insights-rank-name" :title="itemTitle(item, activeCategory)">{{ item.name }}</span>
-              </td>
-              <td v-if="activeCategory !== 'states'">
-                <span v-if="!tiedStep(item, activeCategory) && (item.st || itemCity(item))" class="insights-rank-place">
-                  <span>{{ itemCity(item) }}</span>
-                  <b>{{ item.st }}</b>
-                </span>
-                <span v-else class="obs-inline-muted">—</span>
-              </td>
-              <td class="num"><strong class="insights-value">{{ isGap(activeCategory) ? signedPoints(item.value) : number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong></td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-if="!entries(activeCategory).length" class="insights-empty">{{ emptyText(activeCategory) }}</p>
-      </div>
-      <footer>
+      </template>
+      <table class="obs-table insights-rank-table">
+        <thead>
+          <tr>
+            <th>Rank</th>
+            <th>{{ activeCategory === 'states' ? 'Jurisdiction' : 'Name' }}</th>
+            <th v-if="activeCategory !== 'states'">Place</th>
+            <th class="num">{{ active?.label }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(item, index) in entries(activeCategory)" :key="`${item.dot || item.name}-${index}`">
+            <td class="obs-rank">{{ String(index + 1).padStart(2, '0') }}</td>
+            <td>
+              <a v-if="tiedStep(item, activeCategory) && itemUrl(item, activeCategory)" class="insights-rank-name" :href="itemUrl(item, activeCategory)!" :title="itemTitle(item, activeCategory)">{{ tiedShareText(item, activeCategory) }}</a>
+              <a v-else-if="itemUrl(item, activeCategory)" class="insights-rank-name" :href="itemUrl(item, activeCategory)" :title="itemTitle(item, activeCategory)">{{ item.name }}</a>
+              <span v-else class="insights-rank-name" :title="itemTitle(item, activeCategory)">{{ item.name }}</span>
+            </td>
+            <td v-if="activeCategory !== 'states'">
+              <span v-if="!tiedStep(item, activeCategory) && (item.st || itemCity(item))" class="insights-rank-place">
+                <span>{{ itemCity(item) }}</span>
+                <b>{{ item.st }}</b>
+              </span>
+              <span v-else class="obs-inline-muted">—</span>
+            </td>
+            <td class="num"><strong class="insights-value">{{ isGap(activeCategory) ? signedPoints(item.value) : number(item.value) }}<span v-if="inactiveNote(item)" class="obs-inline-muted"> {{ inactiveNote(item) }}</span></strong></td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!entries(activeCategory).length" class="insights-empty">{{ emptyText(activeCategory) }}</p>
+      <template #footer>
         <span v-if="activeCategory === 'reported_miles'">Up to 100 · {{ milesWindow === 'recent' ? `mileage year ${milesYearLabel}` : 'any mileage year on file' }} · miles above 0 · active registrations · {{ stamp }}</span>
         <span v-else>Up to 100 records · {{ stamp }} · Values as reported in this snapshot</span>
-        <span class="insights-dialog-actions">
-          <NuxtLink v-if="searchListTo" class="insights-control" :to="searchListTo"><Search :size="14" /> Open in full search</NuxtLink>
-          <button class="insights-control" @click="downloadTable(activeCategory)"><Download :size="14" /> Download JSON</button>
-        </span>
-      </footer>
-    </dialog>
+        <button class="insights-control" @click="downloadTable(activeCategory)"><Download :size="14" /> Download JSON</button>
+      </template>
+    </StatsBoardModal>
   </div>
 </template>
 
 <style scoped>
-.insights-workspace{background:#eef3f6;color:#172b3a;font:14px/1.45 Inter,ui-sans-serif,system-ui,sans-serif}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:#008938}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid #008938;outline-offset:3px}.insights-topbar{background:#fff;color:#172b3a;border-bottom:1px solid #dce5eb;display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:#008938;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:#526777}.insights-hero p{max-width:650px;margin:0;color:#526777;font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid #dce5eb;border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid #dce5eb;border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:#008938;color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526777;font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:#008938}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:#526777;margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid #dce5eb;border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:#526777;background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:#008938;color:white}.insights-card .miles-window,.insights-dialog-heading .miles-window{margin:10px 16px 0}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid #dce5eb;border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid #dce5eb;border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:#526777;margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:#008938;font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:#526777}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:#008938;border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid #dce5eb;border-radius:999px;background:white;padding:7px 11px;color:#526777;font-size:11px;font-weight:650}.insights-category-tabs .selected{background:#102c36;border-color:#102c36;color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:#526777;font-size:12px}.insights-dialog{padding:0;border:1px solid #dce5eb;border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:#172b3a;box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid #dce5eb}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#526777;text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:#526777;background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
+.insights-workspace{background:var(--omc-bg);color:var(--omc-ink);font:14px/1.45 var(--omc-font,ui-sans-serif,system-ui,sans-serif)}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:var(--omc-accent)}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid var(--omc-accent);outline-offset:3px}.insights-topbar{background:var(--omc-surface);color:var(--omc-ink);border-bottom:1px solid var(--omc-line);display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:var(--omc-accent);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:var(--omc-muted)}.insights-hero p{max-width:650px;margin:0;color:var(--omc-muted);font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid var(--omc-line);border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid var(--omc-line);border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:var(--omc-accent);color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:var(--omc-muted);font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:var(--omc-accent)}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:var(--omc-muted);margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid var(--omc-line);border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:var(--omc-muted);background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:var(--omc-accent);color:white}.insights-card .miles-window,.insights-dialog-heading .miles-window{margin:10px 16px 0}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid var(--omc-line);border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid var(--omc-line);border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:var(--omc-muted);margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:var(--omc-accent);font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:var(--omc-muted)}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:var(--omc-accent);border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid var(--omc-line);border-radius:999px;background:white;padding:7px 11px;color:var(--omc-muted);font-size:11px;font-weight:650}.insights-category-tabs .selected{background:var(--omc-sidebar);border-color:var(--omc-sidebar);color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:var(--omc-muted);font-size:12px}.insights-dialog{padding:0;border:1px solid var(--omc-line);border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:var(--omc-ink);box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid var(--omc-line)}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--omc-muted);text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:var(--omc-muted);background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
 /* High-Density Entity Clusters & Micro Tooltips */
 .insights-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .insights-dialog-actions .insights-control { text-decoration: none; white-space: nowrap; }
@@ -1842,70 +1878,82 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
   top: var(--stats-nav-top, 52px);
   z-index: 45;
   display: flex;
-  gap: 8px;
-  margin: 18px 0 22px;
+  gap: 4px;
+  margin: 18px 0 10px;
   width: 100%;
   max-width: 100%;
-  background: #ffffff;
-  padding: 6px;
-  border-radius: 14px;
-  border: 1px solid #dce5eb;
+  background: var(--omc-surface);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--omc-line);
   box-shadow: 0 6px 18px rgba(15, 38, 52, 0.08);
   flex-wrap: nowrap;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .tab-copy { min-width: 0; }
 .tab-short { display: none; }
+.tab-full { white-space: nowrap; }
 
 .stats-master-nav button {
   flex: 1 1 0;
   min-width: 0;
   border: 0;
   background: transparent;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13.5px;
+  padding: 8px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #3b5563;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
+.stats-sub-nav {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 18px;
+}
+.stats-sub-nav button {
+  border: 1px solid var(--omc-line);
+  background: var(--omc-surface);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--omc-muted);
+  cursor: pointer;
+}
+.stats-sub-nav button.selected {
+  background: var(--omc-sidebar);
+  border-color: var(--omc-sidebar);
+  color: var(--omc-surface);
+}
+
 .stats-master-nav button:hover {
-  background: #f4f8fa;
-  color: #008938;
+  background: var(--omc-chart-soft);
+  color: var(--omc-accent);
 }
 
 .stats-master-nav button.selected {
-  background: #008938;
-  color: #ffffff;
+  background: var(--omc-accent);
+  color: var(--omc-surface);
   box-shadow: 0 3px 12px rgba(8, 117, 104, 0.28);
 }
 
-.tab-badge {
-  font-size: 10px;
-  font-weight: 750;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: rgba(0, 0, 0, 0.08);
-  padding: 2px 6px;
-  border-radius: 999px;
-  margin-left: 2px;
-}
-
-.stats-master-nav button.selected .tab-badge {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
-}
+.stats-master-nav .tab-badge { display: none; }
 
 /* Top 4 KPI Cards - Clean Aligned Header */
 .insights-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.kpi-card { background: #ffffff; border: 1px solid #dce5eb; border-radius: 12px; padding: 12px 14px; box-shadow: 0 2px 8px rgba(15, 38, 52, 0.03); display: flex; flex-direction: column; gap: 3px; }
+.kpi-card { background: var(--omc-surface); border: 1px solid var(--omc-line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 2px 8px rgba(15, 38, 52, 0.03); display: flex; flex-direction: column; gap: 3px; }
 .kpi-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kpi-card-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #526b7a; white-space: nowrap; }
 .kpi-card-val { display: block; font: 800 22px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; color: #122a36; margin: 3px 0 1px; letter-spacing: -0.5px; }
@@ -1915,7 +1963,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-quad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 0 8px; }
 .obs-pair { display: grid; grid-template-columns: 1fr; gap: 0; background: #f8fbfc; border: 1px solid #dfeaeef0; border-radius: 8px; min-width: 0; align-items: stretch; }
 .obs-pair-cell { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; min-width: 0; }
-.obs-pair-cell + .obs-pair-cell { border-top: 1px solid #e4eef2; }
+.obs-pair-cell + .obs-pair-cell { border-top: 1px solid var(--omc-chart-grid); }
 .obs-slice { background: #f8fbfc; border: 1px solid #dfeaeef0; border-radius: 12px; padding: 8px 12px 10px; min-width: 0; }
 .obs-slice-body { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .obs-donut-wrap { position: relative; width: 44px; height: 44px; flex: none; }
@@ -1938,13 +1986,13 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-mini-stats li { display: flex; align-items: baseline; gap: 6px; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #e7eef2; font-size: 11.5px; color: #3d5562; }
 .obs-mini-stats li:last-child { border-bottom: 0; }
 .obs-mini-stats b { margin-left: auto; font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #122936; }
-.obs-mini-stats small { color: #008938; font-size: 10.5px; font-weight: 650; }
+.obs-mini-stats small { color: var(--omc-accent); font-size: 10.5px; font-weight: 650; }
 .insights-meters { list-style: none; margin: 0; padding: 6px 0; }
 .insights-meters li { display: grid; grid-template-columns: 22px minmax(0, 1.1fr) minmax(48px, 0.9fr) auto; gap: 8px; align-items: center; padding: 5px 14px; }
 .insights-meters li:hover { background: #f5faf8; }
 .insights-meter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; color: #142d3b; }
 .insights-meter { height: 7px; background: #e6eef2; border-radius: 99px; overflow: hidden; }
-.insights-meter i { display: block; height: 100%; background: #008938; border-radius: inherit; }
+.insights-meter i { display: block; height: 100%; background: var(--omc-accent); border-radius: inherit; }
 .insights-state-ring { display: flex; gap: 12px; align-items: center; padding: 10px 14px 4px; }
 .insights-state-ring ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; min-width: 0; flex: 1; }
 .insights-state-ring li { display: flex; align-items: baseline; gap: 5px; font-size: 11px; color: #24434d; min-width: 0; }
@@ -1954,7 +2002,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .obs-kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #526b7a; white-space: nowrap; }
 .obs-kpi-val { display: block; font-size: 16px; font-weight: 850; letter-spacing: -0.4px; color: #122936; font-variant-numeric: tabular-nums; margin: 0; }
-.obs-kpi-subval { margin-left: 6px; font-size: 11.5px; font-weight: 650; color: #008938; }
+.obs-kpi-subval { margin-left: 6px; font-size: 11.5px; font-weight: 650; color: var(--omc-accent); }
 .obs-kpi-foot { display: block; margin: 0; font-size: 11px; color: #58707e; line-height: 1.35; }
 
 /* Table Column Widths - Tight & Zero Wasted Space */
@@ -1983,17 +2031,17 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .insights-modal-entity { display: flex; flex-direction: column; gap: 4px; }
 .insights-chip-pair { display: inline-flex; align-items: center; gap: 4px; }
 
-.obs-section { margin: 28px 0 32px; background: #ffffff; border: 1px solid #d5e2e8; border-radius: 18px; padding: 22px; box-shadow: 0 10px 28px rgba(15, 38, 52, 0.04); }
+.obs-section { margin: 28px 0 32px; background: var(--omc-surface); border: 1px solid #d5e2e8; border-radius: 18px; padding: 22px; box-shadow: 0 10px 28px rgba(15, 38, 52, 0.04); }
 .obs-head { margin-top: 0 !important; padding-bottom: 16px; border-bottom: 1px solid #e5eef2; align-items: flex-start !important; flex-wrap: wrap; }
 .obs-tab-bar { display: flex; flex-wrap: wrap; gap: 6px; background: #eef4f7; padding: 5px; border-radius: 12px; border: 1px solid #dce7ec; }
 .obs-tab-bar button { border: 0; background: transparent; color: #365261; font-weight: 650; font-size: 12.5px; padding: 8px 12px; border-radius: 9px; display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease; }
-.obs-tab-bar button:hover { color: #008938; background: rgba(255, 255, 255, 0.55); }
-.obs-tab-bar button.selected { background: #0c5d56; color: #ffffff; box-shadow: 0 2px 8px rgba(12, 93, 86, 0.22); }
+.obs-tab-bar button:hover { color: var(--omc-accent); background: rgba(255, 255, 255, 0.55); }
+.obs-tab-bar button.selected { background: #0c5d56; color: var(--omc-surface); box-shadow: 0 2px 8px rgba(12, 93, 86, 0.22); }
 
 .obs-kpi-card { background: #f8fbfc; border: 1px solid #dfeaeef0; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }
 .obs-kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #526b7a; }
 .obs-kpi-card strong { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; color: #122936; }
-.obs-kpi-subval { font-size: 12px; font-weight: 600; color: #008938; }
+.obs-kpi-subval { font-size: 12px; font-weight: 600; color: var(--omc-accent); }
 .obs-kpi-card small { font-size: 11.5px; color: #58707e; line-height: 1.35; }
 
 .obs-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 12px; }
@@ -2046,29 +2094,29 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
   .obs-board { grid-template-columns: 1fr; }
   .obs-span-2, .obs-span-3 { grid-column: auto; }
 }
-.obs-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: #f4f8fa; border: 1px solid #e1ecef; border-radius: 12px; padding: 10px 12px; }
-.obs-search { display: flex; align-items: center; gap: 8px; background: #ffffff; border: 1px solid #cbdce2; border-radius: 9px; padding: 7px 11px; flex: 1 1 280px; min-width: 240px; }
-.obs-search input { border: 0; outline: 0; width: 100%; font: inherit; font-size: 13px; color: #172b3a; background: transparent; }
+.obs-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--omc-chart-soft); border: 1px solid #e1ecef; border-radius: 12px; padding: 10px 12px; }
+.obs-search { display: flex; align-items: center; gap: 8px; background: var(--omc-surface); border: 1px solid #cbdce2; border-radius: 9px; padding: 7px 11px; flex: 1 1 280px; min-width: 240px; }
+.obs-search input { border: 0; outline: 0; width: 100%; font: inherit; font-size: 13px; color: var(--omc-ink); background: transparent; }
 .obs-filter-group { display: inline-flex; flex-wrap: wrap; gap: 4px; background: #e7eff3; padding: 3px; border-radius: 9px; }
 .obs-filter-group button { border: 0; background: transparent; color: #395564; font-size: 12px; font-weight: 650; padding: 6px 10px; border-radius: 7px; }
-.obs-filter-group button.selected { background: #ffffff; color: #0b5d56; box-shadow: 0 1px 4px rgba(15, 35, 48, 0.1); }
+.obs-filter-group button.selected { background: var(--omc-surface); color: #0b5d56; box-shadow: 0 1px 4px rgba(15, 35, 48, 0.1); }
 
-.obs-table-wrap { max-height: 520px; overflow: auto; border: 1px solid #dce6ec; border-radius: 12px; background: #ffffff; }
+.obs-table-wrap { max-height: 520px; overflow: auto; -webkit-overflow-scrolling: touch; border: 1px solid #dce6ec; border-radius: 12px; background: var(--omc-surface); }
 .obs-compact-table { max-height: 440px; }
-.obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.obs-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 13px; }
 .obs-table thead th { position: sticky; top: 0; z-index: 2; background: #f3f7f9; color: #3c5665; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 10px 12px; text-align: left; border-bottom: 1px solid #dce6ec; white-space: nowrap; user-select: none; }
 .obs-table thead th.obs-th-sortable { cursor: pointer; transition: background 0.12s ease; }
-.obs-table thead th.obs-th-sortable:hover { background: #e6eff3; color: #008938; }
+.obs-table thead th.obs-th-sortable:hover { background: #e6eff3; color: var(--omc-accent); }
 .obs-th-content { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .obs-th-content.num { justify-content: flex-end; width: 100%; }
-.obs-sort-arrow { font-size: 10px; color: #008938; opacity: 0.85; margin-left: 2px; }
+.obs-sort-arrow { font-size: 10px; color: var(--omc-accent); opacity: 0.85; margin-left: 2px; }
 .obs-table thead th.num, .obs-table tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .obs-table tbody tr { border-bottom: 1px solid #edf3f6; transition: background 0.12s ease; }
 .obs-table tbody tr:hover { background: #f6fbfa; }
 .obs-table tbody td { padding: 9px 12px; vertical-align: middle; color: #1c3342; }
 .obs-rank { width: 38px; color: #67808f; font-weight: 700; font-variant-numeric: tabular-nums; }
 .obs-state-pill { border: 1px solid #c6dce0; background: #eef7f6; color: #0b645b; font-weight: 700; font-size: 11.5px; padding: 3px 8px; border-radius: 6px; }
-.obs-state-pill:hover { background: #0b645b; color: #ffffff; }
+.obs-state-pill:hover { background: #0b645b; color: var(--omc-surface); }
 .obs-loc-name { font-weight: 700; color: #142a38; }
 .obs-loc-sub, .obs-cell-sub { display: block; font-size: 11px; color: #647d8c; }
 .obs-facility-badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
@@ -2096,27 +2144,28 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .insights-bar-row i.oos-bar { background: linear-gradient(90deg, #d97706, #b45309) !important; }
 .insights-bar-row i.dur-bar { background: linear-gradient(90deg, #2563eb, #1d4ed8) !important; }
 .obs-clock-highlights { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.obs-chip { background: #ffffff; border: 1px solid #d5e3e8; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; color: #243b4a; }
+.obs-chip { background: var(--omc-surface); border: 1px solid #d5e3e8; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; color: #243b4a; }
 .obs-card-Callout { margin: 0 16px 16px; padding: 11px 13px; background: #f4f9f8; border: 1px solid #d2e7e3; border-radius: 10px; font-size: 12.5px; color: #2b4755; line-height: 1.45; }
 
-.obs-heatmap-scroll { overflow-x: auto; border: 1px solid #dce6ec; border-radius: 12px; background: #ffffff; }
+.obs-heatmap-scroll { overflow-x: auto; border: 1px solid #dce6ec; border-radius: 12px; background: var(--omc-surface); }
 .obs-heatmap-table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .obs-heatmap-table th, .obs-heatmap-table td { border: 1px solid #e7eff3; padding: 7px 4px; text-align: center; min-width: 42px; }
-.obs-heatmap-table thead th { background: #f4f8fa; color: #425c6c; font-weight: 700; font-size: 11px; }
+.obs-heatmap-table thead th { background: var(--omc-chart-soft); color: #425c6c; font-weight: 700; font-size: 11px; }
 .obs-heatmap-table tbody th { background: #f8fbfc; color: #1e3545; font-weight: 700; text-align: left; padding: 7px 10px; min-width: 56px; position: sticky; left: 0; }
 .obs-heatmap-table tbody td { cursor: pointer; font-weight: 650; transition: transform 0.08s ease; }
-.obs-heatmap-table tbody td:hover, .obs-heatmap-table tbody td:focus { outline: 2px solid #0f172a; z-index: 1; position: relative; }
+.obs-heatmap-table tbody td:hover, .obs-heatmap-table tbody td:focus { outline: 2px solid var(--omc-slate-900); z-index: 1; position: relative; }
 
 @media (max-width: 1100px) {
   .obs-quad { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 960px) {
-  .insights-workspace { width: 100%; max-width: 100%; overflow-x: clip; }
+  .insights-workspace { width: 100%; max-width: 100%; overflow-x: clip; min-width: 0; }
+  .insights-main, .insights-card, .obs-board, .obs-panel { min-width: 0; max-width: 100%; }
   .insights-main { padding: 8px; }
   .insights-hero { gap: 10px; }
   .stats-master-nav {
     gap: 2px;
-    margin: 8px 0 10px;
+    margin: 8px 0 8px;
     padding: 3px;
     border-radius: 10px;
     box-shadow: none;
@@ -2131,10 +2180,10 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
     line-height: 1.05;
     letter-spacing: -0.02em;
   }
-  .stats-master-nav .tab-full,
-  .stats-master-nav .tab-badge { display: none; }
+  .stats-master-nav .tab-full { display: none; }
   .stats-master-nav .tab-short { display: block; white-space: nowrap; }
-  .stats-master-nav svg { width: 15px; height: 15px; }
+  .stats-master-nav svg { width: 14px; height: 14px; }
+  .stats-sub-nav { margin-bottom: 12px; }
   .obs-section, .obs-heatmap-scroll, .obs-table-wrap { max-width: 100%; min-width: 0; }
 }
 @media (max-width: 720px) {
@@ -2197,22 +2246,26 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
   color: #142d3b;
 }
 .insights-rank-place {
-  display: grid;
-  grid-template-columns: minmax(0, auto) 2.2ch;
+  display: flex;
   align-items: baseline;
+  justify-content: flex-end;
   gap: 4px;
-  min-width: 0;
-  overflow: hidden;
+  min-width: 2.6ch;
+  max-width: 11rem;
+  overflow: visible;
   color: #617680;
   font-size: 10px;
   line-height: 1.2;
   white-space: nowrap;
 }
 .insights-rank-place b {
+  flex: 0 0 auto;
+  min-width: 2.4ch;
   font-weight: 750;
   letter-spacing: .03em;
   color: #3d5564;
   text-align: right;
+  overflow: visible;
 }
 .insights-rank-place span {
   min-width: 0;
@@ -2236,5 +2289,36 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
   .insights-ranks .insights-list li.insights-rank-row { grid-template-columns: 18px minmax(0, 1fr) auto minmax(3.2rem, auto); }
   .insights-ranks .insights-list li.insights-rank-row.is-tied { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .insights-ranks .insights-value { min-width: 3.2rem; }
+  .insights-rank-place span { display: none; }
+  .insights-rank-place { max-width: none; }
+}
+
+/* Mobile type and chrome for the whole stats workspace. */
+.insights-hero-copy h1,
+.insights-workspace h1 { font-size: clamp(1.05rem, 4.4vw, 1.375rem); }
+.insights-head-inline h2 { font-size: clamp(0.95rem, 3.4vw, 1.125rem); }
+.insights-kpis strong { font-size: clamp(1rem, 4vw, 1.4375rem); }
+.obs-kpi-card strong { font-size: clamp(1rem, 3.6vw, 1.25rem); }
+.obs-kpi-val { font-size: clamp(0.9rem, 3.2vw, 1rem); }
+
+@media (max-width: 720px) {
+  .insights-topbar { display: none; }
+  .insights-main { padding: 8px 8px 16px; }
+  .insights-hero { gap: 8px; }
+  .insights-eyebrow { margin-bottom: 6px; font-size: 10px; flex-wrap: wrap; }
+  .insights-control { min-height: 36px; padding: 7px 10px; font-size: 12px; }
+  .insights-popover { width: min(280px, calc(100vw - 24px)); right: auto; left: 0; }
+  .insights-card > header { padding: 10px 10px 8px; }
+  .insights-section-head { margin: 14px 0 8px; }
+  .insights-section-head h2 { font-size: 15px; }
+  .obs-search { min-width: 0; flex-basis: 100%; }
+  .obs-toolbar { padding: 8px; }
+  .obs-table { font-size: 12px; }
+  .obs-table thead th { padding: 8px; font-size: 10px; }
+  .obs-table tbody td { padding: 7px 8px; }
+  .obs-heatmap-scroll { max-width: 100%; }
+  .insights-notice { padding: 10px 12px; font-size: 11px; margin: 12px 0; }
+  .stats-master-nav button { min-height: 40px; }
 }
 </style>
+

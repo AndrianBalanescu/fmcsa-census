@@ -61,7 +61,7 @@ watch(() => props.open, (open) => {
   min-width: 280px;
   max-width: 40vw;
   height: 100%;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   border-left: 1px solid #d5e0e6;
   box-shadow: -10px 0 28px rgba(15, 23, 42, 0.12);
   display: flex;
@@ -73,10 +73,10 @@ watch(() => props.open, (open) => {
 }
 .side-list-head h2 { margin: 0; font-size: 15px; font-weight: 650; color: #1e293b; }
 .side-list-close {
-  border: 1px solid #d5e0e6; background: #fff; border-radius: 6px;
-  padding: 4px 8px; font-size: 12px; color: #334155; cursor: pointer;
+  border: 1px solid #d5e0e6; background: var(--omc-surface); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; color: var(--omc-slate-700); cursor: pointer;
 }
-.side-list-note { margin: 0; padding: 0 16px 10px; font-size: 12px; line-height: 1.45; color: #64748b; }
+.side-list-note { margin: 0; padding: 0 16px 10px; font-size: 12px; line-height: 1.45; color: var(--omc-slate-500); }
 .side-list-body { overflow: auto; padding: 0 16px 28px; min-height: 0; }
 @media (max-width: 720px) {
   .side-list-scrim { width: 0; }

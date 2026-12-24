@@ -158,14 +158,14 @@ onMounted(() => {
 .lab { max-width: 1440px; margin: 0 auto; padding: 20px 16px 48px; color: var(--omc-ink); font-family: var(--omc-font); }
 .eyebrow { margin: 0; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #527065; }
 h1 { margin: 4px 0 8px; font-size: 28px; letter-spacing: -0.04em; }
-.lede, .pool { margin: 0 0 8px; font-size: 14px; line-height: 1.5; color: #334155; max-width: 78ch; }
+.lede, .pool { margin: 0 0 8px; font-size: 14px; line-height: 1.5; color: var(--omc-slate-700); max-width: 78ch; }
 .pool { font-size: 13px; color: #3d5564; }
 .tools { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; margin: 14px 0; }
 .tools label { display: block; font-size: 11px; font-weight: 700; color: #576872; margin-bottom: 4px; }
 .q { display: flex; gap: 6px; }
 .q input { width: min(360px, 70vw); border: 1px solid #bdcbd2; border-radius: 6px; padding: 8px 10px; font: inherit; }
-button { font: 600 12px var(--omc-font); border: 1px solid #bdcbd2; background: #fff; color: #26463b; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
-.q button { background: #146748; border-color: #146748; color: #fff; }
+button { font: 600 12px var(--omc-font); border: 1px solid #bdcbd2; background: var(--omc-surface); color: #26463b; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.q button { background: #146748; border-color: #146748; color: var(--omc-surface); }
 .widths { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .widths button.on { background: #e7f6ee; border-color: #146748; }
 .widths input { width: 140px; }

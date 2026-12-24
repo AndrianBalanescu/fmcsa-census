@@ -76,7 +76,7 @@ const PUBLISHED_GROUPS: { id: string; title: string; note: string; keys: string[
     id: 'desk',
     title: 'Small files the desk reads',
     note: 'Counts and boards. The desk reads these instead of scanning every roadside row. The company lists for one violation code are a separate file, read when that code is opened.',
-    keys: ['snapshot_stats', 'violation_codes', 'violation_code_tops', 'category_pool']
+    keys: ['snapshot_stats', 'violation_codes', 'violation_code_tops', 'category_pool', 'vin_decode', 'vin_undecoded']
   }
 ]
 
@@ -173,6 +173,14 @@ const OUTPUTS: Record<string, { label: string; desc: string }> = {
   trailer_seen: {
     label: 'Trailers seen',
     desc: 'Distinct trailer VINs on a USDOT, and how many of those VINs also appear on another USDOT.'
+  },
+  vin_decode: {
+    label: 'NHTSA VIN decode cache',
+    desc: 'Make, model, year, engine, and trailer fields for each roadside VIN key.'
+  },
+  vin_undecoded: {
+    label: 'Undecoded VINs',
+    desc: 'Roadside VINs with the wrong length, invalid characters, or no NHTSA make.'
   },
   insurance_filings: {
     label: 'Insurance form rows',
@@ -368,7 +376,7 @@ useHead({
         </p>
         <div class="hero-actions">
           <NuxtLink to="/" class="btn-go">Search a carrier <ArrowRight class="w-3.5 h-3.5" /></NuxtLink>
-          <NuxtLink to="/about" class="btn-quiet">Why this exists</NuxtLink>
+          <NuxtLink to="/faq" class="btn-quiet">How to read the snapshot</NuxtLink>
           <button type="button" class="btn-quiet" :disabled="loading" @click="fetchStatus()">
             <RefreshCw class="w-3.5 h-3.5" :class="loading ? 'animate-spin' : ''" /> Reload
           </button>
@@ -429,7 +437,7 @@ useHead({
     <section id="desk" class="status-block">
       <header>
         <h2>What you can do with this cut</h2>
-        <p>The same record a dispatcher opens with a phone number and half a minute. The filing is the filing. The person still makes the call.</p>
+        <p>The same record a dispatcher opens with a phone number. The filing, the fleet, the inspections, and the snapshot date.</p>
       </header>
       <div class="feature-grid">
         <article v-for="item in SHOWCASE" :key="item.title">
@@ -442,7 +450,7 @@ useHead({
       <p class="status-links">
         <NuxtLink to="/violations">Violation codes</NuxtLink>
         <NuxtLink to="/stats">Analytics</NuxtLink>
-        <NuxtLink to="/practice">Five checks before the truck rolls</NuxtLink>
+        <NuxtLink to="/faq">Common questions</NuxtLink>
         <a href="https://github.com/AndrianBalanescu/fmcsa-census" target="_blank" rel="noopener noreferrer">The code <ExternalLink class="w-3 h-3" /></a>
       </p>
     </section>
@@ -577,15 +585,15 @@ useHead({
 </template>
 
 <style scoped>
-.status-page { max-width: 1080px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; color: #172b3a; }
-.kicker { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #f2b701; }
+.status-page { max-width: 1080px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; color: var(--omc-ink); }
+.kicker { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--omc-mark); }
 .kicker.on-light { color: #087365; }
-.hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr); gap: 22px; padding: 26px 26px 22px; border-radius: 22px; background: radial-gradient(1200px 280px at 0% 0%, #1a4c4a 0%, #102c36 46%, #0c242c 100%); color: #f4f7f8; box-shadow: 0 18px 40px rgba(16, 44, 54, 0.18); }
+.hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr); gap: 22px; padding: 26px 26px 22px; border-radius: 22px; background: radial-gradient(1200px 280px at 0% 0%, #1a4c4a 0%, var(--omc-sidebar) 46%, #0c242c 100%); color: #f4f7f8; box-shadow: 0 18px 40px rgba(16, 44, 54, 0.18); }
 .hero h1 { margin: 0; max-width: 16ch; font-size: clamp(30px, 4vw, 42px); line-height: 0.98; letter-spacing: -0.045em; }
 .hero-copy p { margin: 12px 0 0; max-width: 58ch; font-size: 14.5px; line-height: 1.5; color: #d5e2e8; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .btn-go, .btn-quiet { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13px; font-weight: 700; text-decoration: none; cursor: pointer; }
-.btn-go { background: #008938; color: #fff; border: 0; }
+.btn-go { background: var(--omc-accent); color: var(--omc-surface); border: 0; }
 .btn-go:hover { background: #007a32; }
 .btn-quiet { background: transparent; color: #f4f7f8; border: 1px solid rgba(255, 255, 255, 0.28); }
 .btn-quiet:hover { background: rgba(255, 255, 255, 0.08); }
@@ -596,29 +604,29 @@ useHead({
 .hero-facts small { margin-top: 2px; line-height: 1.35; }
 .hero-facts dd { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 22px; font-weight: 720; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .hero-facts svg { color: #3dce73; }
-.cut { display: flex; flex-direction: column; gap: 14px; padding: 18px 18px 16px; border-radius: 18px; background: #fff; border: 1px solid #dce5eb; }
+.cut { display: flex; flex-direction: column; gap: 14px; padding: 18px 18px 16px; border-radius: 18px; background: var(--omc-surface); border: 1px solid var(--omc-line); }
 .cut h2, .status-block h2, .qc h2 { margin: 0; font-size: 22px; letter-spacing: -0.03em; line-height: 1.15; }
-.cut-copy p, .cut-note, .status-block header p, .status-note, .status-limit, .qc p { margin: 8px 0 0; font-size: 13.5px; line-height: 1.5; color: #526777; }
+.cut-copy p, .cut-note, .status-block header p, .status-note, .status-limit, .qc p { margin: 8px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--omc-muted); }
 .cut-meter { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 14px; background: #f4f8f6; }
 .cut-meter strong { display: block; font-size: 28px; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.cut-meter span, .cut-wait { font-size: 12px; color: #526777; }
+.cut-meter span, .cut-wait { font-size: 12px; color: var(--omc-muted); }
 .cut-meter b { font-size: 34px; letter-spacing: -0.05em; color: #087365; font-variant-numeric: tabular-nums; }
 .cut-meter div:last-child { text-align: right; }
 .cut-note a, .status-block header p a, .status-links a, .feature-grid a, .source-page { color: #087365; font-weight: 700; text-decoration: none; }
 .cut-note a:hover, .status-links a:hover, .feature-grid a:hover, .source-page:hover { text-decoration: underline; }
 .status-wait, .status-error { margin: 0; padding: 12px 14px; border-radius: 12px; font-size: 13px; }
-.status-wait { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #dce5eb; color: #526777; }
+.status-wait { display: flex; align-items: center; gap: 8px; background: var(--omc-surface); border: 1px solid var(--omc-line); color: var(--omc-muted); }
 .status-error { background: #fff1f3; border: 1px solid #f0c2c8; color: #8d2434; }
-.status-block { background: #fff; border: 1px solid #dce5eb; border-radius: 18px; padding: 18px; }
+.status-block { background: var(--omc-surface); border: 1px solid var(--omc-line); border-radius: 18px; padding: 18px; }
 .feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 .feature-grid article { display: flex; flex-direction: column; gap: 4px; min-height: 148px; padding: 12px 12px 10px; border-radius: 14px; background: #f7faf8; border: 1px solid #e3eeea; }
 .feature-icon { width: 16px; height: 16px; color: #087365; }
 .feature-grid h3 { margin: 2px 0 0; font-size: 14.5px; letter-spacing: -0.02em; }
 .feature-grid p { margin: 0; flex: 1; font-size: 12.5px; line-height: 1.4; color: #3d5562; }
 .feature-grid a { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; }
-.qc { display: grid; grid-template-columns: 1.3fr 0.9fr; gap: 18px; padding: 18px; border-radius: 18px; background: #fff; border: 1px solid #dce5eb; }
+.qc { display: grid; grid-template-columns: 1.3fr 0.9fr; gap: 18px; padding: 18px; border-radius: 18px; background: var(--omc-surface); border: 1px solid var(--omc-line); }
 .qc ul, .method ul { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45; }
-.qc-extra { padding: 14px; border-radius: 14px; background: #102c36; color: #f4f7f8; }
+.qc-extra { padding: 14px; border-radius: 14px; background: var(--omc-sidebar); color: #f4f7f8; }
 .qc-extra h3 { margin: 0 0 8px; font-size: 15px; letter-spacing: -0.02em; }
 .qc-extra ul { margin: 0; }
 .qc-extra li { color: #d5e2e8; }
@@ -627,24 +635,24 @@ useHead({
 .source-grid article, .output-list article { border: 1px solid #e4ecef; border-radius: 12px; padding: 12px; background: #f8fbfb; }
 .source-title, .output-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .source-title h3, .output-title strong, .file-group h3 { margin: 0; font-size: 14px; }
-.source-title code { flex-shrink: 0; font-size: 11px; font-weight: 700; color: #007c38; background: #e7f6f2; border-radius: 999px; padding: 2px 7px; }
+.source-title code { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--omc-accent-ink); background: #e7f6f2; border-radius: 999px; padding: 2px 7px; }
 .source-grid p, .output-title p, .file-group > p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.4; color: #3d5562; }
 .mode-chip { display: inline-flex; margin-top: 8px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
 .mode-chip.whole { color: #0b5f55; background: #e7f6f2; }
-.mode-chip.changes { color: #8a5a10; background: #fff4d6; }
+.mode-chip.changes { color: var(--omc-warn); background: #fff4d6; }
 .source-grid dl { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; }
-.source-grid dt { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
+.source-grid dt { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
 .source-grid dd { margin: 1px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 650; }
 .receipt { margin-top: 8px; }
-.receipt summary { cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
+.receipt summary { cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
 .source-hash { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; }
 .source-hash code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: #243b46; }
-.source-hash button, .file-size a { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: #fff; color: #526777; cursor: pointer; }
+.source-hash button, .file-size a { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: var(--omc-surface); color: var(--omc-muted); cursor: pointer; }
 .source-page { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; }
 .file-group { margin-top: 16px; }
 .file-group h3 { font-size: 15px; letter-spacing: -0.02em; }
-.output-title em { display: inline-block; margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: #007c38; }
-.file-size { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: #526777; }
+.output-title em { display: inline-block; margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: var(--omc-accent-ink); }
+.file-size { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--omc-muted); }
 .status-links { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 14px 0 0; font-size: 13px; font-weight: 700; }
 .status-links a { display: inline-flex; align-items: center; gap: 4px; }
 code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
-import BoardListModal from '~/components/BoardListModal.vue'
+import StatsBoardModal from '~/components/StatsBoardModal.vue'
 import { getFleetStepLeaders, type FleetStepLeader } from '~/composables/useDuckDB'
 import { siteUrl } from '~/composables/useSiteUrl'
 
@@ -118,9 +118,10 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
     <footer>Top {{ Math.min(preview, cdl.length) }} of {{ cdl.length }} · latest positive step per USDOT <span>All jurisdictions</span></footer>
   </article>
 
-  <BoardListModal
-    v-if="modal"
+  <StatsBoardModal
+    :open="!!modal"
     :title="`Top ${modalRows.length} · ${modalTitle}`"
+    eyebrow="Filing change · Snapshot ranking"
     :search-href="searchHref(modalRows)"
     @close="modal = null"
   >
@@ -138,13 +139,13 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
         </span>
       </li>
     </ol>
-  </BoardListModal>
+  </StatsBoardModal>
 </template>
 
 <style scoped>
-.fleet-step-card { min-width: 0; background: #fff; border: 1px solid #dce5eb; border-radius: 8px; overflow: hidden; }
+.fleet-step-card { min-width: 0; background: var(--omc-surface); border: 1px solid var(--omc-line); border-radius: 8px; overflow: hidden; }
 .fleet-step-card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px 6px; border-bottom: 1px solid #edf2f3; }
-.fleet-step-card header p { text-transform: uppercase; font-size: 9px; letter-spacing: .07em; color: #526777; margin: 0 0 1px; }
+.fleet-step-card header p { text-transform: uppercase; font-size: 9px; letter-spacing: .07em; color: var(--omc-muted); margin: 0 0 1px; }
 .fleet-step-card h2 { font-size: 12.5px; font-weight: 700; letter-spacing: -.2px; line-height: 1.3; margin: 0; color: #173b44; }
 .fleet-step-card header button { display: flex; align-items: center; gap: 4px; border: 1px solid #cfe3dd; border-radius: 5px; background: #edf7f2; color: #06685e; white-space: nowrap; font-size: 10px; padding: 2px 6px; min-height: 24px; cursor: pointer; }
 .insights-list { list-style: none; margin: 0; padding: 0; }
@@ -160,7 +161,7 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
 .insights-step-row:last-child { border: 0; }
 .insights-step-row:hover { background: #f5faf8; }
 .insights-position { font: 10px ui-monospace, monospace; color: #6c808a; min-width: 18px; }
-.insights-position.podium { color: #008938; font-weight: 750; }
+.insights-position.podium { color: var(--omc-accent); font-weight: 750; }
 .insights-rank-name {
   min-width: 0;
   overflow: hidden;
@@ -172,7 +173,7 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
   color: #142d3b;
   text-decoration: none;
 }
-.insights-rank-name:hover { color: #008938; }
+.insights-rank-name:hover { color: var(--omc-accent); }
 .insights-step {
   display: flex;
   align-items: baseline;
@@ -183,14 +184,14 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
   color: #183d44;
 }
 .insights-step .was { color: #8aa0ad; font-weight: 500; text-decoration: line-through; }
-.insights-step .arrow { color: #94a3b8; font-weight: 500; }
+.insights-step .arrow { color: var(--omc-slate-400); font-weight: 500; }
 .insights-step .now { font-weight: 750; }
 .insights-step b { color: #065f46; font-weight: 750; }
 .fleet-step-card > footer { display: flex; justify-content: space-between; background: #f8fafb; padding: 4px 8px; color: #617680; font-size: 9.5px; border-top: 1px solid #edf2f3; }
-.insights-empty { padding: 12px 8px; color: #526777; font-size: 12px; margin: 0; }
+.insights-empty { padding: 12px 8px; color: var(--omc-muted); font-size: 12px; margin: 0; }
 .insights-empty.is-error { color: #9a3412; }
 .step { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
-.was { color: #64748b; text-decoration: line-through; }
-.arrow { color: #94a3b8; }
-.now { font-weight: 750; color: #172b3a; }
+.was { color: var(--omc-slate-500); text-decoration: line-through; }
+.arrow { color: var(--omc-slate-400); }
+.now { font-weight: 750; color: var(--omc-ink); }
 </style>

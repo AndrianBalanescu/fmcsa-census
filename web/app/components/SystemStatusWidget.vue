@@ -98,7 +98,7 @@ onMounted(async () => {
   text-align: right;
 }
 .tdot-footer-file.is-stack .tdot-census-n { font-weight: 400; }
-.tdot-footer-file:hover { color: var(--omc-accent, #008938); }
+.tdot-footer-file:hover { color: var(--omc-accent, var(--omc-accent)); }
 
 @container road (max-width: 720px) {
   .tdot-footer-file.is-stack {

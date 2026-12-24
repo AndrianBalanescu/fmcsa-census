@@ -4,6 +4,7 @@
  */
 import { getDuckDB } from './useDuckDB'
 import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
+import { lookupVinDecode, vinPattern, type VinDecodeHit } from './useVinDecode'
 
 export interface FleetMakeBreakdown {
   make: string
@@ -42,6 +43,9 @@ export interface RoadsideTractorRecord {
   inspDate: string
   trailerMake?: string
   trailerVin?: string
+  /** Federal `unit_type_desc`. Blank stays blank. Absent on a generation without the column. */
+  unitType?: string
+  trailerType?: string
   vehicleOos: number
   driverOos: number
   violations: number
@@ -89,27 +93,6 @@ const NORM_MAP: Record<string, string> = {
   MACK: 'Mack', MCK: 'Mack',
   'WESTERN ST': 'Western Star', WSTR: 'Western Star', WST: 'Western Star', WEST: 'Western Star',
   FORD: 'Ford', DODGE: 'Dodge / Ram', RAM: 'Dodge / Ram', DODG: 'Dodge / Ram'
-}
-
-const YEAR_MAP: Record<string, number> = {
-  S: 2025, R: 2024, P: 2023, N: 2022, M: 2021, L: 2020,
-  K: 2019, J: 2018, H: 2017, G: 2016, F: 2015, E: 2014,
-  D: 2013, C: 2012, B: 2011, A: 2010, '9': 2009, '8': 2008,
-  '7': 2007, '6': 2006, '5': 2005, '4': 2004, '3': 2003, '2': 2002,
-  '1': 2001, Y: 2000, X: 1999, V: 1997
-}
-
-// World Manufacturer Identifier, VIN positions 1–3. Used when the 10-character
-// unit_make text is not one of the known abbreviations. The same VIN was
-// recorded as INTERNATIO on some stops and CUSTOM SCO on another.
-const WMI_MAKE: Record<string, string> = {
-  '1FU': 'Freightliner', '1FV': 'Freightliner', '3AK': 'Freightliner', '3AL': 'Freightliner',
-  '1XK': 'Kenworth', '1NK': 'Kenworth', '3WK': 'Kenworth',
-  '1XP': 'Peterbilt', '1NP': 'Peterbilt', '2XP': 'Peterbilt',
-  '4V1': 'Volvo', '4V2': 'Volvo', '4V4': 'Volvo', '4V5': 'Volvo', '4VG': 'Volvo', '4VH': 'Volvo',
-  '1HS': 'International', '1HT': 'International', '2HS': 'International', '3HS': 'International', '3HT': 'International',
-  '1M1': 'Mack', '1M2': 'Mack',
-  '5KJ': 'Western Star', '5KK': 'Western Star'
 }
 
 const VDS_BY_LABEL: Record<string, string> = {}
@@ -206,12 +189,23 @@ async function unitSource(): Promise<{ conn: any; source: string } | null> {
 
 const UNIT_COLUMNS = `unit_make, vin, unit_license, unit_license_state, report_state, report_number, insp_date, unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol, unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol, vh_maint_viol, hm_viol`
 
+async function unitSelect(conn: { query: (sql: string) => Promise<{ toArray: () => Array<Record<string, unknown>> }> }, source: string): Promise<string> {
+  const described = await conn.query(`DESCRIBE SELECT * FROM '${source}'`)
+  const cols = new Set(described.toArray().map(row => String(row.column_name || row.columnName || '')))
+  const extra = [
+    cols.has('unit_type_desc') ? 'unit_type_desc' : '',
+    cols.has('unit_type_desc2') ? 'unit_type_desc2' : ''
+  ].filter(Boolean)
+  return extra.length ? `${UNIT_COLUMNS}, ${extra.join(', ')}` : UNIT_COLUMNS
+}
+
 async function fetchAllFleetRows(dot: number): Promise<any[] | null> {
   const located = await unitSource()
   if (!located) return null
   const { conn, source } = located
+  const columns = await unitSelect(conn, source)
   const res = await conn.query(`
-    SELECT ${UNIT_COLUMNS}
+    SELECT ${columns}
     FROM '${source}'
     WHERE dot = ${dot} AND ymd >= ${fleetYearCutoff()}
     ORDER BY ymd DESC
@@ -220,39 +214,47 @@ async function fetchAllFleetRows(dot: number): Promise<any[] | null> {
   return res.toArray()
 }
 
-// One rbkj-cgst row → RoadsideTractorRecord (shared by the fleet-DNA builder
-// and the docket's date-targeted tractor fetch).
-function decodeVin(vin: string, recorded: string): { make: string; model: string; year: number | null; yearCode: string } {
+function recordedMakeLabel(recorded: string): string {
   const raw = recorded.trim().toUpperCase()
-  const fromWmi = vin.length === 17 ? WMI_MAKE[vin.slice(0, 3)] : undefined
-  const make = fromWmi || NORM_MAP[raw] || (raw ? (raw.charAt(0) + raw.slice(1).toLowerCase()) : 'Other')
-  let model = ''
-  let year: number | null = null
-  let yearCode = ''
-  if (vin.length === 17) {
-    const vds = vin.substring(3, 7)
-    yearCode = vin.substring(9, 10)
-    year = YEAR_MAP[yearCode] || null
-    model = VDS_MAP[vds] || `Series ${vds}`
-  }
-  return { make, model, year, yearCode }
+  return NORM_MAP[raw] || (raw ? (raw.charAt(0) + raw.slice(1).toLowerCase()) : '')
 }
 
-function mapFleetRow(r: any): RoadsideTractorRecord {
+function applyDecode(vin: string, recorded: string, hit: VinDecodeHit | undefined): { make: string; model: string; year: number | null; yearCode: string } {
+  const yearCode = vin.length === 17 ? vin.substring(9, 10) : ''
+  if (hit?.make) {
+    const model = [hit.model, hit.engineModel || hit.trailerBody || hit.trailerType].filter(Boolean).join(' · ')
+    return { make: hit.make, model, year: hit.year, yearCode }
+  }
+  return { make: recordedMakeLabel(recorded), model: '', year: null, yearCode }
+}
+
+async function decodeHitsForRows(rows: Array<{ vin?: unknown; vin2?: unknown; trailerVin?: unknown }>): Promise<Map<string, VinDecodeHit>> {
+  const vins: string[] = []
+  for (const row of rows) {
+    const vin = String(row.vin || '').trim().toUpperCase()
+    const vin2 = String(row.vin2 || row.trailerVin || '').trim().toUpperCase()
+    if (vin) vins.push(vin)
+    if (vin2) vins.push(vin2)
+  }
+  try {
+    return await lookupVinDecode(vins)
+  } catch (err) {
+    console.warn('Could not read vin_decode.parquet:', err)
+    return new Map()
+  }
+}
+
+function mapFleetRow(r: any, hits: Map<string, VinDecodeHit> = new Map()): RoadsideTractorRecord {
   const rawMake = String(r.unit_make || '').trim().toUpperCase()
   const vin = String(r.vin || '').trim().toUpperCase()
-  const decoded = decodeVin(vin, rawMake)
-  const make = decoded.make
-  const model = decoded.model || 'Chassis'
-  const year = decoded.year
-  const yearCode = decoded.yearCode
+  const decoded = applyDecode(vin, rawMake, hits.get(vinPattern(vin)))
   return {
     vin: vin || '—',
-    make,
+    make: decoded.make,
     recordedMake: rawMake,
-    model,
-    year,
-    yearCode,
+    model: decoded.model,
+    year: decoded.year,
+    yearCode: decoded.yearCode,
     license: r.unit_license || '',
     licenseState: r.unit_license_state || '',
     reportState: r.report_state || '',
@@ -260,6 +262,8 @@ function mapFleetRow(r: any): RoadsideTractorRecord {
     inspDate: r.insp_date || '',
     trailerMake: r.unit_make2 || '',
     trailerVin: r.vin2 || '',
+    unitType: String(r.unit_type_desc || '').trim(),
+    trailerType: String(r.unit_type_desc2 || '').trim(),
     vehicleOos: Number(r.vehicle_oos_total || 0),
     driverOos: Number(r.driver_oos_total || 0),
     violations: Number(r.basic_viol || 0),
@@ -269,6 +273,8 @@ function mapFleetRow(r: any): RoadsideTractorRecord {
   }
 }
 
+let fleetDecodeHits = new Map<string, VinDecodeHit>()
+
 function groupFleetUnits(records: RoadsideTractorRecord[], slot: 'power' | 'second'): FleetUnitCard[] {
   const grouped = new Map<string, FleetUnitCard>()
   for (const row of records) {
@@ -277,7 +283,9 @@ function groupFleetUnits(records: RoadsideTractorRecord[], slot: 'power' | 'seco
     const key = rawVin.length === 17 ? rawVin : `${row.recordedMake}|${row.license}|${row.licenseState}`
     if (!key || key === '—') continue
     const recorded = slot === 'power' ? row.recordedMake : (row.trailerMake || '')
-    const decoded = rawVin.length === 17 ? decodeVin(rawVin, recorded) : { make: recorded || 'Other', model: '', year: null as number | null, yearCode: '' }
+    const decoded = rawVin.length === 17
+      ? applyDecode(rawVin, recorded, fleetDecodeHits.get(vinPattern(rawVin)))
+      : { make: recordedMakeLabel(recorded), model: '', year: null as number | null, yearCode: '' }
     let card = grouped.get(key)
     if (!card) {
       card = {
@@ -299,29 +307,23 @@ function groupFleetUnits(records: RoadsideTractorRecord[], slot: 'power' | 'seco
     if (state && !card.states.includes(state)) card.states.push(state)
   }
   return [...grouped.values()].sort((a, b) => b.sightings - a.sightings || a.vin.localeCompare(b.vin))
-}
-
-// YYYYMMDD (docket key) → DD-MON-YY (rbkj-cgst insp_date).
-export function ymdToFederal(ymd: string): string {
-  const s = String(ymd)
-  if (!/^\d{8}$/.test(s)) return ''
-  const mon = RBKJ_MONTH_ABBR[Number(s.slice(4, 6)) - 1]
-  return mon ? `${s.slice(6, 8)}-${mon}-${s.slice(2, 4)}` : ''
-}
-
-export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[]): Promise<RoadsideTractorRecord[]> {
+}export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[]): Promise<RoadsideTractorRecord[]> {
   const cleanDot = Math.floor(Number(dotNumber))
   const dates = [...new Set(ymdDates.map(d => String(d)))].filter(d => /^\d{8}$/.test(d))
   if (!cleanDot || !dates.length) return []
   const located = await unitSource()
   if (!located) return []
   const { conn, source } = located
+  const columns = await unitSelect(conn, source)
   const res = await conn.query(`
-    SELECT ${UNIT_COLUMNS}
+    SELECT ${columns}
     FROM '${source}'
     WHERE dot = ${cleanDot} AND ymd IN (${dates.join(',')})
   `)
-  return res.toArray().map(mapFleetRow)
+  const rows = res.toArray()
+  const hits = await decodeHitsForRows(rows)
+  fleetDecodeHits = hits
+  return rows.map((row: any) => mapFleetRow(row, hits))
 }
 
 /** Roadside units for one USDOT, optionally inside an inclusive YYYYMMDD span.
@@ -332,15 +334,19 @@ export async function fetchRoadsideUnitsForSearch(dotNumber: number, start?: num
   const located = await unitSource()
   if (!located) return []
   const { conn, source } = located
+  const columns = await unitSelect(conn, source)
   const span = start != null && end != null && Number.isInteger(start) && Number.isInteger(end)
     ? ` AND ymd >= ${start} AND ymd <= ${end}`
     : ''
   const res = await conn.query(`
-    SELECT ${UNIT_COLUMNS}
+    SELECT ${columns}
     FROM '${source}'
     WHERE dot = ${cleanDot}${span}
   `)
-  return res.toArray().map(mapFleetRow)
+  const rows = res.toArray()
+  const hits = await decodeHitsForRows(rows)
+  fleetDecodeHits = hits
+  return rows.map((row: any) => mapFleetRow(row, hits))
 }
 
 export interface DocketInspectionReport {
@@ -459,9 +465,11 @@ export async function fetchTopTractorModels(dotNumber: number, limit = 3): Promi
     `)
     const rows = res.toArray()
     if (!rows.length) return []
+    const hits = await decodeHitsForRows(rows)
+    fleetDecodeHits = hits
     const counts = new Map<string, { make: string; model: string; count: number }>()
     for (const r of rows) {
-      const rec = mapFleetRow(r)
+      const rec = mapFleetRow(r, hits)
       const key = `${rec.make}::${rec.model}`
       const b = counts.get(key)
       if (b) b.count++
@@ -518,8 +526,10 @@ export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFl
     const distinctVins = new Set<string>()
     const records: RoadsideTractorRecord[] = []
 
+    const hits = await decodeHitsForRows(data)
+    fleetDecodeHits = hits
     for (const r of data) {
-      const rec = mapFleetRow(r)
+      const rec = mapFleetRow(r, hits)
       makeCounts[rec.make] = (makeCounts[rec.make] || 0) + 1
       if (rec.vin.length === 17) distinctVins.add(rec.vin)
       if (rec.year) yearCounts[String(rec.year)] = (yearCounts[String(rec.year)] || 0) + 1

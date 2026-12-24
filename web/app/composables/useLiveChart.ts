@@ -29,8 +29,3 @@ export function useLiveChart(
 
   return { paint, chart: () => chart }
 }
-
-export function useViewToggle(views: { id: string; label: string }[], initial?: string) {
-  const view = ref(initial ?? views[0]?.id ?? '')
-  return { view, views }
-}

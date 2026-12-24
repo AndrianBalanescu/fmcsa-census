@@ -78,6 +78,28 @@
           </div>
         </div>
 
+        <ol class="oem-phone-list">
+          <li v-for="brand in topBrands" :key="`phone-${brand.final_make}`">
+            <div class="oem-phone-top">
+              <span class="oem-name">
+                <i class="oem-swatch" :style="{ background: getBrandColor(brand.final_make) }" />
+                {{ brand.final_make }}
+              </span>
+              <strong :class="getRateColorClass(brand.vehicle_oos_rate)">{{ brand.vehicle_oos_rate.toFixed(1) }}%</strong>
+            </div>
+            <div class="oem-phone-bar" :title="`${brand.final_make}: ${brand.market_share}% of tractor inspections`">
+              <i :style="{ width: `${Math.max(brand.market_share, 2)}%`, background: getBrandColor(brand.final_make) }" />
+            </div>
+            <div class="oem-phone-meta">
+              <span>{{ number(brand.total_inspections) }} insp</span>
+              <span>{{ brand.market_share }}% share</span>
+              <span class="diff-badge" :class="getRateDiffClass(brand.vehicle_oos_rate, nationalVOOS)">{{ formatDiff(brand.vehicle_oos_rate, nationalVOOS) }}</span>
+              <span>{{ brand.driver_oos_rate.toFixed(1) }}% drv</span>
+            </div>
+          </li>
+        </ol>
+
+        <div class="table-responsive oem-scroll">
         <table class="oem-table">
           <thead>
             <tr>
@@ -116,6 +138,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
     </section>
 
@@ -123,21 +146,45 @@
       <div class="models-card">
         <div class="pane-head">
           <div>
-            <h5>Flagship Class-8 Tractor Models &amp; Engine Configurations</h5>
-            <small>Aggregated by 7-character VIN Descriptor (WMI + VDS) decoded under 49 CFR Part 565</small>
+            <h5>Tractor make, model, year, and engine</h5>
+            <small>Roadside sightings grouped by NHTSA vPIC decode of VIN positions 1–8 plus the year character. A blank NHTSA field stays blank.</small>
           </div>
           <label class="model-search">
-            <input v-model="modelSearchQuery" type="search" placeholder="Search model (Cascadia, VNL, T680, 579, Anthem)..." />
+            <input v-model="modelSearchQuery" type="search" placeholder="Search model" />
           </label>
         </div>
+
+        <div class="model-phone-sort" role="group" aria-label="Sort tractor models">
+          <button type="button" :class="{ on: modelSortKey === 'total_inspections' }" @click="sortModels('total_inspections')">Units</button>
+          <button type="button" :class="{ on: modelSortKey === 'vehicle_oos_rate' }" @click="sortModels('vehicle_oos_rate')">Mech OOS</button>
+          <button type="button" :class="{ on: modelSortKey === 'driver_oos_rate' }" @click="sortModels('driver_oos_rate')">Driver OOS</button>
+        </div>
+        <ol class="model-phone-list">
+          <li v-for="model in filteredModels" :key="`phone-${model.final_make}-${model.final_model}-${model.model_year || ''}`">
+            <div class="model-phone-top">
+              <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(model.final_make), color: getBrandColor(model.final_make) }">
+                {{ model.final_make }}
+              </span>
+              <span class="tier-pill" :class="getTierClass(model.vehicle_oos_rate)">
+                {{ getTierLabel(model.vehicle_oos_rate) }}
+              </span>
+            </div>
+            <strong class="model-name">{{ model.model_year ? `${model.model_year} ` : '' }}{{ model.final_model || 'Undecoded' }}</strong>
+            <div class="model-phone-meta">
+              <span>{{ number(model.total_inspections) }} insp</span>
+              <strong :class="getRateColorClass(model.vehicle_oos_rate)">{{ model.vehicle_oos_rate.toFixed(1) }}% mech</strong>
+              <span>{{ model.driver_oos_rate.toFixed(1) }}% drv</span>
+            </div>
+          </li>
+        </ol>
 
         <div class="table-responsive model-scroll">
           <table class="tractor-table">
             <thead>
               <tr>
-                <th>OEM Make</th>
-                <th>Model Series &amp; Powertrain</th>
-                <th>VDS Code</th>
+                <th>Make</th>
+                <th>Year, model, engine</th>
+                <th>Decode key</th>
                 <th class="num" @click="sortModels('total_inspections')">
                   Inspected Units <span class="sort-icon">{{ modelSortKey === 'total_inspections' ? (modelSortAsc ? '▲' : '▼') : '↕' }}</span>
                 </th>
@@ -151,14 +198,14 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="model in filteredModels" :key="`${model.final_make}-${model.final_model}`">
+              <tr v-for="model in filteredModels" :key="`${model.final_make}-${model.final_model}-${model.model_year || ''}`">
                 <td>
                   <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(model.final_make), color: getBrandColor(model.final_make) }">
                     {{ model.final_make }}
                   </span>
                 </td>
                 <td>
-                  <strong class="model-name">{{ model.final_model }}</strong>
+                  <strong class="model-name">{{ model.model_year ? `${model.model_year} ` : '' }}{{ model.final_model || 'Undecoded' }}</strong>
                 </td>
                 <td>
                   <code class="vds-code">{{ (model.vds_codes || []).slice(0, 2).join(', ') }}</code>
@@ -193,12 +240,51 @@
       </div>
     </section>
 
+    <section class="tab-pane">
+      <div class="models-card">
+        <div class="pane-head">
+          <div>
+            <h5>Trailer make, model, year, and body</h5>
+            <small>Second-unit and trailer sightings decoded by NHTSA vPIC. Counts are roadside rows, not owned trailers.</small>
+          </div>
+          <label class="model-search">
+            <input v-model="trailerSearchQuery" type="search" placeholder="Search trailer" />
+          </label>
+        </div>
+        <p v-if="!(analyticsData?.trailer_analytics || []).length" class="module-desc">This snapshot has no trailer decode rows.</p>
+        <div v-else class="table-responsive model-scroll">
+          <table class="tractor-table">
+            <thead>
+              <tr>
+                <th>Make</th>
+                <th>Year, model, body</th>
+                <th>Type</th>
+                <th class="num">Sightings</th>
+                <th class="num">Mechanical OOS %</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in filteredTrailers" :key="`${row.final_make}-${row.final_model}-${row.model_year || ''}`">
+                <td>{{ row.final_make || '—' }}</td>
+                <td>
+                  <strong class="model-name">{{ row.model_year ? `${row.model_year} ` : '' }}{{ row.final_model || 'Undecoded' }}</strong>
+                </td>
+                <td>{{ row.trailer_body || row.trailer_type || '—' }}</td>
+                <td class="num font-mono">{{ number(row.total_inspections) }}</td>
+                <td class="num">{{ row.vehicle_oos_rate.toFixed(2) }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section class="tab-pane vintage-pane">
       <div class="vintage-card">
         <div class="pane-head">
           <div>
-            <h5>Fleet Mechanical Degradation by Tractor Vintage (2000–2025)</h5>
-            <small>Measured mechanical Out-of-Service failure rate by vehicle model year (character 10 of VIN)</small>
+            <h5>Tractor mechanical OOS by NHTSA model year</h5>
+            <small>Year is NHTSA ModelYear for the decode key when that cache is present. Counts are roadside sightings, not unique trucks.</small>
           </div>
           <span class="vintage-insight-badge">Newer rigs (< 3 years): ~11-13% OOS · Older rigs (> 10 years): ~21-25% OOS</span>
         </div>
@@ -249,8 +335,7 @@
           <div class="decoder-title">
             <h5>FMCSA 17-Character Tractor VIN Forensic Inspector</h5>
             <p>
-              Instantly decode the World Manufacturer Identifier (WMI), Vehicle Descriptor Section (VDS), and Model Year
-              char directly against verified federal inspection benchmarks (<span class="mono-tag">rbkj-cgst</span>).
+              Looks up the NHTSA vPIC cache for this snapshot. Make, model, year, engine, and trailer fields come from that decode. A blank stays blank.
             </p>
           </div>
           <!-- Preset quick test buttons -->
@@ -260,6 +345,7 @@
             <button class="preset-chip" @click="testVin('4V4NC9EH9EN172526')">Volvo VNL '14</button>
             <button class="preset-chip" @click="testVin('1XPBD49X0PD850409')">Peterbilt 579 '23</button>
             <button class="preset-chip" @click="testVin('1XKYD49XXPJ247565')">Kenworth T680 '23</button>
+            <button class="preset-chip" @click="testVin('1UYVS2530L2001609')">Utility trailer '20</button>
           </div>
         </div>
 
@@ -326,7 +412,7 @@
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
                 <polyline points="22 4 12 14.01 9 11.01"></polyline>
               </svg>
-              Standard 49 CFR Part 565 Verified
+              NHTSA vPIC decode
             </span>
           </div>
 
@@ -337,9 +423,9 @@
               <small>WMI: {{ decodedResult.wmi }}</small>
             </div>
             <div class="stat-box">
-              <span class="label">Cab &amp; Powertrain Series</span>
-              <strong>{{ decodedResult.model }}</strong>
-              <small>VDS: {{ decodedResult.vds }}</small>
+              <span class="label">Model, engine, or trailer body</span>
+              <strong>{{ decodedResult.model || '—' }}</strong>
+              <small>{{ decodedResult.body || decodedResult.vehicleType || 'NHTSA body blank' }}</small>
             </div>
             <div class="stat-box">
               <span class="label">Model Year</span>
@@ -351,7 +437,7 @@
               <strong :class="getRateColorClass(decodedResult.makeVOOS)">
                 {{ decodedResult.makeVOOS ? `${decodedResult.makeVOOS.toFixed(2)}%` : '—' }}
               </strong>
-              <small>National Baseline: 15.35%</small>
+              <small>This file’s tractor vehicle OOS: {{ analyticsData?.national_vehicle_oos_rate }}%</small>
             </div>
             <div class="stat-box">
               <span class="label">{{ decodedResult.make }} Market Share</span>
@@ -361,9 +447,9 @@
               <small>{{ number(decodedResult.makeTotal) }} units inspected</small>
             </div>
             <div class="stat-box">
-              <span class="label">Assembly Plant</span>
-              <strong>Plant Code '{{ decodedResult.plant }}'</strong>
-              <small>Serial: {{ decodedResult.seq }}</small>
+              <span class="label">Plant, GVWR, axles</span>
+              <strong>{{ decodedResult.plantCity || `Plant code ${decodedResult.plant}` }}</strong>
+              <small>{{ [decodedResult.gvwr, decodedResult.axles ? `${decodedResult.axles} axles` : '', decodedResult.trailerLength ? `length ${decodedResult.trailerLength}` : ''].filter(Boolean).join(' · ') || `Serial ${decodedResult.seq}` }}</small>
             </div>
           </div>
         </div>
@@ -373,6 +459,52 @@
         </div>
       </div>
     </section>
+
+    <section class="tab-pane">
+      <div class="models-card">
+        <div class="pane-head">
+          <div>
+            <h5>Undecoded VINs</h5>
+            <small>Distinct roadside VINs that are not 17 valid characters, or whose NHTSA row has no make. Counts are from vin_undecoded.json for this snapshot.</small>
+          </div>
+          <label class="model-search">
+            <input v-model="undecodedSearch" type="search" placeholder="Search VIN" />
+          </label>
+        </div>
+        <p v-if="undecodedError" role="status">{{ undecodedError }}</p>
+        <p v-else-if="undecodedLoading" role="status">Loading the undecoded VIN list.</p>
+        <template v-else-if="undecodedData">
+          <p class="module-desc">
+            {{ number(undecodedData.counts?.undecoded_keys) }} decode keys with no NHTSA make ·
+            {{ number(undecodedData.counts?.partial_keys) }} keys with make and no model ·
+            {{ number(undecodedData.counts?.invalid_length_vins) }} VINs with the wrong length ·
+            {{ number(undecodedData.counts?.invalid_char_vins) }} VINs with invalid characters
+          </p>
+          <div class="table-responsive model-scroll">
+            <table class="tractor-table">
+              <thead>
+                <tr>
+                  <th>VIN</th>
+                  <th>Reason</th>
+                  <th class="num">Sightings</th>
+                  <th>NHTSA error</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in filteredUndecoded" :key="`${row.reason}-${row.vin}`">
+                  <td><code class="vds-code">{{ row.vin }}</code></td>
+                  <td>{{ row.reason }}</td>
+                  <td class="num font-mono">{{ number(row.sightings) }}</td>
+                  <td>{{ row.error_text || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="!filteredUndecoded.length" class="module-desc">No undecoded VIN matches that search.</p>
+        </template>
+        <p v-else class="module-desc">This snapshot has no vin_undecoded.json file.</p>
+      </div>
+    </section>
     </div>
   </div>
 </template>
@@ -380,14 +512,20 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { siteUrl } from '~/composables/useSiteUrl'
+import { lookupOneVin } from '~/composables/useVinDecode'
 
 const analyticsData = ref<any>(null)
 const analyticsError = ref('')
-const nationalVOOS = 15.35
+const nationalVOOS = computed(() => Number(analyticsData.value?.national_vehicle_oos_rate || 0))
 
 const modelSortKey = ref<string>('total_inspections')
 const modelSortAsc = ref<boolean>(false)
 const modelSearchQuery = ref<string>('')
+const trailerSearchQuery = ref<string>('')
+const undecodedSearch = ref<string>('')
+const undecodedData = ref<any>(null)
+const undecodedError = ref('')
+const undecodedLoading = ref(true)
 
 const vinInput = ref<string>('1FUJHHDRXPLNV1381')
 const decodedResult = ref<any>(null)
@@ -402,6 +540,21 @@ onMounted(async () => {
   } catch (err) {
     analyticsError.value = 'Truck analytics data is unavailable.'
     console.warn('Could not load truck_analytics.json:', err)
+  }
+  try {
+    const res = await fetch(siteUrl('data/vin_undecoded.json'))
+    if (res.status === 404) {
+      undecodedData.value = null
+    } else if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`)
+    } else {
+      undecodedData.value = await res.json()
+    }
+  } catch (err) {
+    undecodedError.value = 'The undecoded VIN list could not be read.'
+    console.warn('Could not load vin_undecoded.json:', err)
+  } finally {
+    undecodedLoading.value = false
   }
 })
 
@@ -503,8 +656,10 @@ const filteredModels = computed(() => {
   if (modelSearchQuery.value.trim()) {
     const q = modelSearchQuery.value.toLowerCase()
     list = list.filter((m: any) =>
-      m.final_make.toLowerCase().includes(q) ||
-      m.final_model.toLowerCase().includes(q) ||
+      String(m.final_make || '').toLowerCase().includes(q) ||
+      String(m.final_model || '').toLowerCase().includes(q) ||
+      String(m.model_year || '').includes(q) ||
+      String(m.engine_model || '').toLowerCase().includes(q) ||
       (m.vds_codes && m.vds_codes.some((c: string) => c.toLowerCase().includes(q)))
     )
   }
@@ -545,28 +700,73 @@ function onVinInput() {
   }
 }
 
-function decodeCurrentVin() {
+const filteredTrailers = computed(() => {
+  let list = analyticsData.value?.trailer_analytics || []
+  if (trailerSearchQuery.value.trim()) {
+    const q = trailerSearchQuery.value.toLowerCase()
+    list = list.filter((row: any) =>
+      String(row.final_make || '').toLowerCase().includes(q) ||
+      String(row.final_model || '').toLowerCase().includes(q) ||
+      String(row.trailer_body || '').toLowerCase().includes(q) ||
+      String(row.model_year || '').includes(q)
+    )
+  }
+  return list
+})
+
+const filteredUndecoded = computed(() => {
+  if (!undecodedData.value) return []
+  const rows = [
+    ...(undecodedData.value.undecoded || []).map((row: any) => ({ ...row, reason: row.reason || 'nhtsa_no_make' })),
+    ...(undecodedData.value.partial || []).map((row: any) => ({ ...row, reason: row.reason || 'nhtsa_make_without_model' })),
+    ...(undecodedData.value.invalid_chars || []).map((row: any) => ({ ...row, reason: 'invalid_chars' })),
+    ...(undecodedData.value.invalid_length || []).map((row: any) => ({ ...row, reason: 'invalid_length' })),
+  ]
+  const q = undecodedSearch.value.trim().toUpperCase()
+  const matched = q ? rows.filter((row: any) => String(row.vin || '').toUpperCase().includes(q) || String(row.reason || '').includes(q.toLowerCase())) : rows
+  return matched.slice(0, 200)
+})
+
+async function decodeCurrentVin() {
   vinError.value = ''
   const vin = vinInput.value.trim().toUpperCase()
   if (vin.length !== 17) {
-    vinError.value = 'A valid commercial tractor VIN must be exactly 17 alphanumeric characters.'
+    vinError.value = 'A VIN must be exactly 17 characters.'
     decodedResult.value = null
     return
   }
 
   const wmi = vin.substring(0, 3)
-  const vds = vin.substring(3, 7) // first 4 chars of VDS
+  const vds = vin.substring(3, 8)
   const check = vin.substring(8, 9)
   const yearChar = vin.substring(9, 10)
   const plant = vin.substring(10, 11)
   const seq = vin.substring(11, 17)
 
-  const decoderInfo = analyticsData.value?.vin_decoder_info
-  const make = decoderInfo?.wmi_map?.[wmi] || (wmi.startsWith('1FU') || wmi.startsWith('3AK') ? 'Freightliner' : 'Commercial Tractor')
-  const model = decoderInfo?.vds_map?.[vds] || `Series ${vds} Chassis`
-  const year = decoderInfo?.year_map?.[yearChar] || '2020+'
+  let hit = null
+  try {
+    hit = await lookupOneVin(vin)
+  } catch (err) {
+    vinError.value = 'The NHTSA decode cache could not be read.'
+    decodedResult.value = null
+    console.warn('Could not read vin_decode.parquet:', err)
+    return
+  }
+  if (!hit) {
+    vinError.value = 'This snapshot has no NHTSA decode row for that VIN key.'
+    decodedResult.value = null
+    return
+  }
+  if (!hit.make) {
+    vinError.value = hit.errorText || 'NHTSA returned no make for this VIN.'
+    decodedResult.value = null
+    return
+  }
 
-  const brandInfo = analyticsData.value?.make_analytics?.find((b: any) => b.final_make === make)
+  const make = hit.make
+  const model = [hit.model, hit.engineModel || hit.trailerBody || hit.trailerType].filter(Boolean).join(' · ')
+  const year = hit.year
+  const brandInfo = analyticsData.value?.make_analytics?.find((b: any) => String(b.final_make || '').toUpperCase() === make.toUpperCase() || make.toUpperCase().includes(String(b.final_make || '').toUpperCase()))
 
   decodedResult.value = {
     vin,
@@ -578,7 +778,13 @@ function decodeCurrentVin() {
     seq,
     make,
     model,
-    year,
+    year: year || '—',
+    body: hit.bodyClass,
+    vehicleType: hit.vehicleType,
+    gvwr: hit.gvwr,
+    axles: hit.axles,
+    trailerLength: hit.trailerLength,
+    plantCity: [hit.plantCity, hit.plantCountry].filter(Boolean).join(', '),
     makeVOOS: brandInfo?.vehicle_oos_rate,
     makeShare: brandInfo?.market_share,
     makeTotal: brandInfo?.total_inspections
@@ -588,12 +794,14 @@ function decodeCurrentVin() {
 
 <style scoped>
 .truck-analytics-module {
-  background: #ffffff;
+  background: var(--omc-surface);
   border: 1px solid #d8e5eb;
   border-radius: 18px;
   padding: 22px 24px;
   margin: 28px 0;
   box-shadow: 0 8px 24px rgba(17, 43, 58, 0.04);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .module-header {
@@ -655,10 +863,10 @@ function decodeCurrentVin() {
 .mono-tag {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
-  background: #eef3f6;
+  background: var(--omc-bg);
   padding: 1px 5px;
   border-radius: 4px;
-  color: #008938;
+  color: var(--omc-accent);
   font-weight: 650;
 }
 
@@ -687,7 +895,7 @@ function decodeCurrentVin() {
 }
 
 .kpi-mini {
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   border: 1px solid #e2eaf0;
   border-radius: 12px;
   padding: 8px 12px;
@@ -713,7 +921,7 @@ function decodeCurrentVin() {
 }
 
 .val-voos { color: #d97706 !important; }
-.val-doos { color: #64748b !important; }
+.val-doos { color: var(--omc-slate-500) !important; }
 
 .kpi-mini .sub {
   font-size: 10.5px;
@@ -726,17 +934,24 @@ function decodeCurrentVin() {
   gap: 12px;
   align-items: start;
   margin-top: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
+.tab-pane { min-width: 0; max-width: 100%; }
 .oem-pane { grid-column: 1 / -1; }
 .decoder-pane { grid-column: 1 / -1; }
+.oem-distribution-card,
+.models-card,
+.vintage-card,
+.decoder-card { min-width: 0; max-width: 100%; }
 .oem-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
 .oem-table th { text-align: left; font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; color: #5c7484; padding: 8px 10px; border-bottom: 1px solid #dce6eb; }
-.oem-table td { padding: 8px 10px; border-bottom: 1px solid #eef3f6; color: #163240; }
+.oem-table td { padding: 8px 10px; border-bottom: 1px solid var(--omc-bg); color: #163240; }
 .oem-table th.num, .oem-table td.num { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .oem-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 750; }
 .oem-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .share-cell { display: grid; grid-template-columns: 1fr 52px; align-items: center; gap: 8px; min-width: 140px; }
-.share-cell i { display: block; height: 8px; border-radius: 99px; background: #008938; }
+.share-cell i { display: block; height: 8px; border-radius: 99px; background: var(--omc-accent); }
 .share-cell b { font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 @media (max-width: 1100px) {
   .tractor-board { grid-template-columns: 1fr; }
@@ -763,13 +978,13 @@ function decodeCurrentVin() {
 }
 
 .tractor-nav-tabs button:hover {
-  color: #008938;
+  color: var(--omc-accent);
   background: rgba(255, 255, 255, 0.6);
 }
 
 .tractor-nav-tabs button.active {
-  background: #008938;
-  color: #ffffff;
+  background: var(--omc-accent);
+  color: var(--omc-surface);
   box-shadow: 0 2px 8px rgba(8, 117, 104, 0.25);
 }
 
@@ -782,7 +997,7 @@ function decodeCurrentVin() {
 }
 
 .brand-card {
-  background: #ffffff;
+  background: var(--omc-surface);
   border: 1px solid #dfe9ef;
   border-radius: 14px;
   padding: 16px;
@@ -889,7 +1104,7 @@ function decodeCurrentVin() {
 .rate-worse { color: #dc2626; }
 .diff-badge.rate-worse { background: #fee2e2; color: #b91c1c; }
 
-.rate-neutral { color: #475569; }
+.rate-neutral { color: var(--omc-slate-600); }
 
 .gauge-track {
   position: relative;
@@ -910,7 +1125,7 @@ function decodeCurrentVin() {
   top: -3px;
   bottom: -3px;
   width: 2.5px;
-  background: #0f172a;
+  background: var(--omc-slate-900);
   border-radius: 2px;
   box-shadow: 0 0 2px rgba(0,0,0,0.4);
 }
@@ -927,27 +1142,27 @@ function decodeCurrentVin() {
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid #e7eff3;
 }
 
 .driver-compliance-row .sub-label {
-  color: #64748b;
+  color: var(--omc-slate-500);
 }
 
 .driver-compliance-row .sep {
-  color: #cbd5e1;
+  color: var(--omc-slate-300);
 }
 
 .text-teal { color: #0d9488 !important; }
 .text-amber { color: #d97706 !important; }
-.text-slate { color: #475569 !important; }
+.text-slate { color: var(--omc-slate-600) !important; }
 
 /* Stacked Bar Distribution Card */
 .oem-distribution-card {
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   border: 1px solid #e1e9ef;
   border-radius: 14px;
   padding: 16px 20px;
@@ -998,7 +1213,7 @@ function decodeCurrentVin() {
 }
 
 .slice-label {
-  color: #ffffff;
+  color: var(--omc-surface);
   font-size: 10.5px;
   font-weight: 750;
   text-shadow: 0 1px 2px rgba(0,0,0,0.3);
@@ -1042,7 +1257,7 @@ function decodeCurrentVin() {
 
 /* Models Tab */
 .models-card, .vintage-card, .decoder-card {
-  background: #ffffff;
+  background: var(--omc-surface);
   border: 1px solid #dfe9ef;
   border-radius: 14px;
   padding: 18px 20px;
@@ -1075,7 +1290,7 @@ function decodeCurrentVin() {
   padding: 7px 12px;
   font-size: 13px;
   min-width: 260px;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
 }
 
 .tractor-table {
@@ -1179,7 +1394,7 @@ function decodeCurrentVin() {
 }
 
 .year-bar-card {
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   border: 1px solid #e1e9ef;
   border-radius: 12px;
   padding: 10px 6px;
@@ -1224,8 +1439,8 @@ function decodeCurrentVin() {
 .yr-code-pill {
   font-size: 10px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #475569;
-  background: #e2e8f0;
+  color: var(--omc-slate-600);
+  background: var(--omc-slate-200);
   padding: 1px 5px;
   border-radius: 4px;
   font-weight: 700;
@@ -1247,7 +1462,7 @@ function decodeCurrentVin() {
 
 .metric-caption {
   font-size: 9px;
-  color: #64748b;
+  color: var(--omc-slate-500);
   text-transform: uppercase;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -1256,7 +1471,7 @@ function decodeCurrentVin() {
 .year-bar-wrap {
   width: 14px;
   height: 60px;
-  background: #e2e8f0;
+  background: var(--omc-slate-200);
   border-radius: 999px;
   display: flex;
   align-items: flex-end;
@@ -1280,12 +1495,12 @@ function decodeCurrentVin() {
 .year-vol {
   font-size: 11px;
   font-weight: 750;
-  color: #334155;
+  color: var(--omc-slate-700);
 }
 
 .vol-caption {
   font-size: 9.5px;
-  color: #64748b;
+  color: var(--omc-slate-500);
 }
 
 /* Decoder Tab */
@@ -1322,20 +1537,20 @@ function decodeCurrentVin() {
 
 .preset-chip {
   background: #f1f5f9;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
   padding: 4px 9px;
   font-size: 12px;
   font-weight: 650;
-  color: #334155;
+  color: var(--omc-slate-700);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .preset-chip:hover {
-  background: #008938;
-  color: #ffffff;
-  border-color: #008938;
+  background: var(--omc-accent);
+  color: var(--omc-surface);
+  border-color: var(--omc-accent);
 }
 
 .vin-input-bar {
@@ -1351,14 +1566,14 @@ function decodeCurrentVin() {
 
 .vin-input-wrapper input {
   width: 100%;
-  border: 2px solid #008938;
+  border: 2px solid var(--omc-accent);
   border-radius: 10px;
   padding: 10px 60px 10px 14px;
   font-size: 15px;
   font-weight: 700;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 1px;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
 }
 
 .vin-len-counter {
@@ -1368,13 +1583,13 @@ function decodeCurrentVin() {
   transform: translateY(-50%);
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-weight: 700;
 }
 
 .decode-action-btn {
-  background: #008938;
-  color: #ffffff;
+  background: var(--omc-accent);
+  color: var(--omc-surface);
   border: 0;
   border-radius: 10px;
   padding: 0 18px;
@@ -1402,7 +1617,7 @@ function decodeCurrentVin() {
 
 .seg-block {
   background: #f1f5f9;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 8px;
   padding: 8px;
   text-align: center;
@@ -1413,7 +1628,7 @@ function decodeCurrentVin() {
 .seg-check { border-color: #fde68a; background: #fffbeb; }
 .seg-year { border-color: #a7f3d0; background: #ecfdf5; }
 .seg-plant { border-color: #fed7aa; background: #fff7ed; }
-.seg-seq { border-color: #e2e8f0; background: #f8fafc; }
+.seg-seq { border-color: var(--omc-slate-200); background: var(--omc-slate-50); }
 
 .seg-chars {
   display: block;
@@ -1421,7 +1636,7 @@ function decodeCurrentVin() {
   font-weight: 850;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.5px;
-  color: #0f172a;
+  color: var(--omc-slate-900);
 }
 
 .seg-name {
@@ -1429,12 +1644,12 @@ function decodeCurrentVin() {
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  color: #475569;
+  color: var(--omc-slate-600);
   margin-top: 2px;
 }
 
 .decoded-verdict-card {
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   border: 1px solid #d9e6ed;
   border-radius: 12px;
   padding: 16px 18px;
@@ -1468,7 +1683,7 @@ function decodeCurrentVin() {
 
 .vin-echo {
   font-size: 12px;
-  color: #008938;
+  color: var(--omc-accent);
   font-weight: 700;
 }
 
@@ -1491,7 +1706,7 @@ function decodeCurrentVin() {
 }
 
 .stat-box {
-  background: #ffffff;
+  background: var(--omc-surface);
   border: 1px solid #e2eaf0;
   border-radius: 8px;
   padding: 10px 12px;
@@ -1503,7 +1718,7 @@ function decodeCurrentVin() {
   font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
-  color: #64748b;
+  color: var(--omc-slate-500);
 }
 
 .stat-box strong {
@@ -1515,7 +1730,7 @@ function decodeCurrentVin() {
 
 .stat-box small {
   font-size: 11px;
-  color: #64748b;
+  color: var(--omc-slate-500);
 }
 
 .vin-error-banner {
@@ -1525,5 +1740,146 @@ function decodeCurrentVin() {
   border-radius: 8px;
   font-size: 13px;
   font-weight: 650;
+}
+
+.table-responsive {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.oem-phone-list,
+.model-phone-list,
+.model-phone-sort { display: none; }
+.oem-table { min-width: 640px; }
+.tractor-table { min-width: 680px; }
+.module-header h3 { font-size: clamp(15px, 4vw, 20px); }
+.kpi-mini .val { font-size: clamp(15px, 4.2vw, 20px); }
+.brand-avatar { font-size: clamp(18px, 5vw, 28px); }
+
+@media (max-width: 720px) {
+  .truck-analytics-module {
+    padding: 10px 10px 12px;
+    margin: 10px 0;
+    border-radius: 12px;
+  }
+  .module-header { gap: 10px; padding-bottom: 10px; }
+  .module-desc { display: none; }
+  .eyebrow-proof { font-size: 10px; }
+  .national-kpi-block {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 6px;
+  }
+  .kpi-mini { min-width: 0; padding: 6px 7px; border-radius: 8px; }
+  .kpi-mini .label { font-size: 8.5px; letter-spacing: 0.02em; }
+  .kpi-mini .sub { display: none; }
+  .oem-distribution-card,
+  .models-card,
+  .vintage-card,
+  .decoder-card { padding: 10px; border-radius: 10px; }
+  .pane-head { margin-bottom: 10px; gap: 8px; }
+  .pane-head h5 { font-size: 13px; }
+  .pane-head small { font-size: 11px; }
+  .model-search { width: 100%; }
+  .model-search input { min-width: 0; width: 100%; font-size: 16px; }
+  .stacked-bar-legend { gap: 6px 10px; }
+  .vintage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+  .year-bar-card { padding: 7px 4px; border-radius: 8px; }
+  .yr-num { font-size: 12px; }
+  .yr-code-pill { display: none; }
+  .vintage-insight-badge { display: none; }
+  .decoder-title p { display: none; }
+  .vin-input-bar { flex-direction: column; }
+  .vin-input-wrapper input { font-size: 16px; letter-spacing: 0.4px; padding: 10px 48px 10px 10px; }
+  .vin-segments-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .seg-chars { font-size: 12px; }
+  .verdict-header { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .verdict-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-box strong { font-size: 13px; }
+  .model-scroll { max-height: 360px; }
+  .oem-scroll,
+  .model-scroll { display: none; }
+  .oem-phone-list,
+  .model-phone-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+  }
+  .model-phone-sort {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .model-phone-sort button {
+    border: 1px solid #d5e2ea;
+    background: var(--omc-surface);
+    color: var(--omc-muted);
+    border-radius: 999px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .model-phone-sort button.on {
+    background: var(--omc-ink);
+    border-color: var(--omc-ink);
+    color: var(--omc-surface);
+  }
+  .oem-phone-list li,
+  .model-phone-list li {
+    background: var(--omc-surface);
+    border: 1px solid #e1e9ef;
+    border-radius: 10px;
+    padding: 8px 10px;
+    min-width: 0;
+  }
+  .oem-phone-top,
+  .model-phone-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oem-phone-top strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .oem-phone-bar {
+    height: 6px;
+    margin: 6px 0 5px;
+    background: #e8eef2;
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .oem-phone-bar i { display: block; height: 100%; border-radius: inherit; }
+  .oem-phone-meta,
+  .model-phone-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    color: var(--omc-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .model-phone-list .model-name {
+    display: block;
+    margin: 5px 0 4px;
+    font-size: 13px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .model-phone-list { max-height: 420px; overflow: auto; }
+  .slice-label { display: none; }
+  .dist-header { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .dist-header h5,
+  .pane-head h5 { overflow-wrap: anywhere; }
+  .dist-source { display: none; }
+  .truck-analytics-module,
+  .tractor-board,
+  .tab-pane,
+  .oem-distribution-card,
+  .models-card { overflow-x: hidden; }
 }
 </style>

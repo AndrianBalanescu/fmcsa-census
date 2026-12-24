@@ -27,34 +27,71 @@ import {
 
 let registered = false
 
+/** Read a design token so the canvas and the desk share one palette and one font.
+ *  Resolved on first use, not at import: SSR has no document and the stylesheet
+ *  is not applied yet, so an import-time read would freeze the fallback values. */
+function cssValue(name: string): string {
+  if (typeof document === 'undefined') return ''
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+
+function lazyToken(name: string, fallback: string): () => string {
+  let cached: string | null = null
+  return () => {
+    if (cached != null) return cached
+    const value = cssValue(name)
+    if (!value) return fallback
+    cached = value
+    return value
+  }
+}
+
+const ink = lazyToken('--omc-ink', '#172b3a')
+const muted = lazyToken('--omc-chart-muted', '#6b7e89')
+const grid = lazyToken('--omc-chart-grid', '#e4eef2')
+const green = lazyToken('--omc-accent', '#008938')
+const blue = lazyToken('--omc-num-drivers', '#1a56c4')
+const slate = lazyToken('--omc-num', '#4d6472')
+const teal = lazyToken('--omc-chart-teal', '#3d6f8a')
+const rust = lazyToken('--omc-num-crash', '#8a5344')
+const sand = lazyToken('--omc-chart-sand', '#c4b48a')
+const pale = lazyToken('--omc-chart-pale', '#b7c6ce')
+const soft = lazyToken('--omc-chart-soft', '#f4f8fa')
+const white = lazyToken('--omc-surface', '#ffffff')
+const systemFont = lazyToken('--omc-font', 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif')
+
 export const CHART_COLORS = {
-  ink: '#172b3a',
-  muted: '#6b7e89',
-  grid: '#e4eef2',
-  green: '#008938',
-  blue: '#1a56c4',
-  slate: '#4d6472',
-  teal: '#3d6f8a',
-  rust: '#8a5344',
-  sand: '#c4b48a',
-  pale: '#b7c6ce',
-  soft: '#f4f8fa',
-  white: '#ffffff',
-} as const
+  get ink() { return ink() },
+  get muted() { return muted() },
+  get grid() { return grid() },
+  get green() { return green() },
+  get blue() { return blue() },
+  get slate() { return slate() },
+  get teal() { return teal() },
+  get rust() { return rust() },
+  get sand() { return sand() },
+  get pale() { return pale() },
+  get soft() { return soft() },
+  get white() { return white() },
+}
+
+function chartFont(): string { return systemFont() }
 
 /** Rotating palette for multi-slice / multi-series lab charts. */
-export const CHART_PALETTE = [
-  '#008938',
-  '#1a56c4',
-  '#172b3a',
-  '#8a5344',
-  '#3d6f8a',
-  '#c4843a',
-  '#4d6472',
-  '#7a2e3a',
-  '#c4b48a',
-  '#0c5d56',
-] as const
+export function chartPalette(): string[] {
+  return [
+    CHART_COLORS.green,
+    CHART_COLORS.blue,
+    CHART_COLORS.ink,
+    CHART_COLORS.rust,
+    CHART_COLORS.teal,
+    '#c4843a',
+    CHART_COLORS.slate,
+    '#7a2e3a',
+    CHART_COLORS.sand,
+    '#0c5d56',
+  ]
+}
 
 function ensureRegistered() {
   if (registered) return
@@ -78,7 +115,7 @@ function ensureRegistered() {
     ScatterController,
     Tooltip,
   )
-  Chart.defaults.font.family = 'Inter, ui-sans-serif, system-ui, sans-serif'
+  Chart.defaults.font.family = chartFont()
   Chart.defaults.font.size = 11
   Chart.defaults.color = CHART_COLORS.muted
   registered = true
@@ -220,7 +257,7 @@ export function constantLinePlugin(y: number | null | undefined, label: string):
       ctx.stroke()
       ctx.setLineDash([])
       ctx.fillStyle = CHART_COLORS.muted
-      ctx.font = '600 10px Inter, ui-sans-serif, system-ui, sans-serif'
+      ctx.font = `600 10px ${chartFont()}`
       ctx.textAlign = 'right'
       ctx.fillText(label, chartArea.right - 2, py - 4)
       ctx.restore()

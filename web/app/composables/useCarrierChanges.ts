@@ -668,27 +668,3 @@ export interface CrashChangeFacts {
   injuries: number | null
   towAway: boolean | null
 }
-
-/** Parses the inspection grammar written by ingest/pipeline.py. Unparsed fields stay null. */
-export function parseInspectionChange(change: CarrierChange): InspectionChangeFacts {
-  const desc = change.description || ''
-  const neu = change.new_value || ''
-  const level = (desc.match(/Level:\s*([^;]+)/i)?.[1] || neu.match(/Level\s+([^;]+)/i)?.[1] || '').trim()
-  return {
-    level,
-    violations: metricNumber(neu.match(/violations\s+([^;]+)/i)?.[1]),
-    driverOos: metricNumber(desc.match(/driver OOS:\s*([^;]+)/i)?.[1]),
-    vehicleOos: metricNumber(desc.match(/vehicle OOS:\s*([^;]+)/i)?.[1])
-  }
-}
-
-/** Parses the crash grammar written by ingest/pipeline.py. */
-export function parseCrashChange(change: CarrierChange): CrashChangeFacts {
-  const neu = change.new_value || ''
-  const tow = (neu.match(/tow-away:\s*([^;]+)/i)?.[1] || '').trim().toUpperCase()
-  return {
-    fatalities: metricNumber(neu.match(/Fatalities:\s*([^;]+)/i)?.[1]),
-    injuries: metricNumber(neu.match(/injuries:\s*([^;]+)/i)?.[1]),
-    towAway: tow ? ['Y', 'YES', 'TRUE', '1'].includes(tow) : null
-  }
-}

@@ -223,7 +223,7 @@ const sharedGroupOffset = ref(0)
 const sharedGroupInactive = ref<CarrierSearchResult[]>([])
 const sharedGroupInactiveTotal = ref<number | null>(null)
 const sharedGroupInactiveMissing = ref(false)
-const { showInactiveFilings, defaultSearchField, defaultAuthority, defaultHazmatOnFile, defaultOosOnFile } = useDeskSettings()
+const { showInactiveFilings, defaultSearchField, defaultAuthority, defaultHazmatOnFile, defaultOosOnFile, gapLabels, setGapLabels } = useDeskSettings()
 searchField.value = defaultSearchField.value
 
 function deskDefaults(): CarrierPredicate[] {
@@ -2613,6 +2613,19 @@ async function loadMoreCarriers() {
           >
             <span>Explain</span>
           </button>
+          <button
+            type="button"
+            class="desk-dex desk-label-switch"
+            :class="{ on: gapLabels }"
+            role="switch"
+            :aria-checked="gapLabels"
+            title="Show short category names on the seven chips in place of the icons"
+            aria-label="Show short category names on the seven chips"
+            @click="setGapLabels(!gapLabels)"
+          >
+            <span class="label-switch-track" aria-hidden="true"><span class="label-switch-knob" /></span>
+            <span>Labels</span>
+          </button>
         </div>
         </div>
       </div>
@@ -2884,10 +2897,10 @@ async function loadMoreCarriers() {
   line-height: 1.35;
   white-space: normal;
 }
-.list-banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
-.list-banner strong { display: block; font-size: 12px; color: #0f172a; }
-.list-banner p { margin: 2px 0 0; font-size: 11px; line-height: 1.35; color: #64748b; }
-.list-banner button { flex: none; min-height: 0; height: auto; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; font-size: 11px; font-weight: 700; color: #334155; }
+.list-banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--omc-slate-200); background: var(--omc-slate-50); }
+.list-banner strong { display: block; font-size: 12px; color: var(--omc-slate-900); }
+.list-banner p { margin: 2px 0 0; font-size: 11px; line-height: 1.35; color: var(--omc-slate-500); }
+.list-banner button { flex: none; min-height: 0; height: auto; padding: 4px 8px; border: 1px solid var(--omc-slate-200); border-radius: 8px; background: var(--omc-surface); font-size: 11px; font-weight: 700; color: var(--omc-slate-700); }
 .stats-key :deep(.omc-counts .omc-n-trucks),
 .stats-key :deep(.omc-counts .omc-n-vinsp),
 .stats-key :deep(.omc-counts .omc-n-viol) { color: var(--omc-num); }
@@ -2909,7 +2922,7 @@ async function loadMoreCarriers() {
   margin-top: 8px;
   border: 1px solid var(--omc-accent);
   background: var(--omc-accent);
-  color: #fff;
+  color: var(--omc-surface);
   border-radius: var(--omc-radius);
   padding: 6px 12px;
   font-size: 12px;

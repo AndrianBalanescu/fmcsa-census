@@ -179,10 +179,10 @@ function minutes(n: number): string {
 <style scoped>
 .level-cards { display: flex; flex-direction: column; gap: 6px; }
 .level-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.level-card { border: 1px solid #dae5eb; border-radius: 14px; padding: 12px 12px 10px; background: #fff; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.level-card { border: 1px solid #dae5eb; border-radius: 14px; padding: 12px 12px 10px; background: var(--omc-surface); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .level-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .level-title { display: flex; align-items: center; gap: 4px; }
-.level-pill { display: inline-block; background: #0c5d56; color: #ffffff; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+.level-pill { display: inline-block; background: #0c5d56; color: var(--omc-surface); font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
 .level-card h3 { margin: 0; font-size: 12.5px; font-weight: 650; color: #3d5564; line-height: 1.35; min-height: 2.7em; }
 .level-count-block { text-align: right; }
 .level-count-block small { display: block; font-size: 10px; color: #6b8492; font-weight: 600; }
@@ -195,7 +195,7 @@ function minutes(n: number): string {
 .level-facts div { min-width: 0; }
 .level-facts dt { font-size: 10.5px; color: #6a8290; font-weight: 650; }
 .level-facts dd { margin: 0; font-size: 13px; font-weight: 750; color: #173040; font-variant-numeric: tabular-nums; }
-.level-src { align-self: flex-end; font-size: 10px; color: #7b909b; text-decoration: none; font-variant-numeric: tabular-nums; }
+.level-src { align-self: flex-end; font-size: 10px; color: var(--omc-faint); text-decoration: none; font-variant-numeric: tabular-nums; }
 .level-src:hover { color: #087365; }
 @media (max-width: 720px) {
   .level-grid { grid-template-columns: 1fr; }

@@ -31,13 +31,6 @@ const CARSHIP_LABELS: Record<string, string> = {
   T: 'Cargo tank'
 }
 
-export function carshipLabel(raw: string | null | undefined): string {
-  if (!raw) return 'Not on filing'
-  const letters = String(raw).trim().toUpperCase().split(';').map(part => part.trim()).filter(Boolean)
-  if (!letters.length) return 'Not on filing'
-  return letters.map(letter => CARSHIP_LABELS[letter] || `Code ${letter}`).join(' · ')
-}
-
 export function carshipLetterLabel(letter: string): string {
   const code = letter.trim().toUpperCase()
   if (code === 'BLANK') return 'Not on filing'

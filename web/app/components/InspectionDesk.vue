@@ -227,11 +227,11 @@ function minutes(n: number): string {
 .obs-desk-pair, .obs-desk-card { background: #f8fbfc; border: 1px solid #dfeaeef0; border-radius: 8px; min-width: 0; }
 .obs-desk-pair { display: grid; grid-template-columns: 1fr 1.15fr; }
 .obs-desk-pair > div { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; min-width: 0; }
-.obs-desk-pair > div + div { border-left: 1px solid #e4eef2; }
+.obs-desk-pair > div + div { border-left: 1px solid var(--omc-chart-grid); }
 .obs-desk-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
 .obs-desk-pair > div > span, .obs-desk-card > span { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #526b7a; }
 .obs-desk strong { display: block; font-size: 16px; font-weight: 750; letter-spacing: -0.03em; color: #122936; font-variant-numeric: tabular-nums; }
-.obs-desk strong em { margin-left: 6px; font-style: normal; font-size: 12px; font-weight: 650; color: #008938; }
+.obs-desk strong em { margin-left: 6px; font-style: normal; font-size: 12px; font-weight: 650; color: var(--omc-accent); }
 .obs-desk small { display: block; font-size: 11px; line-height: 1.35; color: #58707e; }
 .obs-desk-split { display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px; text-align: left; }
 .obs-desk-oos { align-items: flex-start; }
@@ -248,7 +248,7 @@ function minutes(n: number): string {
 .obs-desk li.note { display: block; margin-top: 4px; color: #627b8a; font-size: 10.5px; white-space: normal; }
 .obs-desk .oos { background: #be5061; }
 .obs-desk .rest { background: #d5e4ea; }
-.obs-desk .scale { background: #008938; }
+.obs-desk .scale { background: var(--omc-accent); }
 .obs-desk .road { background: #c4843a; }
 .obs-desk-bars li { display: grid; grid-template-columns: 86px 1fr auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; }
 .obs-desk-bars li > span { grid-row: 1 / span 2; text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 600; color: #24434d; }
@@ -257,10 +257,10 @@ function minutes(n: number): string {
 .obs-desk-lines li { justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #e7eef2; }
 .obs-desk-lines li:last-child { border-bottom: 0; }
 .obs-desk-lines b { margin-left: auto; }
-.obs-desk-lines small { color: #008938; font-weight: 650; }
-.obs-desk-src { align-self: flex-end; font-size: 10px; color: #7b909b; text-decoration: none; font-variant-numeric: tabular-nums; }
+.obs-desk-lines small { color: var(--omc-accent); font-weight: 650; }
+.obs-desk-src { align-self: flex-end; font-size: 10px; color: var(--omc-faint); text-decoration: none; font-variant-numeric: tabular-nums; }
 @container (max-width: 720px) {
   .obs-desk-grid, .obs-desk-pair { grid-template-columns: 1fr; }
-  .obs-desk-pair > div + div { border-left: 0; border-top: 1px solid #e4eef2; }
+  .obs-desk-pair > div + div { border-left: 0; border-top: 1px solid var(--omc-chart-grid); }
 }
 </style>

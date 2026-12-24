@@ -34,6 +34,10 @@ try:
 except ImportError:
     from carrier_insights import generate_carrier_insights
 try:
+    from ingest.federal_dates import get_24_month_cutoff
+except ImportError:
+    from federal_dates import get_24_month_cutoff
+try:
     from ingest.oos_selection import oos_joins
 except ImportError:
     from oos_selection import oos_joins
@@ -106,6 +110,8 @@ COMPANION_FILES = (
     # roadside and VIN files on every page.
     "carrier_signals.parquet",
     "snapshot_stats.json",
+    "oos_orders.parquet",
+    "oos_recent.json",
 )
 
 
@@ -1334,6 +1340,7 @@ def _supplementary_schema_stale(con, out_dir):
         'trailer_seen': {'dot', 'trailers', 'shared'},
         'insurance_filings': {'dot', 'form_code', 'effective_date'},
         'inactive_census': {'dot', 'fax', 'cell_phone', 'carrier_mailing_street'},
+        'oos_orders': {'dot', 'oos_date', 'oos_on', 'rescind_date', 'rescind_on', 'status'},
     }
     for name, columns in companions.items():
         path = os.path.join(out_dir, name + '.parquet')
@@ -1586,12 +1593,6 @@ def append_profile_history(con, previous_snapshot, next_snapshot, history_path):
     count = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(history_path)}')").fetchone()[0]
     print(f"  [profile-history] {count:,} steps retained, {len(comparable)} fields compared")
     return count
-
-def get_24_month_cutoff():
-    # UTC, matching carrier_insights.get_24_month_cutoff and the documented window.
-    # A naive local now() shifted the cutoff by up to a day from every other producer.
-    cutoff = datetime.now(timezone.utc) - timedelta(days=731)
-    return cutoff.strftime("%Y%m%d")
 
 def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parquet, insurance_csv=None):
     print("\n--- 1. Building carriers_details.parquet (Full Profile) ---")
@@ -1957,6 +1958,26 @@ def build_vin_plate_index(con, rbkj_csv, out_parquet):
         con.execute(f"SET threads={previous_threads}")
     rows = con.execute(f"SELECT count(*) FROM read_parquet('{_sql_string(out_parquet)}')").fetchone()[0]
     print(f"  wrote {rows:,} VIN/plate rows in {time.time() - t0:.1f}s")
+
+
+def build_oos_orders(con, csv_path, out_dir, source_updated_at=None):
+    """Full OOS order file plus the 7-day /stats lists. See ingest/build_oos_orders.py."""
+    try:
+        from ingest.build_oos_orders import build
+    except ImportError:
+        from build_oos_orders import build
+    if not (csv_path and os.path.exists(csv_path)):
+        print("  OOS CSV missing; skipping oos_orders.parquet and oos_recent.json.")
+        return
+    # The 7-day window is the UTC harvest date, so the JSON is rewritten even
+    # when the CSV stamp did not move.
+    build(
+        con,
+        csv_path,
+        os.path.join(out_dir, "oos_orders.parquet"),
+        os.path.join(out_dir, "oos_recent.json"),
+        source_updated_at=source_updated_at,
+    )
 
 
 def build_desk_signals(out_dir):
@@ -2448,6 +2469,8 @@ def main():
     if not (reuse_inputs and _reuse_outputs("authority_history", [authority_csv], ("authority_history.parquet",))):
         build_authority_history(con, authority_csv, os.path.join(OUT_DIR, "authority_history.parquet"))
         _mark_outputs("authority_history", [authority_csv])
+    oos_updated = source_versions.get("oos_orders") if isinstance(source_versions, dict) else None
+    build_oos_orders(con, oos_csv, OUT_DIR, source_updated_at=oos_updated)
 
     generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR, con=con)
     build_desk_signals(OUT_DIR)

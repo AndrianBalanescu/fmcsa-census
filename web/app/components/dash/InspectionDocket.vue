@@ -877,8 +877,8 @@ defineExpose({ resetLocal })
     <div v-else class="docket-sheet">
       <div class="docket-head" aria-hidden="true">
         <span>Date</span>
+        <span>Unit · level · weight</span>
         <span>Report / inspection id</span>
-        <span>Unit / place</span>
       </div>
 
       <article
@@ -907,9 +907,40 @@ defineExpose({ resetLocal })
           <div class="docket-when">
             <time :datetime="formatInspDate(insp.date)">{{ formatInspDate(insp.date) }}</time>
             <span class="docket-st">{{ insp.st }}</span>
-            <span class="docket-stop" :title="getLevelLabel(insp.lvl)">
-              L{{ insp.lvl }}<template v-if="insp.dur_min != null"> · {{ insp.dur_min }}m</template><template v-if="insp.gcvw != null"> · {{ insp.gcvw.toLocaleString('en-US') }} lb</template>
-            </span>
+          </div>
+          <div class="docket-unitplace">
+            <div class="docket-facts">
+              <span class="docket-level" :title="getLevelLabel(insp.lvl)">{{ getLevelLabel(insp.lvl) }}</span>
+              <span v-if="insp.gcvw != null" class="docket-weight">{{ insp.gcvw.toLocaleString('en-US') }} lb</span>
+              <span v-if="insp.dur_min != null" class="docket-dur">{{ insp.dur_min }}m</span>
+            </div>
+            <div class="docket-unit" :title="unitLine(insp)">
+              <template v-if="unitMatch(insp).assigned && unitMatch(insp).units.length === 1">
+                <template v-for="t in unitMatch(insp).units" :key="t.vin">
+                  <span class="docket-unit-name" :title="tractorTitle(t)">{{ tractorLabel(t) || t.vin }}</span>
+                  <span v-if="t.unitType" class="docket-unit-type">{{ t.unitType }}</span>
+                  <span class="docket-unit-sub" title="VIN">VIN {{ t.vin }}</span>
+                  <span v-if="plateLine(insp)" class="docket-unit-sub" title="Plate">Plate {{ plateLine(insp) }}</span>
+                </template>
+              </template>
+              <template v-else-if="unitMatch(insp).units.length">
+                <span class="docket-unit-name">{{ unitMatch(insp).units.length }} units</span>
+                <span v-for="t in unitMatch(insp).units.slice(0, 2)" :key="t.reportNumber + t.vin" class="docket-unit-sub" :title="tractorTitle(t)">
+                  {{ tractorLabel(t) || t.vin }}<template v-if="t.unitType"> · {{ t.unitType }}</template>
+                </span>
+              </template>
+              <span v-else class="docket-unit-sub">Unit not on the roadside file for this stop</span>
+            </div>
+            <div class="docket-place" :title="[placeName(insp), insp.fac === 'F' ? 'Scale' : 'Road', insp.shipper || unitMatch(insp).shippers[0] || ''].filter(Boolean).join(' · ')">
+              <NuxtLink
+                v-if="placeName(insp)"
+                :to="`/stats?state=${insp.st}&q=${encodeURIComponent(insp.loc || '')}`"
+                class="docket-loc-link"
+                :title="`Weigh station stats for ${placeName(insp)}`"
+              >{{ placeName(insp) }}</NuxtLink>
+              <span>{{ insp.fac === 'F' ? 'Scale' : 'Road' }}</span>
+              <span v-if="insp.shipper || unitMatch(insp).shippers[0]" class="docket-unit-sub">{{ insp.shipper || unitMatch(insp).shippers[0] }}</span>
+            </div>
           </div>
           <div class="docket-ids">
             <span class="docket-id" :title="reportTitle(insp)">
@@ -929,34 +960,6 @@ defineExpose({ resetLocal })
                 @click.stop
               >JSON</a>
             </span>
-          </div>
-          <div class="docket-unitplace">
-            <div class="docket-unit" :title="unitLine(insp)">
-              <template v-if="unitMatch(insp).assigned && unitMatch(insp).units.length === 1">
-                <template v-for="t in unitMatch(insp).units" :key="t.vin">
-                  <span class="docket-unit-name" :title="tractorTitle(t)">{{ tractorLabel(t) || t.vin }}</span>
-                  <span class="docket-unit-sub" title="VIN">VIN {{ t.vin }}</span>
-                  <span v-if="plateLine(insp)" class="docket-unit-sub" title="Plate">Plate {{ plateLine(insp) }}</span>
-                </template>
-              </template>
-              <template v-else-if="unitMatch(insp).units.length">
-                <span class="docket-unit-name">{{ unitMatch(insp).units.length }} units</span>
-                <span v-for="t in unitMatch(insp).units.slice(0, 2)" :key="t.reportNumber + t.vin" class="docket-unit-sub" :title="tractorTitle(t)">
-                  VIN {{ t.vin }}
-                </span>
-              </template>
-              <span v-else class="docket-unit-sub">Unit not on the roadside file for this stop</span>
-            </div>
-            <div class="docket-place" :title="[placeName(insp), insp.fac === 'F' ? 'Scale' : 'Road', insp.shipper || unitMatch(insp).shippers[0] || ''].filter(Boolean).join(' · ')">
-              <NuxtLink
-                v-if="placeName(insp)"
-                :to="`/stats?state=${insp.st}&q=${encodeURIComponent(insp.loc || '')}`"
-                class="docket-loc-link"
-                :title="`Weigh station stats for ${placeName(insp)}`"
-              >{{ placeName(insp) }}</NuxtLink>
-              <span>{{ insp.fac === 'F' ? 'Scale' : 'Road' }}</span>
-              <span v-if="insp.shipper || unitMatch(insp).shippers[0]" class="docket-unit-sub">{{ insp.shipper || unitMatch(insp).shippers[0] }}</span>
-            </div>
           </div>
         </div>
 
@@ -1106,10 +1109,10 @@ defineExpose({ resetLocal })
   min-width: 0;
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
-  background: #fff;
-  color: #64748b;
+  background: var(--omc-surface);
+  color: var(--omc-slate-500);
 }
 .docket-search:focus-within {
   border-color: #0f766e;
@@ -1121,16 +1124,16 @@ defineExpose({ resetLocal })
   height: 100%;
   border: 0;
   background: transparent;
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font: 13px/1.2 ui-sans-serif, system-ui, sans-serif;
   outline: none;
 }
-.docket-search input::placeholder { color: #94a3b8; }
+.docket-search input::placeholder { color: var(--omc-slate-400); }
 .docket-search-clear {
   display: inline-flex;
   border: 0;
   background: transparent;
-  color: #64748b;
+  color: var(--omc-slate-500);
   padding: 0;
   cursor: pointer;
 }
@@ -1140,10 +1143,10 @@ defineExpose({ resetLocal })
   gap: 6px;
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
-  background: #fff;
-  color: #334155;
+  background: var(--omc-surface);
+  color: var(--omc-slate-700);
   font: 12px/1 ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
 }
@@ -1159,25 +1162,25 @@ defineExpose({ resetLocal })
   gap: 8px;
   margin: 0 0 8px;
   padding: 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
 }
 .docket-dates label {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  color: #475569;
+  color: var(--omc-slate-600);
   font-size: 11px;
   font-weight: 650;
 }
 .docket-dates input {
   height: 30px;
   padding: 0 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
-  background: #fff;
-  color: #0f172a;
+  background: var(--omc-surface);
+  color: var(--omc-slate-900);
   font: 12px/1 ui-sans-serif, system-ui, sans-serif;
 }
 .docket-dates-apply,
@@ -1191,20 +1194,20 @@ defineExpose({ resetLocal })
 .docket-dates-apply {
   border: 0;
   background: #0f766e;
-  color: #fff;
+  color: var(--omc-surface);
 }
 .docket-dates-clear {
-  border: 1px solid #cbd5e1;
-  background: #fff;
-  color: #334155;
+  border: 1px solid var(--omc-slate-300);
+  background: var(--omc-surface);
+  color: var(--omc-slate-700);
 }
 .docket-dates select {
   height: 30px;
   padding: 0 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
-  background: #fff;
-  color: #0f172a;
+  background: var(--omc-surface);
+  color: var(--omc-slate-900);
   font: 12px/1 ui-sans-serif, system-ui, sans-serif;
 }
 .docket-filter-check {
@@ -1213,19 +1216,19 @@ defineExpose({ resetLocal })
   align-items: center;
   gap: 6px;
   height: 30px;
-  color: #334155;
+  color: var(--omc-slate-700);
   font-size: 12px;
   font-weight: 650;
 }
 .docket-filter-note {
   flex: 1 1 100%;
   margin: 0;
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 11px;
   line-height: 1.35;
 }
 .docket-count {
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -1238,7 +1241,7 @@ defineExpose({ resetLocal })
   white-space: nowrap;
 }
 .docket-all--miss {
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-weight: 450;
   text-decoration: none;
 }
@@ -1248,10 +1251,10 @@ defineExpose({ resetLocal })
   z-index: 2;
   margin: 0 0 6px;
   padding: 5px 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 6px;
-  background: #f8fafc;
-  color: #334155;
+  background: var(--omc-slate-50);
+  color: var(--omc-slate-700);
   font-size: 11px;
   line-height: 1.35;
 }
@@ -1265,27 +1268,27 @@ defineExpose({ resetLocal })
   margin-top: 6px;
   padding: 8px;
   text-align: center;
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 11px;
 }
-.docket-empty { color: #94a3b8; }
+.docket-empty { color: var(--omc-slate-400); }
 .docket-sheet {
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 8px;
   overflow: visible;
-  background: #fff;
+  background: var(--omc-surface);
 }
 .docket-head,
 .docket-line {
   display: grid;
-  grid-template-columns: 118px minmax(160px, 1.1fr) minmax(0, 1.5fr);
+  grid-template-columns: 108px minmax(0, 1.7fr) minmax(118px, 0.7fr);
   gap: 6px 10px;
   align-items: start;
 }
 .docket-head {
   padding: 7px 10px 7px 12px;
   background: #1e293b;
-  color: #e2e8f0;
+  color: var(--omc-slate-200);
   font: 700 10px/1.2 ui-sans-serif, system-ui, sans-serif;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1294,10 +1297,10 @@ defineExpose({ resetLocal })
   position: relative;
   margin-top: 8px;
   padding: 14px 10px 8px 12px;
-  border-top: 1px solid #e2e8f0;
-  background: #fff;
+  border-top: 1px solid var(--omc-slate-200);
+  background: var(--omc-surface);
 }
-.docket-event:nth-child(even) { background: #f8fafc; }
+.docket-event:nth-child(even) { background: var(--omc-slate-50); }
 .docket-event.is-hit { background: #ecfdf5; box-shadow: inset 0 0 0 1.5px #10b981; }
 .docket-event.is-jumped { background: #f7fbe0; box-shadow: inset 0 0 0 1.5px #d4e06a; }
 .docket-event.is-open { background: #fffbeb; }
@@ -1312,7 +1315,7 @@ defineExpose({ resetLocal })
   border-radius: 999px;
   font: 750 10px/1.4 ui-sans-serif, system-ui, sans-serif;
   letter-spacing: 0.02em;
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px var(--omc-surface);
 }
 .docket-stamp--clean { background: #d1fae5; color: #047857; }
 .docket-stamp--oos { background: #ffe4e6; color: #be123c; }
@@ -1324,15 +1327,15 @@ defineExpose({ resetLocal })
 }
 .docket-when time {
   font: 700 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font-variant-numeric: tabular-nums;
 }
 .docket-st {
   align-self: start;
   padding: 1px 4px;
   border-radius: 4px;
-  background: #e2e8f0;
-  color: #334155;
+  background: var(--omc-slate-200);
+  color: var(--omc-slate-700);
   font: 700 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .docket-ids,
@@ -1355,16 +1358,42 @@ defineExpose({ resetLocal })
 }
 .docket-id i {
   flex: none;
-  font: 650 9px/1.2 ui-sans-serif, system-ui, sans-serif;
+  font: 650 8px/1.2 ui-sans-serif, system-ui, sans-serif;
   font-style: normal;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #64748b;
+  color: var(--omc-slate-400);
 }
 .docket-id b {
-  font: 650 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #0f172a;
+  font: 550 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--omc-slate-500);
   word-break: break-all;
+}
+.docket-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.docket-level {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--omc-slate-900);
+}
+.docket-weight {
+  font-size: 13px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: var(--omc-slate-900);
+}
+.docket-dur {
+  font-size: 11px;
+  color: var(--omc-slate-600);
+}
+.docket-unit-type {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--omc-slate-700);
 }
 .docket-json {
   font-size: 9px;
@@ -1374,14 +1403,14 @@ defineExpose({ resetLocal })
   text-decoration: none;
 }
 .docket-unit-name {
-  font-size: 12px;
-  font-weight: 650;
-  color: #0f172a;
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--omc-slate-900);
 }
 .docket-unit-sub,
 .docket-place,
 .docket-stop {
-  color: #475569;
+  color: var(--omc-slate-600);
   font-size: 11px;
 }
 .docket-unit-sub {
@@ -1389,13 +1418,13 @@ defineExpose({ resetLocal })
   font-size: 10px;
 }
 .docket-loc-link {
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font-weight: 650;
   text-decoration: none;
 }
 .docket-loc-link:hover { color: #047857; text-decoration: underline; }
 .docket-stop {
-  color: #475569;
+  color: var(--omc-slate-600);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -1414,10 +1443,10 @@ defineExpose({ resetLocal })
   width: 100%;
   min-width: 0;
   padding: 5px 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--omc-slate-200);
   border-radius: 4px;
-  background: #fff;
-  color: #334155;
+  background: var(--omc-surface);
+  color: var(--omc-slate-700);
   font-size: 12px;
   line-height: 1.35;
 }
@@ -1432,13 +1461,13 @@ defineExpose({ resetLocal })
 .docket-si {
   flex: none;
   min-width: 1.6rem;
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font: 750 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .docket-vchip b {
   flex: none;
   font: 700 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #0f172a;
+  color: var(--omc-slate-900);
 }
 .docket-vtext {
   min-width: 0;
@@ -1449,7 +1478,7 @@ defineExpose({ resetLocal })
   display: flex;
   flex-wrap: wrap;
   gap: 2px 8px;
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 10px;
   font-weight: 650;
 }
@@ -1462,9 +1491,9 @@ defineExpose({ resetLocal })
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 4px;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
   color: #0f766e;
   cursor: pointer;
 }
@@ -1485,7 +1514,7 @@ defineExpose({ resetLocal })
 .docket-pager,
 .docket-unlinked {
   padding: 8px 10px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--omc-slate-200);
   font-size: 11px;
 }
 .docket-pager {
@@ -1493,15 +1522,15 @@ defineExpose({ resetLocal })
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  background: #f8fafc;
+  background: var(--omc-slate-50);
 }
 .docket-pager button {
   min-width: 28px;
   height: 26px;
   padding: 0 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omc-slate-300);
   border-radius: 4px;
-  background: #fff;
+  background: var(--omc-surface);
   color: #0f766e;
   font: 650 11px/1 ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
@@ -1509,13 +1538,13 @@ defineExpose({ resetLocal })
 .docket-pager button.is-on {
   border-color: #0f766e;
   background: #0f766e;
-  color: #fff;
+  color: var(--omc-surface);
 }
 .docket-pager button:disabled {
-  color: #94a3b8;
+  color: var(--omc-slate-400);
   cursor: default;
 }
-.docket-pager-gap { color: #64748b; padding: 0 2px; }
+.docket-pager-gap { color: var(--omc-slate-500); padding: 0 2px; }
 .docket-unlinked > button {
   display: inline-flex;
   align-items: center;
@@ -1527,15 +1556,15 @@ defineExpose({ resetLocal })
   font: inherit;
   cursor: pointer;
 }
-.docket-unlinked { background: #f8fafc; }
-.docket-unlinked > button { color: #475569; font-weight: 600; }
+.docket-unlinked { background: var(--omc-slate-50); }
+.docket-unlinked > button { color: var(--omc-slate-600); font-weight: 600; }
 .docket-unlinked .docket-chips { padding: 8px 0 0; }
 
 @container docket (max-width: 420px) {
   .docket-head { display: none; }
   .docket-line {
-    grid-template-columns: 118px minmax(0, 1fr);
+    grid-template-columns: 96px minmax(0, 1fr);
   }
-  .docket-unitplace { grid-column: 1 / -1; }
+  .docket-ids { grid-column: 1 / -1; }
 }
 </style>

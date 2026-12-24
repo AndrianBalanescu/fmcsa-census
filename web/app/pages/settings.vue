@@ -6,16 +6,18 @@ import QcKeyGuide from '~/components/QcKeyGuide.vue'
 import {
   AUTHORITY_OPTIONS,
   SEARCH_FIELD_OPTIONS,
+  TYPE_SCALE_OPTIONS,
   useDeskSettings,
   type DeskAuthority,
-  type DeskSearchField
+  type DeskSearchField,
+  type DeskTypeScale
 } from '~/composables/useDeskSettings'
 import { useQcMobile } from '~/composables/useQcMobile'
 
 useHead({
   title: 'Settings — OhMyCarrier',
   meta: [
-        { name: 'description', content: 'Browser settings: the six search files stored on this browser, your FMCSA QCMobile web key, the search field and filters that open with the page, and the inactive-filing display.' }
+        { name: 'description', content: 'Browser settings: the six search files stored on this browser, your FMCSA QCMobile web key, the search field and filters that open with the page, the type scale, and the inactive-filing display.' }
   ]
 })
 
@@ -25,11 +27,13 @@ const {
   defaultAuthority,
   defaultHazmatOnFile,
   defaultOosOnFile,
+  typeScale,
   setShowInactiveFilings,
   setDefaultSearchField,
   setDefaultAuthority,
   setDefaultHazmatOnFile,
   setDefaultOosOnFile,
+  setTypeScale,
   exportSettings,
   importSettings
 } = useDeskSettings()
@@ -155,6 +159,24 @@ async function onFile(event: Event) {
           <span class="block text-xs text-slate-600 mt-1">Limits a new search to rows that have an unrescinded company order date. This is the order file, not a roadside out-of-service mark.</span>
         </span>
       </label>
+    </section>
+
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
+      <h2 class="text-lg font-bold text-slate-900">Type scale</h2>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        Compact, desk, or large. The choice stays on this browser and scales the counts, the category chips, and the opened record.
+      </p>
+      <div class="flex flex-wrap gap-2" role="group" aria-label="Type scale">
+        <button
+          v-for="option in TYPE_SCALE_OPTIONS"
+          :key="option.value"
+          type="button"
+          class="px-3 py-2 rounded-lg text-xs font-semibold border"
+          :class="typeScale === option.value ? 'bg-slate-900 text-white border-slate-900' : 'border-slate-300 text-slate-800'"
+          :aria-pressed="typeScale === option.value"
+          @click="setTypeScale(option.value as DeskTypeScale)"
+        >{{ option.label }}</button>
+      </div>
     </section>
 
     <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">

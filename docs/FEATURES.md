@@ -1,0 +1,163 @@
+# Features
+
+This is the register of what the site offers. Add a row when a visitor-facing feature ships, changes status, or is retired. Field rules stay in [DATA-SEMANTICS.md](DATA-SEMANTICS.md). Source files stay in [DATASETS.md](DATASETS.md). Day-by-day edits stay in [CHANGELOG.md](../CHANGELOG.md).
+
+Status:
+
+- **live** — on the public menu or the opened record
+- **experimental** — shipped, labeled experimental in the UI
+- **lab** — reachable by URL, `noindex`, not on the menu
+- **planned** — discussed or written down, not in the harvest or the UI
+- **retired** — removed from the menu and the page; the old URL redirects
+
+A row names the surface, the artifact, and the status. It does not invent a count.
+
+## Search engine
+
+The search runs in DuckDB-WASM in the visitor's browser, over the published Parquet files. A search range-reads those files. It does not download the whole publication first. Settings can store six files in this browser's OPFS; later searches on that browser read the stored copy when the SHA-256 and byte size match `meta.json`.
+
+On generation `20261222T180846Z-9c457c6b4842`, measured 2026-12-22 from that generation's `meta.json` `bytes`: 19 hashed files, 898,893,763 bytes together. The six OPFS search files (`carriers_details`, `safety`, `changes`, `inspections_history`, `carrier_shippers`, `broker_bonds`) are 366,491,893 bytes. `vin_plate_index` is a separate 33,272,899-byte file, read when the query is a VIN or plate. These are published Parquet sizes, not the raw FMCSA CSVs.
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| DuckDB-WASM search in the browser | live | `/` | published Parquet, HTTP range or OPFS |
+| All-fields search: email, USDOT, MC, name, DBA, officer, phone, street, city | live | `/` | `carriers_details.parquet`. The `zip` column is not in this scan. |
+| Bare ZIP in the search box | planned | `/` | Not shipped. A 5-digit ZIP is read as a USDOT/MC number. On generation `20261222T180846Z-9c457c6b4842`, ZIP `68138` is on 177 profile rows; the same digits are MC `68138`, SCIFFER LLC. |
+| ZIP or city filter chip | planned | `/` | Catalog lines for city, ZIP, and country are commented out. SQL for `zip.prefix` and `city.contains` still exists if the URL carries those params. |
+| Field lock: name, USDOT, MC, officer, phone, email | live | `/` | same profile |
+| Multi-word search: every word must match somewhere on the filing | live | `/` | name, DBA, officer, street, city, email, mailing street/city |
+| Address-line search when the query looks like a street plus ZIP | live | `/` | `insight_address_key` |
+| Exact USDOT or MC, then prefix | live | `/` | profile `dot` / `mc` |
+| 10-character report number | live | `/`, All fields | `inspections_history.report_no`, then `roadside_units.report_number` |
+| 8-digit MCMIS inspection id | live | `/`, All fields | `inspections_history.inspection_id` |
+| VIN (17 characters) or plate | experimental | `/` | `vin_plate_index.parquet` |
+| Scoped field miss widens to All fields; filters stay | live | `/` | same query |
+| Inactive registration lookup for an exact DOT or MC | live | `/`, Settings toggle | `inactive_census.parquet` |
+| Paste two or more USDOTs in the search box, max 100 | live | `/` | `?dots=` |
+| Bulk paste of USDOT or MC numbers, max 100 | live | bulk modal | `batchLookupCarriers` |
+| Recent search history | live | `/` | this browser |
+| Desk examples (officer, VIN, plate, report, inspection id) | live | `/` | typed into All fields |
+| JSON view `?format=json` and copy JSON | live | `/` | current result rows |
+
+## Filters and sort
+
+A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page writes the same predicates into the URL (`f=1` plus dotted operators). City, ZIP, and country chips exist in comments in `useCarrierFilters.ts` and are not on the desk. Typing a city name in All fields still matches the `city` column. Typing a bare ZIP does not match the `zip` column.
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| Filter composer, 43 chips | live | `/` | `FILTER_CATALOG` in `useCarrierFilters.ts` |
+| Place: census state, several codes on one chip | live | `/` | `st` |
+| Fleet ranges: power units, trucks, buses, drivers, CDL, intrastate drivers, reported miles and mileage year | live | `/` | MCS-150 columns |
+| Operation A/B/C/blank; company type `carship` letters | live | `/` | census |
+| Authority letters, any active authority, five commodity checks | live | `/` | authority columns |
+| Insurance on file, BIPD required amount, insurance filing count | live | `/` | profile |
+| Hazmat, general freight, safety rating, registration A/P, MCS-150 outdated, OOS order date, census add date, MCS-150 date, organization text | live | `/` | census |
+| 24-month minima: inspections, driver inspections, vehicle inspections, crashes, violations | live | `/` | `safety.parquet`, joined only when a 24-month chip or safety sort is on |
+| Last inspection / last crash: within, older, none | live | `/` | `safety.parquet` |
+| Shared phone, email, address minima | live | `/` | contact counts on the profile |
+| Snapshot presets from `/stats` coverage counts (`?preset=`) | live | `/` | `useSnapshotPresets.ts` |
+| Board-step search from a tied `/stats` rank | live | `/` | `avg` / `gap` / `run` query |
+| Sort: relevance, name, USDOT, MC, fleet, drivers, CDL, add date, MCS-150, inspections, crashes, file points, last inspection | live | `/` | SQL over the whole match |
+| Filter-only browse with an empty search box | live | `/` | predicates without a text query |
+
+## Lists, bookmarks, export
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| Watchlist and named lists, star a USDOT onto a list | live | `/` | `localStorage` `omc_lists` |
+| Up to 100 lists, 10,000 USDOTs per list | live | `/` | `useCarrierLists.ts` |
+| Backup JSON / import JSON for lists | live | `/` | this browser |
+| Copy a list as a `?dots=` link, max 100 | live | `/` | URL |
+| List and cards | live | `/` | same search result |
+| Page size 50, load more | live | `/` | current query |
+| CSV export of loaded rows, or of the match up to 50,000 | live | `/` | current query |
+| Published hash lists (`#fill_changes`, size boards, shared contacts, …) | live | `/` | `usePublishedLists.ts` |
+| `/embed/[dot]` | live | embed URL | same opened record |
+
+## Carrier row and opened record
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| Filing: name, DBA, address, phone, email, officers | live | list row, opened record | `carriers_details.parquet` |
+| Authority letters and commodity checks | live | opened record, filing sheet | `carriers_details.parquet` |
+| Insurance filings and broker bonds | live | opened record | `insurance_filings.parquet`, `broker_bonds.parquet` |
+| Authority history, newest 40 | live | opened record | `authority_history.parquet` |
+| OOS badge from unrescinded order | live | list row, opened record | `oos_date` on the profile |
+| Safety rating, blank = Unrated | live | list row, opened record | census |
+| 24-month inspections, crashes, violations, OOS | live | list row | `safety.parquet` |
+| Compact inspection subline: violation count and OOS count | live | list row | `driver_viol_total` / `vehicle_viol_total`; OOS is inspection count |
+| Seven category-gap chips versus the pool | live | list row, opened record | `carrier_signals.parquet` / `category_pool.json`. The seven chips stay on one compact row. A Labels switch in the list header replaces the seven icons with short category names and keeps the count and gap visible. Expand sits in the middle of the list-row footer, with an arrow on its left. |
+| AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
+| Inspection pulse and last inspection / crash | live | list row, opened record | `inspections_history.parquet` |
+| Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
+| Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
+| Roadside units, VIN, make, trailers seen | live | opened record | `roadside_units.parquet`, `trailer_seen.parquet` |
+| Shared VIN on another USDOT | live | opened record | `vin_plate_index.parquet` |
+| Shipper text on inspections | live | opened record | `carrier_shippers.parquet` |
+| Shared phone, email, address | live | chips, lists | contact keys on the profile |
+| Filing DIFF marks and latest 10 filing steps | live | opened record | `changes.parquet`. The latest 10 print as a small list at the bottom of the Events region: field, old value, new value, and signed fleet-count delta. The observed date is in each line's tooltip. |
+| QCMobile compare with the visitor's own web key | live | opened record, Settings | live FMCSA, not the snapshot |
+| SMS groups modal and most-cited SMS section | experimental | opened record | `violations.parquet` (`8mt8-2mdr`) |
+
+## National pages
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| `/stats` census and roadside coverage boards | live | `/stats` | `snapshot_stats.json` |
+| `/stats` Charts | live | `/stats?tab=charts` | compiled stats, fuel, safety |
+| `/stats` Highway / weigh stations | live | `/stats` | inspection analytics |
+| `/stats` tractors, trailers, VIN decoder, and undecoded VINs | live | `/stats` | `truck_analytics.json`, `vin_decode.parquet`, `vin_undecoded.json`, roadside. Make, model, year, engine, and trailer body come from NHTSA vPIC. Phone layout uses make and model cards; the wide tables stay on a large screen. |
+| `/stats` Top 100 boards | live | `/stats` | compiled insights, `snapshot_stats.json`. One board modal for every Top 100 list, with Full Search in Main. |
+| `/stats` filing-change feed, opens on 24 hours | live | `/stats?tab=changes` under Recent | `changes.parquet` |
+| `/stats` company OOS orders and rescinds, 2 or 7 UTC days | live | `/stats?tab=oos` under Recent | `oos_recent.json` from `p2mt-9ige`. Inspection OOS rates stay on Charts. Generation `20261222T180846Z-9c457c6b4842` does not have this file. |
+| `/stats` company OOS rescind share and days to rescind | live | `/stats?tab=oos` under Recent | `oos_recent.json` `rescind_pace`. Horizons count only orders old enough to observe. |
+| `/violations` SMS code census | experimental | `/violations`, off the main menu; docket and Status still link | `violation_codes.json`, `violation_code_tops.json` |
+| `/status` sources, hashes, download | live | `/status` | `meta.json` |
+| `/settings` OPFS copies, QC key, desk defaults | live | `/settings` | this browser |
+| Footer diesel, pooled OOS, 2010 literals | live | footer | fuel JSON, `footer_stats.json` |
+| Load-budget sheet | live | footer | Resource Timing + `meta.json` sizes |
+
+## Desk pages
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| About | retired 2026-12-23 | `/about` redirects to `/faq` | — |
+| FAQ, search and groups: this site, the record | live | `/faq` | `commonFaq.ts` |
+| Practice, five checks | retired 2026-12-23 | `/practice` redirects to `/faq` | — |
+| License | live | `/license` | AGPL |
+| `/verify` email / DNS / QCMobile checks | retired 2026-12-23 | `/verify` redirects to `/settings` | visitor key stays on Settings |
+| `/sources` | live | redirects to `/status` | — |
+
+## Harvest and query, not a page
+
+| Feature | Status | Where | Artifact |
+|---|---|---|---|
+| Snapshot harvest and publication | live | VM timer | [OPERATIONS.md](OPERATIONS.md) |
+| Filing-change ledger, no age cap | live | harvest | `changes.parquet` |
+| Inspection and crash touch rows, 30 days, no old value | live | harvest | `changes.parquet` |
+| GET JSON query service | live | `scripts/query_api.py`, not the static site | published Parquet dir |
+
+## Lab
+
+| Feature | Status | Where |
+|---|---|---|
+| Score lab | lab | `/testscore` |
+| Chart lab | lab | `/teststats` |
+| Carrier row lab | lab | `/row-lab` |
+
+## Planned, not shipped
+
+| Feature | Status | Notes |
+|---|---|---|
+| MCMIS citation number and defect verification on the docket | planned | Published on `876r-jsdb`. Harvest currently drops both columns. `DEFECT_VERIFICATION_ID` is repair/OOS handling, not a court result. |
+| Inspections and Citations (`qbt8-7vic`) | planned | Public citation result: Not Guilty/Dismissed, conviction, different charge. Not in the harvest. |
+| Inspection content-change ledger with old and new citation set | planned | Current inspection rows in `changes.parquet` have no old value. A real diff needs our own harvest snapshots. ID republish is not a content change. |
+| `/stats` boards for published citation results | planned | Dismissed counts, companies, codes, states. Label as published citation-result rows, not a rating. |
+| Carrier-attested contacts and claimed profile | planned | [MONETIZATION-PLAN.md](MONETIZATION-PLAN.md), plan only. |
+
+## How to update this file
+
+1. New visitor-facing behavior: add a row, status `live` or `experimental`.
+2. Status change: edit that row. Do not leave a shipped feature only in CHANGELOG.
+3. Retired: keep the row, status `retired`, and the date.
+4. A planned row moves to live only after the harvest or the page actually serves it.

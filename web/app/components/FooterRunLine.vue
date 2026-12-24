@@ -41,13 +41,13 @@ const netTitle = computed(() => `Network bytes transferred for this page since i
   align-items: baseline;
   gap: 2px 12px;
   margin: 0;
-  color: #526777;
+  color: var(--omc-muted);
   font-size: 13.5px;
   line-height: 1.35;
 }
 
 .run-line b {
-  color: #172b3a;
+  color: var(--omc-ink);
   font-weight: 750;
   font-variant-numeric: tabular-nums;
   cursor: help;
@@ -61,7 +61,7 @@ const netTitle = computed(() => `Network bytes transferred for this page since i
   padding: 0;
   border: 0;
   background: transparent;
-  color: #172b3a;
+  color: var(--omc-ink);
   font: inherit;
   font-weight: 750;
   font-variant-numeric: tabular-nums;
@@ -72,7 +72,7 @@ const netTitle = computed(() => `Network bytes transferred for this page since i
 .run-line button.net:hover { color: #0f766e; }
 
 .up {
-  color: #008938;
+  color: var(--omc-accent);
   font-style: normal;
   font-weight: 800;
   cursor: help;

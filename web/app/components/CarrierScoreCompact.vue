@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import StatGlyph from '~/components/StatGlyph.vue'
 import SkeuoTrophy from '~/components/SkeuoTrophy.vue'
 import { SHORT_CAT, fitCh, useCarrierScore } from '~/composables/useCarrierScore'
+import { signedPoints } from '~/composables/useCarrierPresentation'
 import type { CarrierSearchResult, MeanFilePointPlace, SnapshotOosMarket } from '~/composables/useDuckDB'
 
 const props = withDefaults(defineProps<{
@@ -20,11 +21,6 @@ const { shipped, cats, fleetReceipts, driverReceipts, crashReceipt, violReceipt,
   () => props.carrier,
   () => props.market ?? null,
 )
-
-function signedPoints(n: number): string {
-  if (n === 0) return '0.0'
-  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
-}
 
 const topLabel = computed(() => {
   const place = props.top?.place
@@ -132,7 +128,7 @@ const topTitle = computed(() => {
   font-size: 8.5px;
   line-height: 0.95;
 }
-.vlabel.drv { background: #d7e6f6; color: #1a56c4; }
+.vlabel.drv { background: #d7e6f6; color: var(--omc-num-drivers); }
 .vlabel.fleet { background: #e4ebf0; color: #3d5564; }
 .cell {
   display: flex;
@@ -141,13 +137,13 @@ const topTitle = computed(() => {
   gap: 2px;
   min-width: 0;
   min-height: 22px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--omc-type-scale, 1));
   font-weight: 650;
   white-space: nowrap;
 }
 .cell b {
   flex: none;
-  font-size: clamp(9.5px, calc(((100cqi - 36px) / 3 - 18px) / 7.2 / 0.62), 13.5px);
+  font-size: calc(clamp(9.5px, calc(((100cqi - 36px) / 3 - 18px) / 7.2 / 0.62), 13.5px) * var(--omc-type-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .cell :deep(.stat-glyph) { width: 13px; height: 13px; flex: none; }
@@ -156,7 +152,7 @@ const topTitle = computed(() => {
 .cell :deep(.stat-glyph-crash),
 .cell :deep(.stat-glyph-insp) { width: 15px; height: 15px; }
 .cell :deep(.stat-glyph-trailer) { width: 16px; height: 16px; }
-.cell.faint { color: #3d5c73; background: #eef3f6; border-radius: 3px; padding: 0 2px; }
+.cell.faint { color: #3d5c73; background: var(--omc-bg); border-radius: 3px; padding: 0 2px; }
 .cell.band { background: #e7f0fa; border-radius: 3px; }
 .cell.insp {
   flex-direction: column;
@@ -185,19 +181,19 @@ const topTitle = computed(() => {
   line-height: 1;
   letter-spacing: -0.04em;
 }
-.cell.insp em.viol { color: #475569; }
-.cell.insp em.oos { color: #64748b; }
+.cell.insp em.viol { color: var(--omc-slate-600); }
+.cell.insp em.oos { color: var(--omc-slate-500); }
 .cell.insp em.oos.hit { color: #9f1239; }
 .cell.insp .insp-sub :deep(.stat-glyph) {
   width: 8px;
   height: 8px;
-  color: #64748b;
+  color: var(--omc-slate-500);
 }
 .cell.gap { border-radius: 3px; padding: 0 3px; }
 .cell.gap.clean { color: #14532d; background: #cfe6b8; }
 .cell.gap.marked { color: #9f1239; background: #f6e4e6; }
-.cell.gap.same { color: #334155; background: #e2e8f0; }
-.cell.gap.none { color: #64748b; }
+.cell.gap.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
+.cell.gap.none { color: var(--omc-slate-500); }
 .cell.seen {
   flex-direction: column;
   align-items: flex-end;
@@ -210,7 +206,7 @@ const topTitle = computed(() => {
   color: #3d5564;
 }
 .seen-top { display: flex; align-items: center; justify-content: flex-end; gap: 3px; max-width: 100%; }
-.cell.seen b { font-size: clamp(8.5px, calc(((100cqi - 38px) / 3 - 16px) / (var(--ch) + 1.6) / 0.58), 11.5px); font-weight: 750; letter-spacing: -0.03em; color: #3d5564; }
+.cell.seen b { font-size: calc(clamp(8.5px, calc(((100cqi - 38px) / 3 - 16px) / (var(--ch) + 1.6) / 0.58), 11.5px) * var(--omc-type-scale, 1)); font-weight: 750; letter-spacing: -0.03em; color: #3d5564; }
 .cell.seen :deep(.stat-glyph) { width: 13px; height: 13px; color: #5d7380; }
 .cell.seen :deep(.stat-glyph-vin) { width: 16px; height: 12px; }
 .cell.seen em { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-style: italic; font-size: 10.5px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
@@ -238,7 +234,7 @@ const topTitle = computed(() => {
   justify-content: center;
   padding: 2px 0;
   border-radius: 4px;
-  background: #eef3f6;
+  background: var(--omc-bg);
   overflow: hidden;
 }
 .rankchip small {
@@ -254,8 +250,8 @@ const topTitle = computed(() => {
 .rankchip b { font-size: 9px; font-weight: 750; }
 .rankchip.clean { background: #cfe6b8; color: #14532d; }
 .rankchip.marked { background: #f6e4e6; color: #9f1239; }
-.rankchip.same { background: #e2e8f0; color: #334155; }
-.rankchip.none { color: #94a3b8; }
+.rankchip.same { background: var(--omc-slate-200); color: var(--omc-slate-700); }
+.rankchip.none { color: var(--omc-slate-400); }
 .avg-top {
   appearance: none;
   border: 0;
@@ -270,6 +266,6 @@ const topTitle = computed(() => {
 @container score-compact (max-width: 180px) {
   .cell:not(.seen):not(.insp) > :deep(.stat-glyph),
   .cell.insp .insp-top :deep(.stat-glyph) { display: none; }
-  .cell b { font-size: clamp(9.5px, calc((100cqi - 36px) / 3 / 7.2 / 0.62), 13.5px); }
+  .cell b { font-size: calc(clamp(9.5px, calc((100cqi - 36px) / 3 / 7.2 / 0.62), 13.5px) * var(--omc-type-scale, 1)); }
 }
 </style>

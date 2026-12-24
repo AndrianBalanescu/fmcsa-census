@@ -79,10 +79,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
   width: min(960px, 100%);
   max-height: min(86vh, 820px);
   overflow: auto;
-  background: #fff;
+  background: var(--omc-surface);
   border-radius: 14px;
   padding: 12px 14px 8px;
-  color: #172b3a;
+  color: var(--omc-ink);
 }
 header {
   display: flex;
@@ -91,15 +91,15 @@ header {
   gap: 8px;
   position: sticky;
   top: 0;
-  background: #fff;
+  background: var(--omc-surface);
   padding-bottom: 8px;
   z-index: 1;
 }
 h3 { margin: 0; font-size: 16px; }
 header button {
   border: 1px solid #d6e2e6;
-  background: #fff;
-  color: #008938;
+  background: var(--omc-surface);
+  color: var(--omc-accent);
   border-radius: 999px;
   padding: 2px 8px;
   font-size: 11px;

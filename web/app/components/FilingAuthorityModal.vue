@@ -476,7 +476,7 @@ watch(() => props.carrier.dot, dot => { void loadSideFiles(dot) })
   justify-content: space-between;
   gap: 16px;
   padding: 14px 16px 12px;
-  background: #fff;
+  background: var(--omc-surface);
   border-bottom: 1px solid #e5eef2;
 }
 .filing-kicker {
@@ -505,7 +505,7 @@ watch(() => props.carrier.dot, dot => { void loadSideFiles(dot) })
 .filing-meta span { font-variant-numeric: tabular-nums; }
 .filing-close {
   border: 1px solid #d5e2e8;
-  background: #fff;
+  background: var(--omc-surface);
   color: #1c3342;
   border-radius: 9px;
   font-size: 12px;
@@ -526,7 +526,7 @@ watch(() => props.carrier.dot, dot => { void loadSideFiles(dot) })
 }
 .filing-pane, .filing-history {
   min-width: 0;
-  background: #fff;
+  background: var(--omc-surface);
   border: 1px solid #dce6ec;
   border-radius: 12px;
   overflow: hidden;

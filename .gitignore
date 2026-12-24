@@ -79,3 +79,4 @@ registry/evidence-1-*.json
 
 # person-case dossiers & counsel correspondence — local only, never published
 private/
+.DS_Store

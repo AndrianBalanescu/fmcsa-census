@@ -4,11 +4,8 @@ import { useRoute } from '#imports'
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import {
   Search,
-  ClipboardList,
   BarChart3,
   ShieldCheck,
-  Info,
-  ListChecks,
   Settings,
   CircleHelp,
   Github,
@@ -190,22 +187,10 @@ const navSections = computed<NavSection[]>(() => [
         description: 'FMCSA carrier records, authority, fleet and safety, queried in the browser'
       },
       {
-        label: 'Violations',
-        to: '/violations',
-        icon: ClipboardList,
-        description: 'Violation codes in the monthly SMS citation file'
-      },
-      {
         label: 'Analytics & Stats',
         to: '/stats',
         icon: BarChart3,
-        description: 'National & state leaderboards, inspection trends, violations'
-      },
-      {
-        label: 'Status & Sources',
-        to: '/status',
-        icon: ShieldCheck,
-        description: 'This snapshot: the ten federal files, the Parquet search reads, and the hashes'
+        description: 'National counts, charts, weigh stations, tractors, and Top 100 boards'
       },
       {
         label: 'Settings',
@@ -216,25 +201,19 @@ const navSections = computed<NavSection[]>(() => [
     ]
   },
   {
-    title: 'Documentation',
+    title: 'Snapshot',
     items: [
       {
-        label: 'About',
-        to: '/about',
-        icon: Info,
-        description: 'The dated FMCSA snapshot: filing, fleet, inspections, crashes, and the gaps versus the pool'
-      },
-      {
-        label: 'Practice',
-        to: '/practice',
-        icon: ListChecks,
-        description: 'Five checks before the rate confirmation goes out or the truck rolls.'
+        label: 'Status & Sources',
+        to: '/status',
+        icon: ShieldCheck,
+        description: 'This snapshot: the ten federal files, the Parquet search reads, and the hashes'
       },
       {
         label: 'FAQ',
         to: '/faq',
         icon: CircleHelp,
-        description: 'When a message, a call, or an accusation shows up, what to do next.'
+        description: 'How to read the snapshot: search, blank fields, Unrated, and the 24-month file.'
       },
       {
         label: 'GitHub Repository',

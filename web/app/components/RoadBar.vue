@@ -28,13 +28,10 @@ withDefaults(defineProps<{
 
       <nav v-if="showNav" class="tdot-road-nav" :aria-label="label">
         <NuxtLink to="/">Search</NuxtLink>
-        <NuxtLink to="/violations">Violations</NuxtLink>
         <NuxtLink to="/stats">Stats</NuxtLink>
         <NuxtLink to="/status">Status</NuxtLink>
         <NuxtLink to="/settings">Settings</NuxtLink>
         <span class="tdot-road-gap" aria-hidden="true" />
-        <NuxtLink to="/about">About</NuxtLink>
-        <NuxtLink to="/practice">Practice</NuxtLink>
         <NuxtLink to="/faq">FAQ</NuxtLink>
         <NuxtLink to="/license">License</NuxtLink>
         <a
@@ -47,7 +44,7 @@ withDefaults(defineProps<{
       <div class="tdot-road-meta">
         <span class="tdot-road-file">
           <SystemStatusWidget :stacked="stackCensus" />
-          <span class="tdot-road-legal">AGPL-3.0</span>
+          <!-- <span class="tdot-road-legal">AGPL-3.0</span> -->
         </span>
         <slot name="meters" />
       </div>

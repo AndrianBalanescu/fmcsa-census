@@ -1,6 +1,6 @@
 import { computed, watch, type MaybeRefOrGetter, toValue } from 'vue'
-import { formatFitCount } from '~/composables/useCarrierPresentation'
-import { categoryCells, categoryHits } from '~/composables/useCategoryGaps'
+import { exactCount, formatFitCount, signedPoints } from '~/composables/useCarrierPresentation'
+import { CATEGORY_GAPS, categoryCellMap, categoryHits } from '~/composables/useCategoryGaps'
 import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
 import type { CarrierSearchResult, SnapshotOosMarket } from '~/composables/useDuckDB'
 import { requestVinSeen, trailerSeenMark, vinSeenCount, vinSeenMark } from '~/composables/useVinSeen'
@@ -20,18 +20,10 @@ export interface ScoreRow {
   hue: 'fleet' | 'driver' | 'crash' | 'plain'
 }
 
-export const SHORT_CAT = ['Unsafe', 'Crash', 'Hours', 'Maint', 'Drugs', 'Hazmat', 'Fitness'] as const
+export const SHORT_CAT = CATEGORY_GAPS.map(item => item.short)
 
-function exact(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(Number(value))) return '—'
-  return Number(value).toLocaleString('en-US')
-}
-
-function signed(n: number | null): string {
-  if (n == null || !Number.isFinite(n)) return ''
-  if (n === 0) return '0.0'
-  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
-}
+export const exact = exactCount
+export const signed = signedPoints
 
 export function scoreTone(n: number | null): ScoreTone {
   if (n == null || !Number.isFinite(n)) return 'none'
@@ -39,6 +31,9 @@ export function scoreTone(n: number | null): ScoreTone {
   if (n < 0) return 'marked'
   return 'same'
 }
+
+/** Alias kept for the lab components that named the same function toneOf. */
+export const toneOf = scoreTone
 
 export function splitRate(rate: string): { num: string; unit: string } {
   const match = rate.match(/^(.*?)(%|\/100|\/insp)$/)
@@ -63,27 +58,27 @@ export function useCarrierScore(
 ) {
   watch(() => toValue(carrier).dot, dot => { if (dot) requestVinSeen(dot) }, { immediate: true })
 
-  function cellOf(n: number) {
-    const c = toValue(carrier)
-    return categoryCells(c, toValue(market)).find(cell => cell.n === n)
-  }
-
-  function stopShare(key: 'unsafe' | 'hos' | 'maint' | 'drugs' | 'hazmat' | 'fitness'): { count: string, rate: string, title: string } {
-    const stops = categoryHits.value.get(toValue(carrier).dot)
-    if (!stops) return { count: '…', rate: '', title: 'Roadside stop counts are still loading.' }
-    if (stops.stops < 1) return { count: '0', rate: '', title: 'No roadside stops in this file, so this category has no share.' }
-    const hits = stops[key]
-    const rate = `${((100 * hits) / stops.stops).toFixed(1)}%`
-    return {
-      count: exact(hits),
-      rate,
-      title: `${exact(hits)} of ${exact(stops.stops)} roadside stops had this violation. The printed share is the recorded share.`,
-    }
-  }
-
-  const groups = computed(() => {
+  // One evaluation per signal change. The groups, the shipped block, and the
+  // rank cells all read the same category lookup and the same file points.
+  const model = computed(() => {
     const c = toValue(carrier)
     const pool = toValue(market)
+    const cells = categoryCellMap(c, pool)
+    const cellOf = (n: number) => cells.byN.get(n)
+
+    function stopShare(key: 'unsafe' | 'hos' | 'maint' | 'drugs' | 'hazmat' | 'fitness'): { count: string, rate: string, title: string } {
+      const stops = categoryHits.value.get(c.dot)
+      if (!stops) return { count: '…', rate: '', title: 'Roadside stop counts are still loading.' }
+      if (stops.stops < 1) return { count: '0', rate: '', title: 'No roadside stops in this file, so this category has no share.' }
+      const hits = stops[key]
+      const rate = `${((100 * hits) / stops.stops).toFixed(1)}%`
+      return {
+        count: exact(hits),
+        rate,
+        title: `${exact(hits)} of ${exact(stops.stops)} roadside stops had this violation. The printed share is the recorded share.`,
+      }
+    }
+
     const vin = vinSeenMark(c.dot, c.power_units)
     const vinCount = vinSeenCount(c.dot)
     const trailer = trailerSeenMark(c.dot)
@@ -198,28 +193,10 @@ export function useCarrierScore(
       },
     ]
 
-    return { fleet, driver, rest }
-  })
+    const groups = { fleet, driver, rest }
 
-  const cats = computed(() => categoryCells(toValue(carrier), toValue(market)))
-  const fleetReceipts = computed(() => groups.value.fleet.filter(row => row.id === 'fleet' || row.id === 'seen' || row.id === 'vinsp'))
-  const driverReceipts = computed(() => groups.value.driver.filter(row => row.id === 'drivers' || row.id === 'cdl' || row.id === 'dinsp'))
-  const crashReceipt = computed(() => groups.value.fleet.find(row => row.id === 'crash')!)
-  const trailerReceipt = computed(() => groups.value.fleet.find(row => row.id === 'trl')!)
-  const violReceipt = computed(() => groups.value.rest.find(row => row.id === 'viol')!)
-  const avgReceipt = computed(() => groups.value.rest.find(row => row.id === 'avg')!)
-
-  const shipped = computed(() => {
-    const c = toValue(carrier)
-    const pool = toValue(market)
-    const vin = vinSeenMark(c.dot, c.power_units)
-    const seenN = vinSeenCount(c.dot)
-    const trailer = trailerSeenMark(c.dot)
-    const vehicleGap = filePoints(c.vehicle_insp, c.vehicle_oos, c.vehicle_oos_rate, pool?.vehicleRate)
-    const driverGap = filePoints(c.driver_insp, c.driver_oos, c.driver_oos_rate, pool?.driverRate)
-    const avg = meanFilePoints(vehicleGap, driverGap)
-    return {
-      seenText: seenN == null ? (vin?.text || '…') : formatFitCount(seenN),
+    const shipped = {
+      seenText: vinCount == null ? (vin?.text || '…') : formatFitCount(vinCount),
       seenTone: vin?.tone || '',
       seenPct: vin?.pct || (vin ? '—' : '…'),
       seenTitle: vin?.title || 'Seen VINs divided by filed power units. Still loading, or the VIN read failed. Not an out-of-service rate.',
@@ -251,17 +228,28 @@ export function useCarrierScore(
       drvTone: scoreTone(driverGap),
       avgTone: scoreTone(avg),
     }
+
+    const receipts = {
+      fleet: fleet.filter(row => row.id === 'fleet' || row.id === 'seen' || row.id === 'vinsp'),
+      driver: driver.filter(row => row.id === 'drivers' || row.id === 'cdl' || row.id === 'dinsp'),
+      crash: fleet.find(row => row.id === 'crash')!,
+      trailer: fleet.find(row => row.id === 'trl')!,
+      viol: rest.find(row => row.id === 'viol')!,
+      avg: rest.find(row => row.id === 'avg')!,
+    }
+
+    return { groups, cats: cells.list, shipped, receipts }
   })
 
   return {
-    groups,
-    cats,
-    fleetReceipts,
-    driverReceipts,
-    crashReceipt,
-    trailerReceipt,
-    violReceipt,
-    avgReceipt,
-    shipped,
+    groups: computed(() => model.value.groups),
+    cats: computed(() => model.value.cats),
+    fleetReceipts: computed(() => model.value.receipts.fleet),
+    driverReceipts: computed(() => model.value.receipts.driver),
+    crashReceipt: computed(() => model.value.receipts.crash),
+    trailerReceipt: computed(() => model.value.receipts.trailer),
+    violReceipt: computed(() => model.value.receipts.viol),
+    avgReceipt: computed(() => model.value.receipts.avg),
+    shipped: computed(() => model.value.shipped),
   }
 }

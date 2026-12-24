@@ -214,7 +214,7 @@ const nameTitle = computed(() => {
 
 .carrier-name {
   font-weight: 750;
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font-size: 13.5px;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -253,7 +253,7 @@ const nameTitle = computed(() => {
 
 .carrier-dba {
   font-size: 11px;
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-style: italic;
   line-height: 1.2;
   overflow: hidden;
@@ -282,7 +282,7 @@ const nameTitle = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #475569;
+  color: var(--omc-slate-600);
   min-width: 0;
   flex-shrink: 1;
 }
@@ -293,11 +293,11 @@ const nameTitle = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
-  color: #475569;
+  color: var(--omc-slate-600);
 }
 
 .carrier-zip {
-  color: #94a3b8;
+  color: var(--omc-slate-400);
   font-size: 10.5px;
 }
 

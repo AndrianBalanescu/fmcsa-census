@@ -29,7 +29,7 @@ python ingest/pipeline.py
 
 `python ingest/pipeline.py` writes the Parquet and JSON files. Publication is [docs/OPERATIONS.md](docs/OPERATIONS.md). `scripts/fuel_price.py` writes the EIA diesel snapshot. `scripts/footer_stats.py` writes the footer counts. Both expect artifacts already under `web/public/data/`.
 
-Field rules: [docs/DATA-SEMANTICS.md](docs/DATA-SEMANTICS.md). Source IDs and outputs: [docs/DATASETS.md](docs/DATASETS.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Features: [docs/FEATURES.md](docs/FEATURES.md). Field rules: [docs/DATA-SEMANTICS.md](docs/DATA-SEMANTICS.md). Source IDs and outputs: [docs/DATASETS.md](docs/DATASETS.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import DriverFitnessMark from '~/components/DriverFitnessMark.vue'
 import DrugsMark from '~/components/DrugsMark.vue'
 import HazmatGapMark from '~/components/HazmatGapMark.vue'
@@ -10,19 +10,15 @@ import CarrierScoreBoard from '~/components/CarrierScoreBoard.vue'
 import CarrierScoreCompact from '~/components/CarrierScoreCompact.vue'
 import UnsafeDrivingMark from '~/components/UnsafeDrivingMark.vue'
 import VehicleMaintenanceMark from '~/components/VehicleMaintenanceMark.vue'
-import { carrierHeadline, formatFitCount } from '~/composables/useCarrierPresentation'
-import { categoryCells, categoryHits } from '~/composables/useCategoryGaps'
-import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
+import { carrierHeadline } from '~/composables/useCarrierPresentation'
+import { splitRate, useCarrierScore } from '~/composables/useCarrierScore'
 import type { CarrierSearchResult, SnapshotOosMarket } from '~/composables/useDuckDB'
-import { requestVinSeen, trailerSeenMark, vinSeenCount, vinSeenMark } from '~/composables/useVinSeen'
 
 const props = defineProps<{
   carrier: CarrierSearchResult
   market: SnapshotOosMarket | null
   width: number
 }>()
-
-watch(() => props.carrier.dot, dot => { if (dot) requestVinSeen(dot) }, { immediate: true })
 
 type Tone = 'clean' | 'marked' | 'same' | 'none'
 type Glyph = 'truck' | 'trailer' | 'driver' | 'cdl' | 'insp' | 'crash' | 'viol'
@@ -39,222 +35,17 @@ interface RankRow {
   hue: 'fleet' | 'driver' | 'crash' | 'plain'
 }
 
-function exact(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(Number(value))) return '—'
-  return Number(value).toLocaleString('en-US')
-}
-
-function signed(n: number | null): string {
-  if (n == null || !Number.isFinite(n)) return ''
-  if (n === 0) return '0.0'
-  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`
-}
-
-function fitCh(text: string): Record<string, string> {
-  return { '--ch': String(Math.max(1, text.length)) }
-}
-
-function toneOf(n: number | null): Tone {
-  if (n == null || !Number.isFinite(n)) return 'none'
-  if (n > 0) return 'clean'
-  if (n < 0) return 'marked'
-  return 'same'
-}
-
-function splitRate(rate: string): { num: string; unit: string } {
-  const match = rate.match(/^(.*?)(%|\/100|\/insp)$/)
-  if (!match) return { num: rate, unit: '' }
-  return { num: match[1] || '', unit: match[2] || '' }
-}
-
-function cellOf(n: number) {
-  return categoryCells(props.carrier, props.market).find(cell => cell.n === n)
-}
-
-function stopShare(key: 'unsafe' | 'hos' | 'maint' | 'drugs' | 'hazmat' | 'fitness'): { count: string, rate: string, title: string } {
-  const stops = categoryHits.value.get(props.carrier.dot)
-  if (!stops) return { count: '…', rate: '', title: 'Roadside stop counts are still loading.' }
-  if (stops.stops < 1) return { count: '0', rate: '', title: 'No roadside stops in this file, so this category has no share.' }
-  const hits = stops[key]
-  const rate = `${((100 * hits) / stops.stops).toFixed(1)}%`
-  return {
-    count: exact(hits),
-    rate,
-    title: `${exact(hits)} of ${exact(stops.stops)} roadside stops had this violation. The printed share is the recorded share.`,
-  }
-}
-
-const groups = computed(() => {
-  const c = props.carrier
-  const market = props.market
-  const vin = vinSeenMark(c.dot, c.power_units)
-  const vinCount = vinSeenCount(c.dot)
-  const trailer = trailerSeenMark(c.dot)
-  const vehicleGap = filePoints(c.vehicle_insp, c.vehicle_oos, c.vehicle_oos_rate, market?.vehicleRate)
-  const driverGap = filePoints(c.driver_insp, c.driver_oos, c.driver_oos_rate, market?.driverRate)
-  const avg = meanFilePoints(vehicleGap, driverGap)
-  const vehN = c.vehicle_insp ?? 0
-  const drvN = c.driver_insp ?? 0
-  const inspN = c.insp_total ?? 0
-  const crash = cellOf(2)
-  const crashGap = !crash || crash.text === '—' ? null : Number(crash.text.replace('−', '-').replace('+', ''))
-  const maint = stopShare('maint')
-  const hazmat = stopShare('hazmat')
-  const unsafe = stopShare('unsafe')
-  const hos = stopShare('hos')
-  const drugs = stopShare('drugs')
-  const fitness = stopShare('fitness')
-  const rank = (n: number, id: string, glyph: Glyph, name: string, hue: RankRow['hue'], sample: { count: string, rate: string, title: string }): RankRow => {
-    const cell = cellOf(n)
-    return {
-      id, glyph, name, hue,
-      count: sample.count,
-      rate: sample.rate,
-      gap: cell?.text || '—',
-      title: `${sample.title} ${cell?.title || ''}`.trim(),
-      tone: cell?.tone || 'none',
-    }
-  }
-
-  const fleet: RankRow[] = [
-    {
-      id: 'fleet', glyph: 'truck', name: 'Fleet', hue: 'fleet',
-      count: exact(c.power_units),
-      rate: '',
-      gap: '',
-      title: `Power units on the MCS-150 filing, including tractors, straight trucks, and buses. ${exact(c.power_units)}.`,
-      tone: 'none',
-    },
-    {
-      id: 'seen', glyph: 'truck', name: 'Insp. VINs', hue: 'fleet',
-      count: vinCount == null ? '…' : (vin?.text || exact(vinCount)),
-      rate: vinCount == null ? '…' : (vin?.pct || '—'),
-      gap: '',
-      title: vin?.title || 'Distinct VINs seen on inspections, divided by filed power units. Still loading, or the VIN read failed. Not an out-of-service rate.',
-      tone: 'none',
-    },
-    {
-      id: 'vinsp', glyph: 'insp', name: 'Vehicle insp', hue: 'fleet',
-      count: exact(c.vehicle_insp),
-      rate: vehN > 0 && c.vehicle_oos_rate != null ? `${c.vehicle_oos_rate.toFixed(1)}%` : '',
-      gap: signed(vehicleGap),
-      title: vehN < 1 ? 'No vehicle inspections in this 24-month file.' : `Vehicle out-of-service share on ${exact(vehN)} vehicle inspections. A plus is cleaner than the pool.`,
-      tone: toneOf(vehicleGap),
-    },
-    rank(4, 'maint', 'truck', 'Maint', 'fleet', maint),
-    rank(6, 'hazmat', 'truck', 'Hazmat', 'fleet', hazmat),
-    {
-      id: 'crash', glyph: 'crash', name: 'Crash', hue: 'crash',
-      count: exact(c.crash_total),
-      rate: inspN > 0 ? `${((100 * (c.crash_total ?? 0)) / inspN).toFixed(1)}/100` : '',
-      gap: signed(crashGap),
-      title: crash?.title || 'Crash gap uses every inspection in the 24-month file.',
-      tone: toneOf(crashGap),
-    },
-    {
-      id: 'trl', glyph: 'trailer', name: 'Trailers', hue: 'plain',
-      count: trailer ? trailer.text : '—',
-      rate: '',
-      gap: '',
-      title: trailer?.title || 'Trailer VINs seen. There is no filed trailer count.',
-      tone: 'none',
-    },
-  ]
-
-  const driver: RankRow[] = [
-    {
-      id: 'drivers', glyph: 'driver', name: 'Drivers', hue: 'driver',
-      count: exact(c.drivers), rate: '', gap: '',
-      title: `Total drivers on the MCS-150 filing. ${exact(c.drivers)}.`,
-      tone: 'none',
-    },
-    {
-      id: 'cdl', glyph: 'cdl', name: 'CDL', hue: 'driver',
-      count: exact(c.total_cdl), rate: '', gap: '',
-      title: `CDL holders on the MCS-150 filing. ${exact(c.total_cdl)}.`,
-      tone: 'none',
-    },
-    {
-      id: 'dinsp', glyph: 'insp', name: 'Driver insp', hue: 'driver',
-      count: exact(c.driver_insp),
-      rate: drvN > 0 && c.driver_oos_rate != null ? `${c.driver_oos_rate.toFixed(1)}%` : '',
-      gap: signed(driverGap),
-      title: drvN < 1 ? 'No driver inspections in this 24-month file.' : `Driver out-of-service share on ${exact(drvN)} driver inspections. A plus is cleaner than the pool.`,
-      tone: toneOf(driverGap),
-    },
-    rank(1, 'unsafe', 'driver', 'Unsafe', 'driver', unsafe),
-    rank(3, 'hos', 'driver', 'Hours', 'driver', hos),
-    rank(5, 'drugs', 'driver', 'Drugs', 'driver', drugs),
-    rank(7, 'fitness', 'driver', 'Fitness', 'driver', fitness),
-  ]
-
-  const rest: RankRow[] = [
-    {
-      id: 'viol', glyph: 'viol', name: 'Viol', hue: 'plain',
-      count: exact(c.viol_total),
-      rate: inspN > 0 ? `${((c.viol_total ?? 0) / inspN).toFixed(1)}/insp` : '',
-      gap: '',
-      title: 'Citation counts on inspections. One inspection can carry several, so this can be above 1. It is not a percent.',
-      tone: 'none',
-    },
-    {
-      id: 'avg', glyph: 'insp', name: 'AVG', hue: 'plain',
-      count: '',
-      rate: '',
-      gap: signed(avg) || '—',
-      title: avg == null ? 'AVG stays blank until both inspection rows have a comparison.' : `AVG ${signed(avg)}. The mean of the vehicle gap and the driver gap only.`,
-      tone: toneOf(avg),
-    },
-  ]
-
-  return { fleet, driver, rest }
-})
-
 const headline = computed(() => carrierHeadline(props.carrier.name, props.carrier.dba))
 const frameStyle = computed(() => ({ '--w': `${props.width}px` }))
 const fleetGaps = computed(() => groups.value.fleet.filter(row => row.gap))
 const driverGaps = computed(() => groups.value.driver.filter(row => row.gap))
 const shortCat = ['Unsafe', 'Crash', 'Hours', 'Maint', 'Drugs', 'Hazmat', 'Fitness']
-const cats = computed(() => categoryCells(props.carrier, props.market))
+const { groups, cats, shipped, fleetReceipts, driverReceipts, crashReceipt, trailerReceipt, violReceipt, avgReceipt } = useCarrierScore(
+  () => props.carrier,
+  () => props.market,
+)
 const fleetCats = computed(() => [4, 6, 2].map(n => cats.value.find(cell => cell.n === n)!))
 const driverCats = computed(() => [1, 3, 5, 7].map(n => cats.value.find(cell => cell.n === n)!))
-const fleetReceipts = computed(() => groups.value.fleet.filter(row => row.id === 'fleet' || row.id === 'seen' || row.id === 'vinsp'))
-const driverReceipts = computed(() => groups.value.driver.filter(row => row.id === 'drivers' || row.id === 'cdl' || row.id === 'dinsp'))
-const crashReceipt = computed(() => groups.value.fleet.find(row => row.id === 'crash')!)
-const trailerReceipt = computed(() => groups.value.fleet.find(row => row.id === 'trl')!)
-const violReceipt = computed(() => groups.value.rest.find(row => row.id === 'viol')!)
-const avgReceipt = computed(() => groups.value.rest.find(row => row.id === 'avg')!)
-
-const shipped = computed(() => {
-  const c = props.carrier
-  const market = props.market
-  const vin = vinSeenMark(c.dot, c.power_units)
-  const seenN = vinSeenCount(c.dot)
-  const trailer = trailerSeenMark(c.dot)
-  const vehicleGap = filePoints(c.vehicle_insp, c.vehicle_oos, c.vehicle_oos_rate, market?.vehicleRate)
-  const driverGap = filePoints(c.driver_insp, c.driver_oos, c.driver_oos_rate, market?.driverRate)
-  const avg = meanFilePoints(vehicleGap, driverGap)
-  return {
-    seenText: seenN == null ? (vin?.text || '…') : formatFitCount(seenN),
-    seenTone: vin?.tone || '',
-    seenPct: vin?.pct || (vin ? '—' : '…'),
-    seenTitle: vin?.title || 'Seen VINs divided by filed power units. Still loading, or the VIN read failed. Not an out-of-service rate.',
-    fleet: formatFitCount(c.power_units),
-    vinsp: formatFitCount(c.vehicle_insp),
-    drivers: formatFitCount(c.drivers),
-    dinsp: formatFitCount(c.driver_insp),
-    cdl: formatFitCount(c.total_cdl),
-    crash: formatFitCount(c.crash_total),
-    viol: formatFitCount(c.viol_total),
-    trailers: trailer ? formatFitCount(Number(trailer.text.replace(/,/g, ''))) : '—',
-    vehGap: signed(vehicleGap) || '—',
-    drvGap: signed(driverGap) || '—',
-    avg: signed(avg) || '—',
-    vehTone: toneOf(vehicleGap),
-    drvTone: toneOf(driverGap),
-    avgTone: toneOf(avg),
-  }
-})
 </script>
 
 <template>
@@ -674,7 +465,7 @@ const shipped = computed(() => {
   padding: 6px;
   border: 1px solid var(--omc-line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--omc-surface);
   container-type: inline-size;
   container-name: ranks;
   font-variant-numeric: tabular-nums;
@@ -699,13 +490,13 @@ h4:first-child { margin-top: 0; }
 .live24 .cell { display: flex; justify-content: flex-end; align-items: center; gap: 2px; min-width: 0; min-height: 16px; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .live24 .cell b { font-size: clamp(8px, calc((100cqi - 16px) / 3 / 7.2 / 0.62), 12px); font-variant-numeric: tabular-nums; }
 .live24 .cell .stat-glyph { width: 10px; height: 10px; }
-.live24 .cell.faint { font-size: 12px; color: #3d5c73; background: #eef3f6; border-radius: 3px; padding: 0 3px; }
+.live24 .cell.faint { font-size: 12px; color: #3d5c73; background: var(--omc-bg); border-radius: 3px; padding: 0 3px; }
 .live24 .cell.band { background: #e7f0fa; border-radius: 3px; }
 .live24 .cell.gap { border-radius: 3px; padding: 0 3px; }
 .live24 .cell.gap.clean { color: #14532d; background: #cfe6b8; }
 .live24 .cell.gap.marked { color: #9f1239; background: #f6e4e6; }
-.live24 .cell.gap.same { color: #334155; background: #e2e8f0; }
-.live24 .cell.gap.none { color: #64748b; }
+.live24 .cell.gap.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
+.live24 .cell.gap.none { color: var(--omc-slate-500); }
 .live24 .rankline, .live24 .ranksplit { grid-column: 1 / -1; }
 .live24 .rankline { display: flex; gap: 2px; margin-top: 2px; }
 .live24 .rankline .rankchip { flex: 1 1 0; min-width: 0; padding: 2px 0; }
@@ -743,21 +534,21 @@ h4:first-child { margin-top: 0; }
 .wrap { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(3.8em, max-content) minmax(3.6em, max-content) minmax(2.8em, max-content); column-gap: 6px; row-gap: 2px; align-items: baseline; }
 .wrap .colhead, .wrap .line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
 .wrap h4 { grid-column: 1 / -1; }
-.colhead { font-size: 9px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
+.colhead { font-size: 9px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
 .colhead span:nth-child(3), .colhead span:nth-child(5) { text-align: right; }
 .colhead span:nth-child(4) { text-align: right; color: #0b6f84; }
-.line { padding: 3px 0; border-top: 1px solid #eef3f6; }
-.nm { font-size: 11px; font-weight: 650; color: #64748b; min-width: 0; }
+.line { padding: 3px 0; border-top: 1px solid var(--omc-bg); }
+.nm { font-size: 11px; font-weight: 650; color: var(--omc-slate-500); min-width: 0; }
 .count, .named .num { font-size: 13px; font-weight: 750; text-align: right; white-space: nowrap; }
 .rate { display: inline-flex; justify-content: flex-end; align-items: baseline; gap: 1px; min-width: 3.4em; padding-left: 6px; border-left: 1px solid #d5e0e6; color: #0b6f84; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .rate b { font: inherit; font-weight: 650; color: inherit; }
 .rate small { font-size: 9px; font-weight: 750; color: #3d8ea0; letter-spacing: 0.02em; }
-.rate.blank { color: #cbd5e1; border-left-color: #eef3f6; }
+.rate.blank { color: var(--omc-slate-300); border-left-color: var(--omc-bg); }
 .chip { display: inline-flex; justify-content: flex-end; min-height: 16px; padding: 0 4px; border-radius: 3px; font-size: 12px; font-weight: 750; }
 .chip.clean, .step.clean { color: #14532d; background: #cfe6b8; }
 .chip.marked, .step.marked { color: #9f1239; background: #f6e4e6; }
-.chip.same, .step.same { color: #334155; background: #e2e8f0; }
-.chip.none, .step.none { color: #94a3b8; background: transparent; }
+.chip.same, .step.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
+.chip.none, .step.none { color: var(--omc-slate-400); background: transparent; }
 .hue-driver { color: var(--omc-num-drivers); }
 .hue-crash { color: var(--omc-num-crash); }
 .hue-fleet, .hue-plain { color: var(--omc-num); }
@@ -767,7 +558,7 @@ h4:first-child { margin-top: 0; }
 .named { display: grid; grid-template-columns: minmax(0, 1fr) minmax(3.8em, max-content) minmax(3.8em, max-content) minmax(2.8em, max-content); column-gap: 0; row-gap: 2px; align-items: baseline; }
 .named .head, .nrow { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
 .named h4 { grid-column: 1 / -1; }
-.named .head { font-size: 9px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
+.named .head { font-size: 9px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
 .named .head span:nth-child(3) { color: #0b6f84; }
 .named .nm { display: flex; align-items: center; gap: 3px; margin: 0; min-width: 0; }
 .named .num, .named .rate, .named .chip, .named .head span:nth-child(n+2) { justify-content: flex-end; text-align: right; white-space: nowrap; }
@@ -777,26 +568,26 @@ h4:first-child { margin-top: 0; }
 .named .chip, .named .head span:nth-child(4) { margin-left: 6px; }
 .named i { display: none; font-style: normal; }
 .nrow { min-height: 18px; padding: 2px 0; }
-.who { flex: 1 1 100%; margin: 0; font-size: 11px; color: #64748b; }
+.who { flex: 1 1 100%; margin: 0; font-size: 11px; color: var(--omc-slate-500); }
 .frame.try { width: min(100%, max(var(--w), 320px)); }
 .frame.shipped-try { width: min(100%, max(var(--w), 420px)); }
 .beside { display: flex; gap: 8px; align-items: stretch; }
 .avgchip { display: inline-flex; align-items: center; justify-content: center; gap: 3px; margin: 0; min-width: 58px; padding: 4px 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
 .avgchip.clean { color: #14532d; background: #cfe6b8; }
 .avgchip.marked { color: #9f1239; background: #f6e4e6; }
-.avgchip.same { color: #334155; background: #e2e8f0; }
-.avgchip.none { color: #94a3b8; background: #f4f7f8; }
+.avgchip.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
+.avgchip.none { color: var(--omc-slate-400); background: #f4f7f8; }
 .rankstrip { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 3px; align-content: center; min-width: 0; }
 .rankstrip.onerow { flex-wrap: nowrap; }
-.rankchip { flex: 1 1 0; min-width: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 3px 2px; border-radius: 4px; background: #eef3f6; }
+.rankchip { flex: 1 1 0; min-width: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 3px 2px; border-radius: 4px; background: var(--omc-bg); }
 .onerow .rankchip { min-width: 0; padding: 3px 1px; }
 .onerow .rankchip small { font-size: 7px; }
 .rankchip small { font-size: 8px; font-weight: 700; line-height: 1.1; }
 .rankchip b { font-size: 11px; font-weight: 750; }
 .rankchip.clean { background: #cfe6b8; color: #14532d; }
 .rankchip.marked { background: #f6e4e6; color: #9f1239; }
-.rankchip.same { background: #e2e8f0; color: #334155; }
-.rankchip.none { color: #94a3b8; }
+.rankchip.same { background: var(--omc-slate-200); color: var(--omc-slate-700); }
+.rankchip.none { color: var(--omc-slate-400); }
 .rankchip.ghost { background: transparent; }
 .tworow .rankchip { flex: 1 1 22%; }
 .twocol { display: grid; grid-template-columns: 1fr 1fr; }
@@ -831,8 +622,8 @@ h4:first-child { margin-top: 0; }
 @container ranks (max-width: 180px) {
   .wrap, .named { display: block; }
   .colhead, .named .head { display: none; }
-  .wrap .line, .nrow { display: flex; flex-wrap: wrap; grid-column: auto; gap: 1px 8px; border-top: 1px solid #eef3f6; padding: 3px 0; }
-  .named i { display: block; font-size: 9px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: #7b909b; }
+  .wrap .line, .nrow { display: flex; flex-wrap: wrap; grid-column: auto; gap: 1px 8px; border-top: 1px solid var(--omc-bg); padding: 3px 0; }
+  .named i { display: block; font-size: 9px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
   .named .num, .named .rate, .named .chip, .wrap .count, .wrap .rate, .wrap .chip { display: flex; flex-direction: column; align-items: flex-end; }
   .named .num, .named .rate, .rate { border: 0; padding-left: 0; padding-right: 0; }
 }

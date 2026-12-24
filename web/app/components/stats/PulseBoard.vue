@@ -114,13 +114,13 @@ watch([packedGroups, colCount, () => props.rows], () => {
             :to="snapshotPresetHref(row.preset)"
             :title="hitTitle(row)"
           >
-            <strong>{{ row.value }}</strong>
             <span>{{ row.label }}</span>
+            <strong>{{ row.value }}</strong>
             <Search class="pulse-go" :size="11" aria-hidden="true" />
           </NuxtLink>
           <div v-else class="pulse-kpi" :title="hitTitle(row)">
-            <strong>{{ row.value }}</strong>
             <span>{{ row.label }}</span>
+            <strong>{{ row.value }}</strong>
           </div>
         </template>
       </div>
@@ -137,14 +137,14 @@ watch([packedGroups, colCount, () => props.rows], () => {
                   :to="snapshotPresetHref(row.preset)"
                   :title="hitTitle(row)"
                 >
-                  <span class="pulse-n">{{ row.value }}</span>
                   <span class="pulse-l">{{ row.label }}</span>
+                  <span class="pulse-n">{{ row.value }}</span>
                   <span class="pulse-s">{{ row.share || '' }}</span>
                   <Search class="pulse-go" :size="11" aria-hidden="true" />
                 </NuxtLink>
                 <span v-else class="pulse-hit is-static" :title="hitTitle(row)">
-                  <span class="pulse-n">{{ row.value }}</span>
                   <span class="pulse-l">{{ row.label }}</span>
+                  <span class="pulse-n">{{ row.value }}</span>
                   <span class="pulse-s">{{ row.share || '' }}</span>
                 </span>
               </li>
@@ -161,8 +161,8 @@ watch([packedGroups, colCount, () => props.rows], () => {
 <style scoped>
 .pulse-board {
   margin: 8px 0 6px;
-  background: #fff;
-  border: 1px solid #dce5eb;
+  background: var(--omc-surface);
+  border: 1px solid var(--omc-line);
   border-radius: 10px;
   padding: 6px 8px 5px;
   box-shadow: 0 2px 8px #17313b05;
@@ -188,7 +188,7 @@ watch([packedGroups, colCount, () => props.rows], () => {
 }
 .pulse-board-status {
   margin: 0 0 4px;
-  color: #526777;
+  color: var(--omc-muted);
   font-size: 12px;
 }
 .pulse-board-status--error { color: #8a3040; }
@@ -201,10 +201,10 @@ watch([packedGroups, colCount, () => props.rows], () => {
 .pulse-kpi {
   position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 0;
-  min-width: 108px;
-  padding: 3px 18px 3px 7px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 16px 2px 6px;
   border: 1px solid #e4eef1;
   border-radius: 6px;
   background: #f7fafb;
@@ -212,13 +212,13 @@ watch([packedGroups, colCount, () => props.rows], () => {
   text-decoration: none;
 }
 .pulse-kpi strong {
-  font: 700 12px/1.15 ui-monospace, monospace;
+  font: 600 11px/1.2 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
   color: #173b44;
 }
 .pulse-kpi span {
-  color: #526777;
-  font-size: 10px;
+  color: #314854;
+  font-size: 11px;
   line-height: 1.2;
 }
 .pulse-kpi.is-link { cursor: pointer; }
@@ -261,7 +261,7 @@ watch([packedGroups, colCount, () => props.rows], () => {
 .pulse-hit {
   position: relative;
   display: grid;
-  grid-template-columns: 6.1em minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: baseline;
   column-gap: 4px;
   min-width: 0;
@@ -281,21 +281,21 @@ a.pulse-hit:focus-visible .pulse-l { color: #06685e; }
 .pulse-n {
   white-space: nowrap;
   text-align: right;
-  font: 650 11px/1.2 ui-monospace, monospace;
+  font: 550 11px/1.2 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
-  color: #173b44;
+  color: #3d5562;
 }
 .pulse-l {
-  color: #314854;
-  font-size: 10px;
-  line-height: 1.2;
+  color: #243844;
+  font-size: 11px;
+  line-height: 1.25;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .pulse-s {
   white-space: nowrap;
   color: #617680;
-  font: 650 10px/1.2 ui-monospace, monospace;
+  font: 500 10px/1.2 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .pulse-s:empty { display: none; }
@@ -313,8 +313,9 @@ a.pulse-hit:focus-visible .pulse-l { color: #06685e; }
 }
 .pulse-kpi .pulse-go {
   position: absolute;
-  top: 4px;
+  top: 50%;
   right: 4px;
+  transform: translateY(-50%);
 }
 a.pulse-hit:hover .pulse-go,
 a.pulse-hit:focus .pulse-go,
@@ -327,5 +328,12 @@ a.pulse-hit:focus-visible .pulse-go,
   color: #617680;
   font-size: 10px;
   line-height: 1.35;
+}
+@media (max-width: 480px) {
+  .pulse-kpis {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pulse-kpi { padding-right: 14px; }
 }
 </style>

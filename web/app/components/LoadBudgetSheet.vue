@@ -113,7 +113,7 @@ function startedLabel(ms: number | null): string {
   max-height: min(88dvh, 900px);
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--omc-surface);
   border-radius: 14px 14px 8px 8px;
   box-shadow: 0 18px 48px #0b1c2433;
   overflow: hidden;
@@ -128,7 +128,7 @@ header {
 }
 header p {
   margin: 0;
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -136,7 +136,7 @@ header p {
 }
 header h2 {
   margin: 2px 0 0;
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font-size: 20px;
   font-weight: 750;
   line-height: 1.2;
@@ -149,8 +149,8 @@ header button {
   height: 32px;
   border: 0;
   border-radius: 8px;
-  background: #eef3f6;
-  color: #334155;
+  background: var(--omc-bg);
+  color: var(--omc-slate-700);
   cursor: pointer;
 }
 .lb-body {
@@ -162,18 +162,18 @@ header button {
 }
 .lb-body section p {
   margin: 0 0 8px;
-  color: #334155;
+  color: var(--omc-slate-700);
   font-size: 13.5px;
   line-height: 1.45;
 }
 .lb-body h3 {
   margin: 0 0 8px;
-  color: #0f172a;
+  color: var(--omc-slate-900);
   font-size: 14px;
   font-weight: 750;
 }
 .lb-empty, .lb-note {
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 12.5px;
 }
 .lb-table {
@@ -190,7 +190,7 @@ header button {
   vertical-align: top;
 }
 .lb-table th {
-  color: #64748b;
+  color: var(--omc-slate-500);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -198,7 +198,7 @@ header button {
 }
 .lb-table code {
   font: 650 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #0f172a;
+  color: var(--omc-slate-900);
 }
 .lb-table tr.on td {
   background: #f0fdf8;

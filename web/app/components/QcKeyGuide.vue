@@ -27,7 +27,6 @@
         <li>
           Copy the key displayed on screen and paste it below, or save it on
           <NuxtLink to="/settings" class="text-emerald-700 font-semibold hover:underline">Settings</NuxtLink>.
-          <NuxtLink to="/verify" class="text-emerald-700 font-semibold hover:underline">Full guide (experimental) ↗</NuxtLink>
         </li>
       </ol>
       <div class="text-[10px] text-slate-500">

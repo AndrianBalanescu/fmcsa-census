@@ -18,7 +18,7 @@ The links below identify Socrata datasets, not fixed daily snapshots. Rows and m
 | `crashes` | [data.transportation.gov/d/aayw-vxb3](https://data.transportation.gov/d/aayw-vxb3) | Crash summaries and change events |
 | `inspections` | [data.transportation.gov/d/fx4q-ay7w](https://data.transportation.gov/d/fx4q-ay7w) | Safety summaries, history, shipper observations and analytics |
 | `carrier_awh` | [data.transportation.gov/d/6eyk-hxee](https://data.transportation.gov/d/6eyk-hxee) | Selected authority/insurance fields and snapshot changes |
-| `oos_orders` | [data.transportation.gov/d/p2mt-9ige](https://data.transportation.gov/d/p2mt-9ige) | OOS orders and rescind history |
+| `oos_orders` | [data.transportation.gov/d/p2mt-9ige](https://data.transportation.gov/d/p2mt-9ige) | OOS orders and rescind history. Harvest writes `oos_orders.parquet` and `oos_recent.json`. |
 | `revocations` | [data.transportation.gov/d/wb4f-neki](https://data.transportation.gov/d/wb4f-neki) | Motus suspension-history row counts |
 | `roadside_units` | [data.transportation.gov/d/rbkj-cgst](https://data.transportation.gov/d/rbkj-cgst) | Recorded VIN/plate observations |
 | `insurance` | [data.transportation.gov/d/c5y8-a4uz](https://data.transportation.gov/d/c5y8-a4uz) | Motus insurance form rows. The profile counts every form. `broker_bonds.parquet` keeps BMC-84/85. `insurance_filings.parquet` keeps every form. |
@@ -58,6 +58,10 @@ Both `vin_plate_index.parquet` and `roadside_units.parquet` are written with a t
 | `trailer_seen.parquet` | The roadside CSV already downloaded for the VIN index | One row per USDOT: distinct 17-character trailer VINs, and how many of those VINs also appear on another USDOT |
 | `carrier_signals.parquet` | `ingest/build_desk_signals.py`, from the Parquets this harvest already wrote | One row per USDOT: file points, AVG place, the seven roadside category-stop counts, distinct 17-character VINs, and the four longest inspection runs |
 | `snapshot_stats.json` | Built with that file | Snapshot scalars: pooled out-of-service rates, heavy-count greens, the AVG top-1000 and top-100 board, the four run boards, the roadside date window, the national census coverage counts, the roadside fleet counts, the seven category-gap top-100 boards, the shipper head of 60 names with at least 5 loads, the 180-day fleet-step top 100, and inspection rows by level and month |
+| `oos_orders.parquet` | The OOS CSV already downloaded | Every kept `p2mt-9ige` row, sorted by USDOT. `/stats` does not scan this file. |
+| `oos_recent.json` | Built with that file | 30 UTC days of order and rescind counts, the named rows for the last 7 UTC days, and `rescind_pace` for orders old enough to observe. `/stats?tab=oos` reads this file. |
+| `vin_decode.parquet` | `ingest/vin_decode.py`, from roadside VINs and NHTSA vPIC | One row per decode key: VIN positions 1–8 plus position 10. Make, model, year, engine, GVWR, and trailer fields. Fleet cards and the `/stats` VIN inspector read it. |
+| `vin_undecoded.json` | Built with that file | Decode keys with no NHTSA make, keys with make and no model, VINs with invalid characters, and VINs whose length is not 17. `/stats` lists them. |
 
 `carrier_signals.parquet` and `snapshot_stats.json` exist so a browser does not recompute snapshot-invariant figures. They are written after the main build, they read no raw CSV, and a generation without them still renders through the older scans.
 

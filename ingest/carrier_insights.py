@@ -21,6 +21,10 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 import duckdb
+try:
+    from ingest.federal_dates import get_24_month_cutoff
+except ImportError:
+    from federal_dates import get_24_month_cutoff
 
 SCHEMA_VERSION = 1
 
@@ -85,11 +89,6 @@ def sql_escape(s):
     if s is None:
         return ""
     return str(s).replace("'", "''")
-
-
-def get_24_month_cutoff():
-    cutoff = datetime.now(timezone.utc) - timedelta(days=731)
-    return cutoff.strftime("%Y%m%d")
 
 
 def compute_time_series(con, raw_dir, cutoff_str, max_date_str):

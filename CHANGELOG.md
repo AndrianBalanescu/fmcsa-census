@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-24
+
+- Visible list rows share one derived carrier score, one clear-run read, and one resize observer; chart colors and the UI font stack come from the desk tokens. The declared-but-never-loaded Inter declaration is gone, so the system UI stack is named explicitly. No printed value changes.
+
+- The opened carrier record shows the latest 10 filing steps as a compact full-width list. Each row keeps the field, old value, new value, signed fleet-count delta, and observed date. On a phone the row stacks the field with the delta and the old-to-new pair with the date.
+
+## 2026-12-23
+
+- The compact list row header adds a saved Labels switch. When it is on, the seven category-gap chips print short category names (Driving, Crash, Hours, Maint, Drugs, Hazmat, Fitness) in place of the icons while the count and signed gap stay visible.
+
+- `/stats` tractor and trailer lists show NHTSA make, model, year, engine, and trailer body. Harvest writes `vin_decode.parquet` and `vin_undecoded.json`. The trucks tab lists VINs NHTSA did not decode.
+
+- The compact list row keeps the seven category chips on one row. Expand sits in the middle of the footer, with an arrow on its left.
+- `/stats` Top 100 lists share one board modal with Full Search in Main. Rank rows keep the two-letter state visible. Wide tables scroll sideways. The Trucks tab uses make and model cards on a phone so every rate stays on screen.
+- `/faq` groups questions as this site, the record, and desk checks. The page searches that list, opens a question from the hash, and keeps the desk answers that were already published.
+- `/faq` drops the playbook essays: driver versus office, who pays, who holds what, 99% accurate, stolen-load dispute, and what the census proves. The remaining desk answers stay short.
+- The menu keeps Search, Stats, and Settings. `/about`, `/practice`, and `/verify` redirect. FAQ keeps the snapshot questions and drops the desk checks. `/violations` stays reachable from the docket and Status.
+
+## 2026-12-22
+
+- Harvest writes `oos_orders.parquet` and `oos_recent.json` from `p2mt-9ige`. `/stats?tab=oos` lists company orders and rescinds for the last 2 or 7 UTC days. The same file now carries rescind share and days-to-rescind for orders old enough to observe. The profile `oos_date` remains the earliest unrescinded order. Inspection OOS rates stay on Charts.
+- `/stats` keeps five main tabs. Filing changes and company OOS orders sit under Recent as sub-tabs. `?tab=changes` and `?tab=oos` still open those lists. Tab labels stay short so the bar fits a narrow window.
+- `/stats` coverage rows and the company OOS board put the label first and keep the count on the same line. A date no longer takes a full card on a narrow screen.
+
 ## 2026-12-21
 
 - The QCMobile live check is a separate job after harvest. It walks the published guide lists and filing-shape lists, waits 5 to 10 seconds between lookups, and stops on HTTP 429. Extra keys can be added as `FMCSA_WEBKEY_2` or `FMCSA_WEBKEYS`. Each run writes `qcmobile-daily.json`. The publisher environment on 2026-12-21 had no `FMCSA_WEBKEY`, so the live check stayed skipped.

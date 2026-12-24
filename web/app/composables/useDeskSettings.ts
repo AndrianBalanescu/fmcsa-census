@@ -23,6 +23,19 @@ export const AUTHORITY_OPTIONS = [
 
 export type DeskSearchField = typeof SEARCH_FIELD_OPTIONS[number]['value']
 export type DeskAuthority = typeof AUTHORITY_OPTIONS[number]['value']
+export type DeskTypeScale = 'compact' | 'desk' | 'large'
+
+export const TYPE_SCALE_OPTIONS = [
+  { value: 'compact', label: 'Compact' },
+  { value: 'desk', label: 'Desk' },
+  { value: 'large', label: 'Large' }
+] as const
+
+const TYPE_SCALE_VALUE: Record<DeskTypeScale, number> = {
+  compact: 0.9,
+  desk: 1,
+  large: 1.15
+}
 
 export interface DeskSettings {
   showInactiveFilings: boolean
@@ -30,17 +43,27 @@ export interface DeskSettings {
   defaultAuthority: DeskAuthority
   defaultHazmatOnFile: boolean
   defaultOosOnFile: boolean
+  typeScale: DeskTypeScale
+  gapLabels: boolean
 }
 
 const SEARCH_FIELDS = new Set<string>(SEARCH_FIELD_OPTIONS.map(option => option.value))
 const AUTHORITIES = new Set<string>(AUTHORITY_OPTIONS.map(option => option.value))
+const TYPE_SCALES = new Set<string>(TYPE_SCALE_OPTIONS.map(option => option.value))
 
 const showInactiveFilings = ref(false)
 const defaultSearchField = ref<DeskSearchField>('all')
 const defaultAuthority = ref<DeskAuthority>('')
 const defaultHazmatOnFile = ref(false)
 const defaultOosOnFile = ref(false)
+const typeScale = ref<DeskTypeScale>('desk')
+const gapLabels = ref(false)
 let loaded = false
+
+function applyTypeScale() {
+  if (!import.meta.client) return
+  document.documentElement.style.setProperty('--omc-type-scale', String(TYPE_SCALE_VALUE[typeScale.value]))
+}
 
 function current(): DeskSettings {
   return {
@@ -48,7 +71,9 @@ function current(): DeskSettings {
     defaultSearchField: defaultSearchField.value,
     defaultAuthority: defaultAuthority.value,
     defaultHazmatOnFile: defaultHazmatOnFile.value,
-    defaultOosOnFile: defaultOosOnFile.value
+    defaultOosOnFile: defaultOosOnFile.value,
+    typeScale: typeScale.value,
+    gapLabels: gapLabels.value
   }
 }
 
@@ -62,6 +87,11 @@ function apply(parsed: Partial<DeskSettings>) {
   }
   if (typeof parsed.defaultHazmatOnFile === 'boolean') defaultHazmatOnFile.value = parsed.defaultHazmatOnFile
   if (typeof parsed.defaultOosOnFile === 'boolean') defaultOosOnFile.value = parsed.defaultOosOnFile
+  if (typeof parsed.typeScale === 'string' && TYPE_SCALES.has(parsed.typeScale)) {
+    typeScale.value = parsed.typeScale as DeskTypeScale
+  }
+  if (typeof parsed.gapLabels === 'boolean') gapLabels.value = parsed.gapLabels
+  applyTypeScale()
 }
 
 function readStored() {
@@ -69,7 +99,10 @@ function readStored() {
   loaded = true
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return
+    if (!raw) {
+      applyTypeScale()
+      return
+    }
     apply(JSON.parse(raw) as Partial<DeskSettings>)
   } catch {
     apply({})
@@ -109,6 +142,17 @@ export function useDeskSettings() {
     writeStored()
   }
 
+  function setTypeScale(value: DeskTypeScale) {
+    typeScale.value = value
+    applyTypeScale()
+    writeStored()
+  }
+
+  function setGapLabels(value: boolean) {
+    gapLabels.value = value
+    writeStored()
+  }
+
   function exportSettings() {
     const blob = new Blob([JSON.stringify(current(), null, 2) + '\n'], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -127,6 +171,8 @@ export function useDeskSettings() {
       || (typeof parsed.defaultAuthority === 'string' && AUTHORITIES.has(parsed.defaultAuthority))
       || typeof parsed.defaultHazmatOnFile === 'boolean'
       || typeof parsed.defaultOosOnFile === 'boolean'
+      || (typeof parsed.typeScale === 'string' && TYPE_SCALES.has(parsed.typeScale))
+      || typeof parsed.gapLabels === 'boolean'
     )
     if (!known) throw new Error('This file has none of the saved search or display choices.')
     apply(parsed)
@@ -139,11 +185,15 @@ export function useDeskSettings() {
     defaultAuthority,
     defaultHazmatOnFile,
     defaultOosOnFile,
+    typeScale,
+    gapLabels,
     setShowInactiveFilings,
     setDefaultSearchField,
     setDefaultAuthority,
     setDefaultHazmatOnFile,
     setDefaultOosOnFile,
+    setTypeScale,
+    setGapLabels,
     exportSettings,
     importSettings
   }

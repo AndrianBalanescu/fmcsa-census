@@ -3,13 +3,15 @@
    Above 1300px: name, USDOT/MC, phone/email, address, counts, pulse.
    At 1300px the address sits under the officer, and USDOT, MC, phone, and email share the next column.
    Below 900px the pulse column wraps under the row. The seven ranks and the inspection chart stay together on that column. The opened record uses that same row.
-   Below 720px USDOT, MC, phone, and email wrap on one flex line across the whole row, including the space under the counts. The counts stay at the top right.
-   Below 480px the row is one column: the name wraps, the counts sit under it, and phone and email wrap inside the row.
+   Below 720px the row is one column: name, address, USDOT/MC, phone and email, then the counts at full width, then the pulse. Phone and email wrap inside the row.
+   Type on the desk follows `--omc-type-scale` from Settings: compact, desk, or large.
    The company name stays in the name column at one size. It wraps to two lines, then the rest is in the title. USDOT and MC stay in their column.
-   Compact list counts use the 24.h block without the rank strip: driver row, then fleet row with seen VINs, trailers and CDL, then crash, citations, and AVG. The block stretches with the row so the DRV and FLEET lines keep a vertical gap. Expand sits in the footer between Last inspection and SAFER. When that footer cannot hold Expand, the button sits on the inspection pulse. A click on the compact pulse opens or closes the record. Each Insp count carries that kind's violation count, the violation mark, and that kind's out-of-service count under it. The VIN count uses a plate mark. The seven rank chips print the count and the signed gap. Explain swaps the counts block and those seven chips for labels for 3 seconds, and the seven chips print the full category names with the icons off. The book stays on the list header. The opened record uses that same row. Hazmat is the word in the mark color by the name. No unit text beside a number.
+   Compact list counts use the 24.h block without the rank strip: driver row, then fleet row with seen VINs, trailers and CDL, then crash, citations, and AVG. The block stretches with the row so the DRV and FLEET lines keep a vertical gap. Expand sits in the middle of the footer, with an arrow on its left. When that footer cannot hold Expand, the button sits on the inspection pulse. A click on the compact pulse opens or closes the record. Each Insp count carries that kind's violation count, the violation mark, and that kind's out-of-service count under it. The VIN count uses a plate mark. The seven rank chips stay on one compact row and print the count and the signed gap. Explain swaps the counts block and those seven chips for labels for 3 seconds, and the seven chips print the full category names with the icons off. The list-header Labels switch keeps short category names in place of those icons and leaves the count and signed gap visible. The book stays on the list header. The opened record uses that same row. Hazmat is the word in the mark color by the name. No unit text beside a number.
    The shell sidebar stays at 960px because AppShell's matchMedia uses that. */
 
 :root {
+  --omc-type-scale: 1;
+  font-size: calc(16px * var(--omc-type-scale));
   --omc-ink: #172b3a;
   --omc-muted: #526777;
   --omc-faint: #7b909b;
@@ -23,11 +25,25 @@
   --omc-warn: #8a5a10;
   --omc-warn-bg: #fff8e8;
   --omc-warn-line: #f0d48a;
+  --omc-slate-900: #0f172a;
+  --omc-slate-700: #334155;
+  --omc-slate-600: #475569;
+  --omc-slate-500: #64748b;
+  --omc-slate-400: #94a3b8;
+  --omc-slate-300: #cbd5e1;
+  --omc-slate-200: #e2e8f0;
+  --omc-slate-50: #f8fafc;
+  --omc-chart-muted: #6b7e89;
+  --omc-chart-grid: #e4eef2;
+  --omc-chart-teal: #3d6f8a;
+  --omc-chart-sand: #c4b48a;
+  --omc-chart-pale: #b7c6ce;
+  --omc-chart-soft: #f4f8fa;
   --omc-radius: 0.625rem;
   --omc-sheet-w: min(100%, 34rem);
   --omc-side-w: 13.25rem;
   --omc-side-collapsed: 3.75rem;
-  --omc-font: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --omc-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --omc-num: #4d6472;
   --omc-num-drivers: #1a56c4;
   --omc-num-cdl: var(--omc-num-drivers);
@@ -174,7 +190,7 @@ mark.omc-hit {
 }
 .omc-counts .omc-n-trl .omc-pair {
   border-radius: 3px;
-  background: #eef3f6;
+  background: var(--omc-bg);
 }
 .omc-counts .omc-n {
   min-width: 0;
@@ -224,10 +240,10 @@ mark.omc-hit {
 .omc-counts .omc-n-avg.marked { color: #9f1239; background: #f6e4e6; }
 .omc-counts .omc-n-vmkt.same,
 .omc-counts .omc-n-dmkt.same,
-.omc-counts .omc-n-avg.same { color: #334155; background: #e2e8f0; }
+.omc-counts .omc-n-avg.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
 .omc-counts .omc-n-vmkt.none,
 .omc-counts .omc-n-dmkt.none,
-.omc-counts .omc-n-avg.none { color: #64748b; }
+.omc-counts .omc-n-avg.none { color: var(--omc-slate-500); }
 .omc-counts button.omc-n-avg { appearance: none; border: 0; cursor: pointer; font: inherit; text-align: left; }
 .omc-counts .omc-n-avg > svg { width: 12px; height: 12px; flex: none; }
 .carrier-workspace .crow .omc-expand {
@@ -265,6 +281,8 @@ mark.omc-hit {
 }
 .crow.open .omc-expand { background: #d1fae5; color: #065f46; }
 .crow.open .omc-expand svg { transform: rotate(180deg); }
+.carrier-workspace .crow .omc-expand .omc-expand-lead { transform: none; }
+.crow.open .omc-expand .omc-expand-lead { transform: rotate(180deg); }
 
 .omc-list {
   display: grid;
@@ -368,66 +386,33 @@ mark.omc-hit {
 
 @container desk (max-width: 720px) {
   .omc-list {
-    --omc-counts-w: 194px;
-    --omc-desk-cols: minmax(0, 1fr) var(--omc-counts-w);
-    grid-template-columns: var(--omc-desk-cols);
+    --omc-counts-w: 100%;
+    --omc-desk-cols: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
+  .omc-counts { width: 100%; max-width: 100%; }
+  .omc-list-scroll .crow .who,
+  .omc-list-scroll .crow .cell.addr { grid-column: 1; min-width: 0; }
+  .omc-list-scroll .crow .who { grid-row: 1; }
+  .omc-list-scroll .crow .cell.addr { grid-row: 2; }
   .omc-list-scroll .crow > .facts {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 3;
     min-width: 0;
   }
   .omc-list-scroll .crow > .facts > .stack { display: contents; }
-  .omc-list-scroll .crow > .facts .cell.phone,
-  .omc-list-scroll .crow > .facts .cell.email {
-    flex: 0 0 auto;
-    min-width: max-content;
-    max-width: none;
-    overflow: visible;
-  }
-  .omc-list-scroll .crow > .facts .cell.email { margin-left: auto; }
-  .omc-list-scroll .crow .row-pulse { grid-column: 1 / -1; grid-row: 4; }
-  .omc-list-scroll .crow > .row-tools { grid-column: 1 / -1; grid-row: 5; }
   .omc-list-scroll .crow .omc-counts {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-column: 1;
+    grid-row: 4;
+    width: 100%;
     align-self: stretch;
   }
-  .crow-head.omc-list > .head-ids,
-  .crow-head.omc-list > .head-contact { display: none; }
-  .crow-head.omc-list > :nth-child(1) { grid-column: 1; grid-row: 1; align-self: end; }
-  .crow-head.omc-list > .omc-counts { grid-column: 2; grid-row: 1; align-self: center; }
-}
-
-@container desk (max-width: 480px) {
-  .omc-list {
-    --omc-counts-w: 182px;
-    --omc-desk-cols: minmax(0, 1fr) var(--omc-counts-w);
-    grid-template-columns: var(--omc-desk-cols);
-  }
-  .omc-counts { width: var(--omc-counts-w); }
-  .omc-counts .omc-k { font-size: 9px; }
-  .omc-list-scroll .crow .who,
-  .omc-list-scroll .crow .cell.addr { grid-column: 1; min-width: 0; }
-  .omc-list-scroll .crow .who { grid-row: 1; }
-  .omc-list-scroll .crow .cell.addr { grid-row: 2; }
-  .omc-list-scroll .crow .omc-counts {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    width: var(--omc-counts-w);
-    align-self: start;
-  }
-  .omc-list-scroll .crow > .facts { grid-column: 1 / -1; grid-row: 3; }
-  .omc-list-scroll .crow .row-pulse { grid-column: 1 / -1; grid-row: 4; }
-  .omc-list-scroll .crow > .row-tools { grid-column: 1 / -1; grid-row: 5; }
-  .omc-list-scroll .crow .who strong {
-    font-size: 12px;
-    line-height: 1.25;
-  }
+  .omc-list-scroll .crow .row-pulse { grid-column: 1; grid-row: 5; }
+  .omc-list-scroll .crow > .row-tools { grid-column: 1; grid-row: 6; }
   .omc-list-scroll .crow > .facts .cell.phone,
   .omc-list-scroll .crow > .facts .cell.email {
     flex: 1 1 100%;
@@ -443,14 +428,20 @@ mark.omc-hit {
     min-width: 0 !important;
     max-width: 100% !important;
     height: auto !important;
-    font-size: 11px !important;
+    font-size: calc(12px * var(--omc-type-scale)) !important;
     line-height: 1.3 !important;
     white-space: normal !important;
     overflow-wrap: anywhere;
     text-overflow: clip !important;
   }
-  .crow-head.omc-list > :nth-child(1) { grid-column: 1; grid-row: 1; }
-  .crow-head.omc-list > .omc-counts { grid-column: 1; grid-row: 2; }
+  .omc-list-scroll .crow .who strong {
+    font-size: calc(13px * var(--omc-type-scale));
+    line-height: 1.25;
+  }
+  .crow-head.omc-list > .head-ids,
+  .crow-head.omc-list > .head-contact { display: none; }
+  .crow-head.omc-list > :nth-child(1) { grid-column: 1; grid-row: 1; align-self: end; }
+  .crow-head.omc-list > .omc-counts { grid-column: 1; grid-row: 2; align-self: stretch; }
 }
 
 /* A list inside the page does not take the wheel until it is clicked. */
