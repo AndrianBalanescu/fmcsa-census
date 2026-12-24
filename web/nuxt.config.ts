@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createReadStream, existsSync, statSync } from 'node:fs'
+import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
 import { defineNuxtConfig } from 'nuxt/config'
 
@@ -12,22 +13,22 @@ const devServer = process.env.npm_lifecycle_event === 'dev' || process.argv.incl
 // `nuxt dev` would otherwise serve web/public/data, which is an older copy.
 // The browser cannot read the live generation directly: that host does not
 // allow a localhost origin. The dev server fetches it and answers on /data.
-function devDataProxy(): { origin: string; prefix: string } | null {
+function devDataProxy(): { selector: string; base: string } | null {
   if (!devServer || process.env.NUXT_DEV_DATA === 'local') return null
   const pinned = (process.env.NUXT_PUBLIC_DATA_BASE_URL || '').trim()
-  const base = pinned || liveGenerationBase()
+  const selector = process.env.NUXT_DEV_GENERATION_URL || 'https://ohmycarrier.com/data/generation.json'
+  const base = pinned || liveGenerationBase(selector)
   if (!base) return null
   const proxy = generationProxy(base)
   if (!proxy) {
     console.warn(`Dev data URL is not an https /generations/<id> base: ${base}`)
     return null
   }
-  console.log(`Dev data: ${proxy.origin}${proxy.prefix}/data/`)
-  return proxy
+  console.log(`Dev data: ${proxy.origin}${proxy.prefix}/data/ (generation re-resolved from ${selector})`)
+  return { selector, base }
 }
 
-function liveGenerationBase(): string {
-  const selector = process.env.NUXT_DEV_GENERATION_URL || 'https://ohmycarrier.com/data/generation.json'
+function liveGenerationBase(selector: string): string {
   try {
     const raw = execFileSync('curl', ['-fsS', '--max-time', '15', selector], { encoding: 'utf8' })
     const parsed = JSON.parse(raw) as { data_base_url?: string }
@@ -73,34 +74,71 @@ export default defineNuxtConfig({
   vite: dataProxy
     ? {
         plugins: [{
-          name: 'local-violation-bites',
+          name: 'local-dev-data-proxy',
           configureServer(server) {
+            // Resolve the live generation pointer per request (short TTL), so a
+            // long-running dev server follows a publication without a restart.
+            let cachedBase = dataProxy.base
+            let cachedAt = 0
+            function currentBase(): string {
+              const pinned = (process.env.NUXT_PUBLIC_DATA_BASE_URL || '').trim()
+              if (pinned) return pinned
+              if (Date.now() - cachedAt < 15_000) return cachedBase
+              const next = liveGenerationBase(dataProxy.selector)
+              if (generationProxy(next)) cachedBase = next
+              cachedAt = Date.now()
+              return cachedBase
+            }
             server.middlewares.use((req, res, next) => {
               const file = localDevBite(req.url)
-              if (!file) {
+              if (file) {
+                res.statusCode = 200
+                res.setHeader('Content-Type', 'application/json; charset=utf-8')
+                res.setHeader('Cache-Control', 'no-store')
+                createReadStream(file).pipe(res)
+                return
+              }
+              const url = req.url || ''
+              if (!url.startsWith('/data/')) {
                 next()
                 return
               }
-              res.statusCode = 200
-              res.setHeader('Content-Type', 'application/json; charset=utf-8')
-              res.setHeader('Cache-Control', 'no-store')
-              createReadStream(file).pipe(res)
+              const proxy = generationProxy(currentBase())
+              if (!proxy) {
+                res.statusCode = 502
+                res.setHeader('Content-Type', 'application/json; charset=utf-8')
+                res.end('{"error":"Dev data generation base is invalid"}')
+                return
+              }
+              const target = new URL(proxy.prefix + url, proxy.origin)
+              const headers: Record<string, string> = {}
+              for (const name of ['range', 'accept', 'if-none-match', 'if-modified-since']) {
+                const value = req.headers[name]
+                if (typeof value === 'string') headers[name] = value
+              }
+              headers['user-agent'] = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : 'curl/8.5.0'
+              const upstream = httpsRequest(target, { method: req.method, headers }, (response) => {
+                res.statusCode = response.statusCode || 502
+                for (const [key, value] of Object.entries(response.headers)) {
+                  if (value === undefined || key === 'transfer-encoding' || key === 'connection') continue
+                  res.setHeader(key, value)
+                }
+                if (url.split('?')[0] === '/data/generation.json') res.setHeader('Cache-Control', 'no-store')
+                response.pipe(res)
+              })
+              upstream.on('error', (error) => {
+                if (res.headersSent) {
+                  res.destroy()
+                  return
+                }
+                res.statusCode = 502
+                res.setHeader('Content-Type', 'application/json; charset=utf-8')
+                res.end(JSON.stringify({ error: `Dev data proxy failed: ${error.message}` }))
+              })
+              req.pipe(upstream)
             })
           }
-        }],
-        server: {
-          proxy: {
-            '/data': {
-              target: dataProxy.origin,
-              changeOrigin: true,
-              secure: true,
-              rewrite: (path) => `${dataProxy.prefix}${path}`,
-              bypass(req) {
-                return localDevBite(req.url) ? req.url : undefined
-              }
-            }
-          }
-        }
+        }]
       }
     : undefined,
   ssr: true,
