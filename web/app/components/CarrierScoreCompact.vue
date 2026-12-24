@@ -247,7 +247,7 @@ const topTitle = computed(() => {
   letter-spacing: -0.03em;
   white-space: nowrap;
 }
-.rankchip b { font-size: 9px; font-weight: 750; }
+.rankchip b { font-size: 9px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .rankchip.clean { background: #cfe6b8; color: #14532d; }
 .rankchip.marked { background: #f6e4e6; color: #9f1239; }
 .rankchip.same { background: var(--omc-slate-200); color: var(--omc-slate-700); }

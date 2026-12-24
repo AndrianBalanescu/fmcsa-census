@@ -126,6 +126,12 @@ async function attachTrailers(conn: { query: (sql: string) => Promise<{ toArray:
 }
 
 /** Queue one USDOT. Rows mounted together share one read of the roadside file. */
+/** Drop the roadside VIN and trailer marks when the dataset generation changes. */
+export function clearVinSeenCache() {
+  for (const key of Object.keys(byDot)) delete byDot[key]
+  for (const key of Object.keys(trailersByDot)) delete trailersByDot[key]
+}
+
 export function requestVinSeen(dot: number) {
   const n = Math.floor(Number(dot))
   if (!Number.isSafeInteger(n) || n < 1 || String(n) in byDot) return

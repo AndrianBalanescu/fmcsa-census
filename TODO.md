@@ -89,9 +89,9 @@ Experimental. Not scheduled. Private SPF/DMARC scan of company domains from file
 
 ## Open follow-ups (2026-12-24)
 
-- Fonts: the desk renders the system UI stack because `Inter` was declared but never loaded. A visible typography change (self-hosted face or a different humanist stack) is still undecided; pick one and check it with a screenshot diff, not only by reading CSS.
-- Lab pages: `testscore.vue` + `ScoreBoards.vue` still carry their own compute while `ScoreRanks.vue` wraps `useCarrierScore`. Finish the migration (thin wrappers) or retire the lab pages and update `docs/FEATURES.md`.
-- Snapshot-keyed cache: `runLengthCache`, `runPlaceCache`, `cellMemo` and `useVinSeen` are keyed by USDOT. They are safe while the build pins one immutable generation and a new generation means a new page load; if a hot generation swap is ever added, clear them when the dataset base changes.
+- Fonts: the desk renders the system UI stack because `Inter` was declared but never loaded. Count cells in the compact score block now use `tabular-nums`. A different typeface (self-hosted Inter, Source Sans, IBM Plex) is still a user choice and needs a screenshot diff.
+- Lab pages: `ScoreRanks.vue` shares `useCarrierScore`; `ScoreBoards.vue` keeps its own line copy on purpose as the lab's divergent experiment. Both stay `lab` in `docs/FEATURES.md`; retire them only if the lab is dropped.
+- Generation-keyed cache: `useDatasetSync` now clears `runLengthCache`, `runPlaceCache`, `cellMemo` and `useVinSeen` when `meta.json` reports a new `dataset_version`, and in-flight flushes no longer write into a cleared epoch. Same-origin deploys that replace Parquet files no longer leave stale runs or cells.
 - Exact half-boundary rounding (`x.x5`) differs between DuckDB builds (2.0.0 vs CI 1.4) on binary doubles; the parity vectors stay off exact halves. If a displayed gap lands on one, verify against the harvest artifact before trusting the last digit.
 - Client↔ingest parity: `scripts/parity_vectors.py` + `web/scripts/parity-check.ts` run in `.github/workflows/parity.yml` for the file-points arithmetic. The category-gap constants (`FILE_POINTS_FLOOR`, `filingUnconfirmed`) are not yet in the vector set.
 - `verify()` in the two scripts is renamed to `verify_local_manifest` (offline, manifest on disk) and `verify_live_publication` (network, site + R2 pointer) so a reader cannot confuse the contracts.

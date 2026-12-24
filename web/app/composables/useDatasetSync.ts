@@ -1,5 +1,8 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { siteUrl } from './useSiteUrl'
+import { clearCarrierRunCaches } from './useDuckDB'
+import { clearCategoryCellMemo } from './useCategoryGaps'
+import { clearVinSeenCache } from './useVinSeen'
 
 export interface DatasetMeta {
   dataset_version: string
@@ -24,6 +27,7 @@ export type DatasetStatus = 'current' | 'aging' | 'stale' | 'offline' | 'unknown
 
 const STORAGE_KEY = 'omc_dataset_meta'
 const RECHECK_INTERVAL_MS = 30 * 60 * 1000
+let seenDatasetVersion: string | null = null
 
 function isDatasetMeta(value: unknown): value is DatasetMeta {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -82,6 +86,14 @@ export function useDatasetSync() {
       if (!res.ok) throw new Error(`meta.json returned HTTP ${res.status}`)
       const manifest: unknown = await res.json()
       if (!isDatasetMeta(manifest)) throw new Error('meta.json failed structural validation')
+      // A same-origin deploy can replace the Parquet files under this page; drop
+      // the USDOT-keyed caches when the generation changes so runs and cells refetch.
+      if (seenDatasetVersion !== null && seenDatasetVersion !== manifest.dataset_version) {
+        clearCarrierRunCaches()
+        clearCategoryCellMemo()
+        clearVinSeenCache()
+      }
+      seenDatasetVersion = manifest.dataset_version
       meta.value = manifest
       status.value = classifyDataset(manifest)
       checkedAt.value = new Date().toISOString()
