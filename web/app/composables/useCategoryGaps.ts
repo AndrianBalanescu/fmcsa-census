@@ -6,7 +6,7 @@ import {
   type CategoryStopCounts,
   type SnapshotOosMarket,
 } from './useDuckDB'
-import { FILE_POINTS_FLOOR, round1, shrunkShare } from './useFilePoints'
+import { FILE_POINTS_FLOOR, shrunkShare } from './useFilePoints'
 import { formatFitCount, signedPoints } from './useCarrierPresentation'
 import { vinSeenCount } from './useVinSeen'
 
@@ -90,7 +90,7 @@ export function categoryGap(inspections: number, hits: number, poolRate: number 
   if (inspections < 1) return null
   const share = shrunkShare(inspections, hits, poolRate)
   if (!Number.isFinite(share)) return null
-  return round1(poolRate - share)
+  return Math.round((poolRate - share) * 10) / 10
 }
 
 export interface CategoryCell {

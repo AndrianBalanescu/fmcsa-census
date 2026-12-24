@@ -10,8 +10,8 @@ const vectors: Array<[number | null, number | null, number | null, number | null
   [5, 1, null, 20],
   [0, 0, 0, 10],
   [null, 0, 0, 10],
-  [6, 1, 10.15, 10.1],
-  [6, 1, 10.3, 10.05],
+  [6, 1, 10.16, 10.1],
+  [6, 1, 10.3, 10.06],
 ]
 
 const out = {
@@ -24,8 +24,8 @@ const out = {
   mean: [
     meanFilePoints(2, -1),
     meanFilePoints(2, null),
-    meanFilePoints(-2, -1.9),
-    meanFilePoints(1.95, 2),
+    meanFilePoints(-2, -1.8),
+    meanFilePoints(1.9, 2.1),
   ],
 }
 
