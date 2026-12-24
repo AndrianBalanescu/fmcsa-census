@@ -8,6 +8,14 @@
 
 export const FILE_POINTS_FLOOR = 5
 
+/** Round to one decimal the way DuckDB `round(x, 1)` does: half away from zero.
+ *  Math.round(-2.5) is -2, while SQL round(-0.25, 1) is -0.3; the two paths must
+ *  print the same signed gap. */
+export function round1(value: number): number {
+  const scaled = value * 10
+  return (Math.sign(scaled) * Math.round(Math.abs(scaled))) / 10
+}
+
 /** Share in percent. From 1 to the floor, the missing inspections sit at `pooledRate`. */
 export function shrunkShare(inspections: number, hits: number, pooledRate: number): number {
   if (inspections >= FILE_POINTS_FLOOR) return (100 * hits) / inspections
@@ -29,9 +37,10 @@ export function filePoints(
   if (n < 1) return null
   const oos = oosCount == null ? (Number(rate) / 100) * n : Number(oosCount)
   if (!Number.isFinite(oos)) return null
+  if (n >= FILE_POINTS_FLOOR && (rate == null || !Number.isFinite(Number(rate)))) return null
   const share = n < FILE_POINTS_FLOOR ? shrunkShare(n, oos, pooledRate) : Number(rate)
   if (!Number.isFinite(share)) return null
-  return Math.round((pooledRate - share) * 10) / 10
+  return round1(pooledRate - share)
 }
 
 export function meanFilePoints(
@@ -39,5 +48,5 @@ export function meanFilePoints(
   driver: number | null,
 ): number | null {
   if (vehicle == null || driver == null) return null
-  return Math.round(((vehicle + driver) / 2) * 10) / 10
+  return round1((vehicle + driver) / 2)
 }

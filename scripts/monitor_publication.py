@@ -43,7 +43,7 @@ def json_response(url):
         raise ValueError(f"{url}: invalid JSON response") from exc
 
 
-def verify(site_url, r2_public_base_url, max_source_lag_hours):
+def verify_live_publication(site_url, r2_public_base_url, max_source_lag_hours):
     for name, value in (("SITE_URL", site_url), ("R2_PUBLIC_BASE_URL", r2_public_base_url)):
         parsed = urlparse(value)
         if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
@@ -191,7 +191,7 @@ def main():
     if not args.site_url or not args.r2_public_base_url:
         parser.error("SITE_URL and R2_PUBLIC_BASE_URL must be supplied via flags or environment")
     try:
-        print(json.dumps(verify(args.site_url, args.r2_public_base_url, args.max_source_lag_hours), indent=2))
+        print(json.dumps(verify_live_publication(args.site_url, args.r2_public_base_url, args.max_source_lag_hours), indent=2))
     except (OSError, ValueError, KeyError, urllib.error.URLError, json.JSONDecodeError) as exc:
         print(f"publication monitor failed: {exc}", file=sys.stderr)
         return 1

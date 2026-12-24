@@ -1,0 +1,34 @@
+name: Client and ingest parity
+
+on:
+  push:
+    paths:
+      - web/app/composables/useFilePoints.ts
+      - web/app/composables/useCategoryGaps.ts
+      - web/scripts/parity-check.ts
+      - ingest/build_desk_signals.py
+      - scripts/parity_vectors.py
+      - .github/workflows/parity.yml
+  pull_request:
+    paths:
+      - web/app/composables/useFilePoints.ts
+      - web/app/composables/useCategoryGaps.ts
+      - web/scripts/parity-check.ts
+      - ingest/build_desk_signals.py
+      - scripts/parity_vectors.py
+      - .github/workflows/parity.yml
+  workflow_dispatch:
+
+jobs:
+  vectors:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: pip install duckdb
+      - run: python scripts/parity_vectors.py

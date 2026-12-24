@@ -44,7 +44,7 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 
-def verify(root):
+def verify_local_manifest(root):
     root = pathlib.Path(root)
     manifest = json.loads((root / "meta.json").read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
@@ -124,7 +124,7 @@ def verify(root):
 
 if __name__ == "__main__":
     try:
-        verify(sys.argv[1])
+        verify_local_manifest(sys.argv[1])
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"publication verification failed: {exc}", file=sys.stderr)
         raise SystemExit(1)

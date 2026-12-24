@@ -13,25 +13,39 @@ import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from ingest.census_company_fields import CENSUS_COMPANY_FIELDS
 from ingest.pipeline import build_carriers_details
 from ingest.oos_selection import TODAY_UTC
 
-CENSUS_HEADER = (
-    "dot_number,docket1prefix,docket1,legal_name,dba_name,status_code,"
-    "phy_street,phy_city,phy_state,phy_zip,phy_country,phone,email_address,"
-    "company_officer_1,company_officer_2,power_units,truck_units,total_drivers,"
-    "total_cdl,total_intrastate_drivers,mcs150_date,add_date,mcs150_mileage,mcs150_mileage_year,carrier_operation,"
-    "safety_rating,safety_rating_date,review_date,review_type,hm_ind,"
-    "crgo_genfreight,bus_units,carship,business_org_desc"
-)
+BASE_COLUMNS = [
+    "dot_number", "docket1prefix", "docket1", "legal_name", "dba_name", "status_code",
+    "phy_street", "phy_city", "phy_state", "phy_zip", "phy_country", "phone", "email_address",
+    "company_officer_1", "company_officer_2", "power_units", "truck_units", "total_drivers",
+    "total_cdl", "total_intrastate_drivers", "mcs150_date", "add_date", "mcs150_mileage",
+    "mcs150_mileage_year", "carrier_operation", "safety_rating", "safety_rating_date",
+    "review_date", "review_type", "hm_ind", "crgo_genfreight", "bus_units", "carship",
+    "business_org_desc",
+]
+# Columns build_carriers_details reads besides the profile fields above.
+EXTRA_COLUMNS = [
+    "fax", "cell_phone", "carrier_mailing_street", "carrier_mailing_city",
+    "carrier_mailing_state", "carrier_mailing_zip", "carrier_mailing_country",
+]
+# The query selects every census company field; a missing CSV column binds as a
+# self-referencing alias in DuckDB 2.0 instead of an absent source, so the fixture
+# carries the same column set the producer reads.
+CENSUS_COLUMNS = list(dict.fromkeys(
+    BASE_COLUMNS + EXTRA_COLUMNS + [field[1] for field in CENSUS_COMPANY_FIELDS]
+))
+CENSUS_HEADER = ",".join(CENSUS_COLUMNS)
 OOS_HEADER = "dot_number,legal_name,dba_name,oos_date,oos_reason,status,rescind_date"
 
 
 def census_row(dot, status):
-    fields = [""] * len(CENSUS_HEADER.split(","))
-    fields[0] = str(dot)
-    fields[3] = f"Name {dot}"
-    fields[5] = status
+    fields = [""] * len(CENSUS_COLUMNS)
+    fields[CENSUS_COLUMNS.index("dot_number")] = str(dot)
+    fields[CENSUS_COLUMNS.index("legal_name")] = f"Name {dot}"
+    fields[CENSUS_COLUMNS.index("status_code")] = status
     return ",".join(fields)
 
 

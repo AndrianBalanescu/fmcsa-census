@@ -86,3 +86,11 @@ Generations are never deleted. The bucket held 29.56 GB across 48 generations on
 ## Parked: mail DNS notice
 
 Experimental. Not scheduled. Private SPF/DMARC scan of company domains from filed emails, then one notice to the filed mailbox with the DNS readout and the fix. Validate scope, consumer-host skip list, shared mailboxes, bounce/opt-out, and false positives before any build. No public weak-domain list.
+
+## Open follow-ups (2026-12-24)
+
+- Fonts: the desk renders the system UI stack because `Inter` was declared but never loaded. A visible typography change (self-hosted face or a different humanist stack) is still undecided; pick one and check it with a screenshot diff, not only by reading CSS.
+- Lab pages: `testscore.vue` + `ScoreBoards.vue` still carry their own compute while `ScoreRanks.vue` wraps `useCarrierScore`. Finish the migration (thin wrappers) or retire the lab pages and update `docs/FEATURES.md`.
+- Snapshot-keyed cache: `runLengthCache`, `runPlaceCache`, `cellMemo` and `useVinSeen` are keyed by USDOT. They are safe while the build pins one immutable generation and a new generation means a new page load; if a hot generation swap is ever added, clear them when the dataset base changes.
+- Client↔ingest parity: `scripts/parity_vectors.py` + `web/scripts/parity-check.ts` run in `.github/workflows/parity.yml` for the file-points arithmetic. The category-gap constants (`FILE_POINTS_FLOOR`, `filingUnconfirmed`) are not yet in the vector set.
+- `verify()` in the two scripts is renamed to `verify_local_manifest` (offline, manifest on disk) and `verify_live_publication` (network, site + R2 pointer) so a reader cannot confuse the contracts.
