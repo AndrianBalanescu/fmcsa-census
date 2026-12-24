@@ -1,10 +1,10 @@
-# Operations: daily datasets and GitHub Pages
+# Operations: daily datasets and Cloudflare Pages
 
 ## Publication state
 
 Read the live pointer instead of a generation id written here; it changes daily:
 
-- `https://data.ohmycarrier.com/data/generation.json` is the constant pointer the publisher overwrites at every publication, and `https://ohmycarrier.com/data/generation.json` is the copy Pages builds from it. Both must name the same generation as `data/portable-published/generation.json` on the VM. The VM logs `DONE` for a generation only after every public file was re-read and hashed and the seven PAR1 range probes passed.
+- `https://data.ohmycarrier.com/data/generation.json` is the constant pointer the publisher overwrites at every publication. The app on `ohmycarrier.com` and `www.ohmycarrier.com` is served by Cloudflare Pages (project `ohmycarrier`); it is built from the same generation the pointer names. Both must name the same generation as `data/portable-published/generation.json` on the VM. The VM logs `DONE` for a generation only after every public file was re-read and hashed and the seven PAR1 range probes passed.
 - Publication is the VM timer `fmcsa-census-harvest` (`OnCalendar=*-*-* *:0/5:00 UTC`). Each firing reads source timestamps. The full harvest runs when one changes, or when the fuel file is older than 24 hours. `ingest.yml` is manual dispatch only.
 - `https://data.ohmycarrier.com/data/meta.json` is an older prefix (`dataset_version` 2026-10-28). The live files are under `generations/<id>/`.
 - `/opt/ohmycarrier` on the same VM is a different app. Do not replace its timer.
@@ -274,8 +274,8 @@ can select the newer generation again. Coordinate the next scheduled run while y
 
 ## Moving the app origin: browser-local data
 
-Browser storage is origin-scoped (scheme, host and port). Moving from a Pages
-hostname to `ohmycarrier.com`, between apex and `www`, or between HTTP and HTTPS
+Browser storage is origin-scoped (scheme, host and port). Moving from a GitHub Pages
+hostname to `ohmycarrier.com` (done 2026-12-24), between apex and `www`, or between HTTP and HTTPS
 means the new origin **does not inherit** the old origin's carrier lists,
 settings, saved QCMobile keys, or OPFS offline dataset caches. They are not
 necessarily erased at the old origin, but will appear lost at the new one.

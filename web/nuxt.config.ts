@@ -163,7 +163,11 @@ export default defineNuxtConfig({
         { property: 'og:site_name', content: 'OhMyCarrier' },
         { property: 'og:title', content: 'OhMyCarrier' },
         { property: 'og:description', content: 'DOT, MC, name, phone, email, VIN, or plate. Authority, insurance, inspections, and the snapshot date.' },
-        { name: 'twitter:card', content: 'summary' },
+        { property: 'og:image', content: 'https://ohmycarrier.com/og-image.png' },
+        { property: 'og:image:width', content: '1200' },
+        { property: 'og:image:height', content: '630' },
+        { name: 'twitter:card', content: 'summary_large_image' },
+        { name: 'twitter:image', content: 'https://ohmycarrier.com/og-image.png' },
         { name: 'twitter:title', content: 'OhMyCarrier' },
         { name: 'twitter:description', content: 'DOT, MC, name, phone, email, VIN, or plate. Authority, insurance, inspections, and the snapshot date.' }
       ],

@@ -1,4 +1,4 @@
-name: Deploy Nuxt 4 Web App to GitHub Pages
+name: Deploy Nuxt 4 Web App to Cloudflare Pages
 
 on:
   workflow_dispatch:
@@ -29,22 +29,20 @@ on:
 permissions:
   contents: read
   actions: read
-  pages: write
-  id-token: write
   issues: write
 
 env:
   NUXT_PUBLIC_DATA_BASE_URL: ${{ vars.NUXT_PUBLIC_DATA_BASE_URL }}
 
 concurrency:
-  group: pages
+  group: cloudflare-pages
   cancel-in-progress: false
 
 jobs:
   build-and-deploy:
     environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      name: cloudflare-pages
+      url: https://ohmycarrier.com
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -133,10 +131,6 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Pages
-        id: pages
-        uses: actions/configure-pages@v5
-
       - name: Validate generation metadata and data origin
         env:
           DATA_BASE_URL: ${{ steps.resolved.outputs.data_base_url }}
@@ -191,26 +185,27 @@ jobs:
           root.mkdir(parents=True)
           PY
           cp "$RUNNER_TEMP/generation.json" public/data/generation.json
-          BASE_URL="${{ steps.pages.outputs.base_url }}"
+          BASE_URL="https://ohmycarrier.com/"
           python3 ../scripts/generate_seo_files.py "$BASE_URL" public
           BASE_PATH=$(python3 -c "from urllib.parse import urlparse; import sys; p = urlparse(sys.argv[1]).path.strip('/'); print('/' + p + '/' if p else '/')" "$BASE_URL")
           NODE_OPTIONS="--max-old-space-size=6144" NUXT_APP_BASE_URL="$BASE_PATH" NUXT_PUBLIC_DATA_BASE_URL="$NUXT_PUBLIC_DATA_BASE_URL" bun run build
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./web/.output/public
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Deploy to Cloudflare Pages
+        working-directory: ./web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx --yes wrangler@4 pages deploy .output/public --project-name=ohmycarrier --branch=main --commit-hash="$GITHUB_SHA" --commit-dirty=false
 
       - name: Verify deployed manifest and all seven parquet range responses
         env:
-          BASE: ${{ steps.deployment.outputs.page_url }}
           DATA_BASE: ${{ steps.resolved.outputs.data_base_url }}
         run: |
           set -euo pipefail
-          if [ -z "$BASE" ]; then echo '::error::GitHub Pages deployment URL is empty (Pages may be disabled).'; exit 1; fi
+          BASE="https://ohmycarrier.com"
           if [ -z "$DATA_BASE" ]; then echo '::error::No dataset base URL configured.'; exit 1; fi
           base="${DATA_BASE%/}/data"
           curl --fail --silent --show-error --retry 3 --retry-delay 2 "$base/processed/truck_analytics.json" -o "$RUNNER_TEMP/truck-analytics.json"
@@ -255,7 +250,7 @@ jobs:
           script: |
             const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'pages-deployment-failure', per_page: 100 });
             for (const issue of issues) await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
-            if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body: `Pages deployment and artifact verification recovered in ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}.` });
+            if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body: `Cloudflare Pages deployment and artifact verification recovered in ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}.` });
 
       - name: Notify Pages deployment failure
         if: failure()
@@ -266,8 +261,8 @@ jobs:
             const labelName = 'pages-deployment-failure';
             let label;
             try { label = await github.rest.issues.getLabel({ ...context.repo, name: labelName }); }
-            catch { label = await github.rest.issues.createLabel({ ...context.repo, name: labelName, color: 'd93f0b', description: 'GitHub Pages deployment failure' }); }
+            catch { label = await github.rest.issues.createLabel({ ...context.repo, name: labelName, color: 'd93f0b', description: 'Cloudflare Pages deployment failure' }); }
             const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: labelName, per_page: 100 });
-            const body = `GitHub Pages build/deploy/verification failed. Run: ${url}`;
+            const body = `Cloudflare Pages build/deploy/verification failed. Run: ${url}`;
             if (issues.length) await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body });
-            else await github.rest.issues.create({ ...context.repo, title: 'GitHub Pages deployment failed', body, labels: [labelName] });
+            else await github.rest.issues.create({ ...context.repo, title: 'Cloudflare Pages deployment failed', body, labels: [labelName] });

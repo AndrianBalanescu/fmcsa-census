@@ -1,7 +1,17 @@
 # Changelog
 
+## 2026-12-24 (site hosting)
+
+- The site moved from GitHub Pages to Cloudflare Pages. The address is the same: `ohmycarrier.com`, and `www.ohmycarrier.com` now redirects to it from Cloudflare. Carrier data still comes from the same files, so nothing on screen changes.
+- Security headers are now sent with every page: HSTS, no framing, no MIME sniffing, a stricter referrer, and limits on camera, microphone, location and payments. A `security.txt` lists `hi@ohmycarrier.com` for reports.
+- Shared links now show a preview image (1200×630) when pasted into chat or social apps.
+- Mail: the domain publishes SPF and DMARC records that say it sends no mail, so mail that pretends to come from `@ohmycarrier.com` is rejected. Certificates can only come from the listed authorities.
+- Known gaps still open: no Content-Security-Policy yet (needs browser testing), no DKIM (no sending service), DNSSEC off, and the mail routing for `hi@` not yet set up.
+
 ## 2026-12-24
 
+- The Explain button is gone. A tap on a count or a category chip opens a sheet with that figure, the file, the window, and the formula. An Info button on the list header and on the row opens the same sheet, so a phone can read the receipt a hover title used to show.
+- The opened carrier record now prints the actual count on each of the seven category chips, next to the signed gap. Those larger chips and the compact chips on the list row are the same component, so both places show the same numbers.
 - The list works out each carrier's numbers once and draws all rows from that one copy. The small inspection-history bars on the visible rows ask the file once for the whole page instead of once per row. What you see on screen did not change; the page just does less work behind it.
 - The number columns in the compact row line their digits up, so a count does not shove its neighbours sideways when it changes.
 - If a new day's snapshot is published while the page is open, the page reloads itself onto the new snapshot instead of mixing old and new numbers.
@@ -10,8 +20,19 @@
 - Under the hood: a client/ingest parity check runs on every change (it caught the missing-rate bug above), the old out-of-service regression fixture now carries every column the producer reads, and eleven unused screens and two unused audit helpers were removed. Chart colours and the page font now come from the same desk tokens; the page uses your device's normal reading font (the old Inter name was never downloaded, so nothing changed on screen).
 
 - The opened carrier record shows the latest 10 filing steps as a compact full-width list. Each row keeps the field, old value, new value, signed fleet-count delta, and observed date. On a phone the row stacks the field with the delta and the old-to-new pair with the date.
+- The list row keeps the name, address, USDOT, phone, and email readable at mid widths: below 1000px those lines wrap, and the counts stay at their compact width beside the pulse when both fit. The opened record keeps Fleet, Drivers, and Events on one row until the card is narrower than 700px, and the open card keeps about 6–8px between those blocks.
+- The seven category chips on the opened record put the category name on its own left-aligned line, so Unsafe Driving, Hours-of-Service, and Vehicle Maintenance stay fully visible. The count and signed gap stay on the line below.
+- The opened carrier card scrolls as one page. The name, counts, and pulse no longer stay pinned while only the lower half of the record moves.
 
 ## 2026-12-23
+
+- `meta.json` now carries `source_catalog`, emitted by the pipeline from `SOURCE_IDS` and the change-date registry; `/status` renders it when present so a new or changed source needs no manual status edit, and `verify_publication.py` rejects a catalog whose keys drift from `sources`.
+
+- `/status` source counts follow `meta.json` when present, with the local input list as fallback. `verify_publication.py` now verifies every key in the generation's `meta.json` against its actual top-level file, not only the static required/optional lists.
+
+- `/status` now derives the source count, the six search-file keys, and download filenames from `INPUTS`, `useDatasetCache.DATASET_FILES`, and `publication-manifest.json` instead of literals; a drift note names `meta.json` source keys the page does not describe. The load-budget sheet resolves any `/data/` resource path instead of a fixed suffix list and no longer guesses `.parquet` for meta keys.
+
+- The `/status` page drops the diesel benchmark card. The source count now follows the eleven federal inputs, the change-date note includes inspection violation lines, the OOS files are labelled and linked as `oos_orders.parquet` / `oos_recent.json`, and small JSON downloads use their real `.json` names instead of `.parquet`.
 
 - The search box no longer searches on every keystroke. A query runs on Enter or the Search button, so a stray key cannot replace the results or the URL while typing. The field reset for a numeric scope still runs on submit.
 
