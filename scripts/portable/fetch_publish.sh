@@ -322,13 +322,21 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     s3.upload_file(str(src), bucket, prefix + name, ExtraArgs={'ContentType': content_type})
     uploaded += 1
 print(f'Uploaded {uploaded} objects, server-side copied {copied} unchanged objects')
-# The one mutable object: a constant pointer that any consumer can read
-# without knowing a generation id, a repository variable or a release asset.
-# It is overwritten at every publication; the generation it names is immutable.
-s3.put_object(Bucket=bucket, Key='data/generation.json', Body=(root / 'generation.json').read_bytes(), ContentType='application/json')
-print('Wrote the constant pointer data/generation.json')
 PY
 verify_public
+# The one mutable object: a constant pointer that any consumer can read
+# without knowing a generation id, a repository variable or a release asset.
+# It is overwritten only after the new generation's public bytes verified, so a
+# failed verification leaves the previous pointer in place.
+"$PYTHON" - <<'POINTER_PY'
+import json, os, pathlib
+import boto3
+from botocore.config import Config
+root = pathlib.Path(os.environ.get('STATE_DIR', 'data')) / 'export'
+s3 = boto3.client('s3', endpoint_url='https://' + os.environ['CLOUDFLARE_ACCOUNT_ID'] + '.r2.cloudflarestorage.com', region_name='auto', aws_access_key_id=os.environ['CLOUDFLARE_R2_ACCESS_KEY_ID'], aws_secret_access_key=os.environ['CLOUDFLARE_R2_SECRET_ACCESS_KEY'], aws_session_token=os.environ.get('CLOUDFLARE_R2_SESSION_TOKEN') or None, config=Config(connect_timeout=30, read_timeout=300, retries={'max_attempts': 3}))
+s3.put_object(Bucket=os.environ['R2_BUCKET'], Key='data/generation.json', Body=(root / 'generation.json').read_bytes(), ContentType='application/json')
+print('Wrote the constant pointer data/generation.json')
+POINTER_PY
 mkdir -p "$STATE_DIR/portable-published"
 cp data/export/publication-manifest.json "$STATE_DIR/portable-published/publication-manifest.json.part"
 cp data/export/generation.json "$STATE_DIR/portable-published/generation.json.part"

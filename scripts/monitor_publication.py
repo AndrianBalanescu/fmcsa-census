@@ -23,7 +23,8 @@ def fetch(url, headers=None):
     agent = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)" if host.endswith(("transportation.gov", "dot.gov", "eia.gov")) else "curl/8.5.0"
     request = urllib.request.Request(url, headers={"User-Agent": agent, "Accept-Encoding": "identity", **(headers or {})})
     with urllib.request.urlopen(request, timeout=30) as response:
-        limit = 4 if (headers or {}).get("Range") else 32 * 1024 * 1024
+        # processed/truck_analytics.json is ~37 MB on generation 20261224T191111Z.
+        limit = 4 if (headers or {}).get("Range") else 128 * 1024 * 1024
         body = response.read(limit + 1)
         if len(body) > limit:
             raise ValueError(f"{url}: response exceeds monitor read limit {limit}")
