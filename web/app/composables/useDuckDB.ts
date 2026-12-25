@@ -1,5 +1,6 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { siteUrl } from './useSiteUrl'
+import { onPublishedArtifactGenerationChange, readDatasetMeta, readPublishedJson } from './usePublishedArtifact'
 import {
   missingPredicateColumns,
   predicateCacheKey,
@@ -23,15 +24,59 @@ import {
 } from './useCensusCompanyFields'
 
 let db: DuckDB.AsyncDuckDB | null = null
-let conn: DuckDB.AsyncDuckDBConnection | null = null
-let initialization: Promise<{ db: DuckDB.AsyncDuckDB; conn: DuckDB.AsyncDuckDBConnection }> | null = null
+let conn: SerializedDuckDBConnection | null = null
+let initialization: Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> | null = null
 
-export async function getDuckDB() {
+export type DuckQueryPriority = 'foreground' | 'background'
+type DuckQueryTable = Awaited<ReturnType<DuckDB.AsyncDuckDBConnection['query']>>
+export interface DuckQueryOptions {
+  priority?: DuckQueryPriority
+  signal?: AbortSignal
+}
+export interface SerializedDuckDBConnection extends DuckDB.AsyncDuckDBConnection {
+  queryBackground(sql: string, signal?: AbortSignal): Promise<DuckQueryTable>
+}
+interface QueueMeasurement { priority: DuckQueryPriority; queuedMs: number; queryMs: number }
+const queryMeasurements: QueueMeasurement[] = []
+let queriesQueued = 0
+let queriesRunning = 0
+export function duckQueryQueueStats() {
+  return {
+    queued: queriesQueued,
+    running: queriesRunning,
+    recent: queryMeasurements.slice()
+  }
+}
+
+let foregroundQueue: Array<{ sql: string; resolve: (v: DuckQueryTable) => void; reject: (r: unknown) => void; enqueuedAt: number; priority: DuckQueryPriority; signal?: AbortSignal }> | null = null
+
+/** Execute a serialized query on the shared DuckDB-WASM connection with optional lane priority and AbortSignal. */
+export async function queryDuckDB(sql: string, options: DuckQueryOptions = {}): Promise<DuckQueryTable> {
+  const { conn } = await getDuckDB()
+  if (options.priority === 'background') {
+    return conn.queryBackground(sql, options.signal)
+  }
+  if (!options.signal) return conn.query(sql)
+  return new Promise<DuckQueryTable>((resolve, reject) => {
+    if (!foregroundQueue) {
+      conn.query(sql).then(resolve, reject)
+      return
+    }
+    if (options.signal?.aborted) {
+      reject(new DOMException('Query aborted before execution', 'AbortError'))
+      return
+    }
+    foregroundQueue.push({ sql, resolve, reject, enqueuedAt: performance.now(), priority: 'foreground', signal: options.signal })
+    queriesQueued = foregroundQueue.length
+  })
+}
+
+export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> {
   if (import.meta.server) throw new Error('Carrier database is available only in the browser')
-  if (db && conn) return { db, conn }
+  if (db && conn) return { db, conn: conn as SerializedDuckDBConnection }
   // Search, feed rows and summaries can arrive together on a cold page.
   // Publish only a fully connected engine, and share the in-flight initialization.
-  if (initialization) return initialization
+  if (initialization) return initialization as Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }>
   initialization = (async () => {
     const duckdb = await import('@duckdb/duckdb-wasm')
     const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles())
@@ -51,16 +96,86 @@ export async function getDuckDB() {
       // inspection docket rendered "no events" for a carrier with 17,886 federal
       // rows). Serialize every query on this shared connection through one
       // promise chain; callers keep using conn.query(sql) unchanged.
+      // Only one query enters duckdb-wasm at a time. User-visible foreground
+      // queries drain first without mid-burst interruption; background queries
+      // run when the foreground queue is idle, or once the oldest queued
+      // background query exceeds BACKGROUND_STARVATION_MS so it cannot starve.
       const rawQuery = connection.query.bind(connection)
-      let queryChain: Promise<unknown> = Promise.resolve()
-      ;(connection as any).query = (sql: string) => {
-        const run = queryChain.then(() => rawQuery(sql))
-        queryChain = run.then(() => undefined, () => undefined)
-        return run
+      type Task = {
+        sql: string
+        resolve: (value: DuckQueryTable) => void
+        reject: (reason: unknown) => void
+        enqueuedAt: number
+        priority: DuckQueryPriority
+        signal?: AbortSignal
       }
+      const foreground: Task[] = []
+      foregroundQueue = foreground
+      const background: Task[] = []
+      let drainRunning = false
+      const BACKGROUND_STARVATION_MS = 4000
+
+      const drain = async () => {
+        if (drainRunning) return
+        drainRunning = true
+        try {
+          while (foreground.length || background.length) {
+            let task: Task
+            const oldestBgWaitMs = background.length ? performance.now() - background[0]!.enqueuedAt : 0
+            if (foreground.length && (!background.length || oldestBgWaitMs < BACKGROUND_STARVATION_MS)) {
+              task = foreground.shift()!
+            } else if (background.length) {
+              task = background.shift()!
+            } else {
+              task = foreground.shift()!
+            }
+
+            if (task.signal?.aborted) {
+              task.reject(new DOMException('Query aborted before execution', 'AbortError'))
+              continue
+            }
+
+            const queuedMs = performance.now() - task.enqueuedAt
+            const started = performance.now()
+            queriesRunning = 1
+            try {
+              const result = await rawQuery(task.sql) as DuckQueryTable
+              task.resolve(result)
+            } catch (error) {
+              task.reject(error)
+            } finally {
+              queriesRunning = 0
+              queryMeasurements.push({ priority: task.priority, queuedMs, queryMs: performance.now() - started })
+              if (queryMeasurements.length > 200) queryMeasurements.shift()
+            }
+          }
+        } finally {
+          drainRunning = false
+          queriesQueued = foreground.length + background.length
+          if (foreground.length || background.length) void drain()
+        }
+      }
+
+      const enqueue = (sql: string, priority: DuckQueryPriority, signal?: AbortSignal): Promise<DuckQueryTable> =>
+        new Promise<DuckQueryTable>((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new DOMException('Query aborted before execution', 'AbortError'))
+            return
+          }
+          queriesQueued++
+          const bucket = priority === 'background' ? background : foreground
+          bucket.push({ sql, resolve, reject, enqueuedAt: performance.now(), priority, signal })
+          void drain()
+        })
+
+      const serialized = Object.assign(connection, {
+        query: (sql: string) => enqueue(sql, 'foreground'),
+        queryBackground: (sql: string, signal?: AbortSignal) => enqueue(sql, 'background', signal)
+      }) as SerializedDuckDBConnection
+
       db = engine
-      conn = connection
-      return { db: engine, conn: connection }
+      conn = serialized
+      return { db: engine, conn: serialized }
     } catch (error) {
       if (engine) {
         try { await engine.terminate() } catch (cleanupError) {
@@ -72,7 +187,7 @@ export async function getDuckDB() {
     } finally {
       URL.revokeObjectURL(workerUrl)
     }
-  })()
+  })() as Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }>
   try {
     return await initialization
   } finally {
@@ -169,25 +284,27 @@ export interface CensusPulse {
 }
 
 let snapshotStatsTask: Promise<SnapshotStats | null> | null = null
+onPublishedArtifactGenerationChange(() => {
+  snapshotStatsTask = null
+})
 
 /** The harvest's snapshot scalars. Null when this generation does not carry the file. */
 export function loadSnapshotStats(): Promise<SnapshotStats | null> {
   if (!snapshotStatsTask) {
-    snapshotStatsTask = (async () => {
-      try {
-        const res = await fetch(siteUrl('data/snapshot_stats.json'), { cache: 'no-cache' })
-        if (!res.ok) return null
-        const body = await res.json() as SnapshotStats
-        if (body?.schema_version !== 1 || !body.pool || !body.file_points) return null
-        return body
-      } catch {
-        return null
+    snapshotStatsTask = readPublishedJson<SnapshotStats>('snapshot_stats.json', {
+      cacheMode: 'revalidate',
+      validate: (value): value is SnapshotStats => {
+        const body = value as SnapshotStats | null
+        return Boolean(body && typeof body === 'object' && body.schema_version === 1 && body.pool && body.file_points)
       }
-    })().then((value) => {
-      // A transient failure must not downgrade the whole session to full-table
-      // scans. Keep a good value; forget a null so the next caller retries.
-      if (value === null) snapshotStatsTask = null
-      return value
+    }).then((result) => {
+      if (result.status === 'ok' || result.status === 'empty') return result.data
+      if (result.status === 'error') {
+        console.warn('snapshot_stats.json read failed; falling back to raw DuckDB SQL:', result.message)
+      }
+      // Absent or failed reads do not poison the session cache; next caller retries.
+      snapshotStatsTask = null
+      return null
     })
   }
   return snapshotStatsTask
@@ -1110,6 +1227,27 @@ export async function countCarrierInspections(dotNumber: number, extraWhere = ''
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return 0
   const { db, conn } = await getDuckDB()
+
+  // Fast path: unfiltered count can be answered directly from carrier_signals.parquet
+  if (!extraWhere.trim()) {
+    try {
+      const signals = await signalsSource()
+      if (signals) {
+        const url = await resolveDataSource(db, 'carrier_signals.parquet')
+        const cols = await availableColumns(conn, url)
+        if (cols.has('history_total')) {
+          const res = await conn.query(`SELECT history_total FROM ${signals} WHERE dot = ${cleanDot}`)
+          const row = res.toArray()[0] as { history_total?: number | null } | undefined
+          if (row?.history_total != null) {
+            return Number(row.history_total)
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`Could not read history_total from carrier_signals for DOT ${cleanDot}:`, err)
+    }
+  }
+
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const from = historyUrl.startsWith('omc_cache_') ? `'${historyUrl}'` : `'${historyUrl}'`
   const res = await conn.query(`
@@ -1475,6 +1613,25 @@ export async function getCurrentCleanStreak(dotNumber: number): Promise<number |
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return null
   const { db, conn } = await getDuckDB()
+
+  // Fast path: carrier_signals.parquet has current_clean_streak precalculated by harvest
+  try {
+    const signals = await signalsSource()
+    if (signals) {
+      const url = await resolveDataSource(db, 'carrier_signals.parquet')
+      const cols = await availableColumns(conn, url)
+      if (cols.has('current_clean_streak')) {
+        const res = await conn.query(`SELECT current_clean_streak FROM ${signals} WHERE dot = ${cleanDot}`)
+        const row = res.toArray()[0] as { current_clean_streak?: number | null } | undefined
+        if (row && row.current_clean_streak !== undefined) {
+          return row.current_clean_streak != null ? Number(row.current_clean_streak) : 0
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`Could not read precalculated clean streak for DOT ${cleanDot}, falling back to SQL:`, err)
+  }
+
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const historySource = `'${sqlLiteral(historyUrl)}'`
   const orderNewest = await runOrderNewestFirst(conn, historyUrl)
@@ -2815,14 +2972,20 @@ function parquetSource(src: string): string {
 }
 
 const columnCache = new Map<string, Set<string>>()
+const columnTasks = new Map<string, Promise<Set<string>>>()
 export async function availableColumns(conn: any, url: string): Promise<Set<string>> {
   const hit = columnCache.get(url)
   if (hit) return hit
+  const running = columnTasks.get(url)
+  if (running) return running
   const fromClause = url.startsWith('omc_cache_') ? `'${url}'` : `'${url}'`
-  const res = await conn.query(`DESCRIBE SELECT * FROM ${fromClause}`)
-  const cols = new Set<string>(res.toArray().map((r: any) => String(r.column_name)))
-  columnCache.set(url, cols)
-  return cols
+  const task = conn.query(`DESCRIBE SELECT * FROM ${fromClause}`).then((res: any) => {
+    const cols = new Set<string>(res.toArray().map((r: any) => String(r.column_name)))
+    columnCache.set(url, cols)
+    return cols
+  }).finally(() => columnTasks.delete(url))
+  columnTasks.set(url, task)
+  return task
 }
 function colExpr(prefix: string, cols: Set<string>, name: string, alias?: string): string {
   const as = alias ?? name
@@ -4953,14 +5116,19 @@ function normalizeEmail(raw: string): string {
 }// Every answer carries its vintage. Cached once per page load; a missing manifest
 // is not an error, it just means the answer cannot be dated.
 let snapshotPromise: Promise<string | null> | null = null
+onPublishedArtifactGenerationChange(() => {
+  snapshotPromise = null
+})
 async function snapshotStamp(): Promise<string | null> {
   if (!snapshotPromise) {
-    snapshotPromise = fetch(siteUrl('data/meta.json'), { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
-      .then((m: any) => (m?.generated_at ? String(m.generated_at) : null))
-      .catch(error => {
+    snapshotPromise = readDatasetMeta({ cacheMode: 'revalidate' })
+      .then(result => {
+        if (result.status === 'ok' || result.status === 'empty') {
+          return result.data.generated_at ? String(result.data.generated_at) : null
+        }
         // A failed manifest read is not "no vintage": log it so it is not silent.
-        console.warn('Snapshot vintage unavailable', error)
+        if (result.status === 'error') console.warn('Snapshot vintage unavailable:', result.message)
+        snapshotPromise = null
         return null
       })
   }

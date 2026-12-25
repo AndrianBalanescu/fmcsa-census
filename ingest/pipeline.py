@@ -86,6 +86,60 @@ SOURCE_PATHS = {
     "authority_history": os.path.join(RAW_DIR, "authority_history.csv"),
 }
 
+# Producer-owned source catalogue. meta.json carries this list so /status and
+# other readers render whatever the harvest actually covers instead of keeping
+# a second hand-maintained list. Order is the display order.
+SOURCE_CATALOG = {
+    "census": {
+        "name": "Carrier census",
+        "use": "Registration, contacts, fleet, and profile fields. Status I rows are a separate file.",
+    },
+    "carrier_awh": {
+        "name": "Authority and insurance snapshot",
+        "use": "Selected authority and insurance fields, joined by USDOT.",
+    },
+    "insurance": {
+        "name": "Motus insurance filings",
+        "use": "Every form row. broker_bonds.parquet keeps BMC-84/85.",
+    },
+    "inspections": {
+        "name": "Safety inspections",
+        "use": "Roadside inspection events used for history, shipper text, and safety counts.",
+    },
+    "crashes": {
+        "name": "Reported crashes",
+        "use": "Crash summaries and change events.",
+    },
+    "oos_orders": {
+        "name": "Out-of-service orders",
+        "use": "OOS orders. The open order is the row with no rescind date on this snapshot. STATUS is not the order status.",
+    },
+    "revocations": {
+        "name": "Authority suspensions",
+        "use": "Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.",
+    },
+    "roadside_units": {
+        "name": "Roadside units",
+        "use": "VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.",
+    },
+    "violations": {
+        "name": "SMS violation input",
+        "use": "Experimental. Monthly SMS calculation input. Not the inspection violation list.",
+    },
+    "inspection_violations": {
+        "name": "Inspection violations",
+        "use": "MCMIS violation lines. Code, text, and OOS flag, joined to the inspection by inspection id.",
+    },
+    "authority_history": {
+        "name": "Authority history",
+        "use": "Served date, action, and disposition for one USDOT. The card shows the newest 40.",
+    },
+}
+
+_WHOLE_FILE_NOTE = "SODA: the whole dataset, paged, saved here as one local file."
+_CHANGE_DATE_NOTE = "SODA: once that local file is on disk, rows with change_date at or after the newest stored value, merged by id. A row that leaves the federal extract stays until a full download."
+_CHANGE_DATE_VIOLATIONS_NOTE = "SODA: once that local file is on disk, rows with change_date at or after the newest stored value. Every stored line for an inspection_id in the delta is replaced. A row that leaves the federal extract stays until a full download."
+
 DATASET_FILES = (
     "carriers_details.parquet", "safety.parquet", "changes.parquet",
     "inspections_history.parquet", "carrier_shippers.parquet",
@@ -471,6 +525,38 @@ _CHANGE_DATE_SOURCES = {
 def _csv_header(path):
     with open(path, newline="", encoding="utf-8") as handle:
         return next(csv.reader(handle))
+
+
+def source_catalog():
+    """The source list this harvest covers, written into meta.json."""
+    missing = [key for key in SOURCE_IDS if key not in SOURCE_CATALOG]
+    if missing:
+        print(f"  [source] catalog metadata missing for {', '.join(missing)}; using the key as the name", file=sys.stderr)
+    extra = [key for key in SOURCE_CATALOG if key not in SOURCE_IDS]
+    if extra:
+        print(f"  [source] catalog entries not in SOURCE_IDS: {', '.join(extra)}; ignored", file=sys.stderr)
+    ordered = [key for key in SOURCE_CATALOG if key in SOURCE_IDS] + [key for key in SOURCE_IDS if key not in SOURCE_CATALOG]
+    rows = []
+    for key in ordered:
+        info = SOURCE_CATALOG.get(key, {})
+        name = info.get("name") or key
+        use = info.get("use") or "Source present in this generation; the status page has no description yet."
+        mode = "changes" if key in _CHANGE_DATE_SOURCES else "whole"
+        if mode == "whole":
+            download = _WHOLE_FILE_NOTE
+        elif key == "inspection_violations":
+            download = _CHANGE_DATE_VIOLATIONS_NOTE
+        else:
+            download = _CHANGE_DATE_NOTE
+        rows.append({
+            "key": key,
+            "id": SOURCE_IDS[key],
+            "name": name,
+            "use": use,
+            "mode": mode,
+            "download": download,
+        })
+    return rows
 
 
 def _max_change_date(path, column):
@@ -2183,6 +2269,7 @@ def write_dataset_meta(out_dir, source_versions=None):
         "derived_fields": derived_schema,
         "email_coverage": email_coverage,
         "census_status": census_status,
+        "source_catalog": source_catalog(),
     }
     if source_versions:
         meta["sources"] = {

@@ -1,5 +1,6 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { siteUrl } from './useSiteUrl'
+import { readDatasetMeta } from './usePublishedArtifact'
 
 // Local-first dataset cache (OPFS).
 //
@@ -16,7 +17,7 @@ const CACHE_DIR = 'tdot-cache'
 // search_index.parquet was dropped 2026-10-27: it was never queried (only
 // carriers_details, safety and changes are read), so caching it wasted 30.5 MB
 // of the offline download.
-const DATASET_FILES = [
+export const DATASET_FILES = [
   'carriers_details.parquet',
   'safety.parquet',
   'changes.parquet',
@@ -56,16 +57,13 @@ interface CacheManifest {
   dataset_version?: string
   generated_at?: string
 }
-let manifestRequest: Promise<CacheManifest | null> | null = null
-let manifestCheckedAt = 0
 function remoteMeta(refresh = false): Promise<CacheManifest | null> {
-  if (refresh || !manifestRequest || Date.now() - manifestCheckedAt > 60000) {
-    manifestCheckedAt = Date.now()
-    manifestRequest = fetch(siteUrl('data/meta.json'), { cache: 'no-cache' })
-      .then(res => { if (!res.ok) throw new Error(`Manifest HTTP ${res.status}`); return res.json() })
-      .catch(() => { manifestRequest = null; return null })
-  }
-  return manifestRequest!
+  return readDatasetMeta({ cacheMode: 'revalidate', refresh, revalidateTtlMs: 60_000 })
+    .then(result => {
+      if (result.status === 'ok' || result.status === 'empty') return result.data as CacheManifest
+      if (result.status === 'error') console.warn('Dataset manifest read failed:', result.message)
+      return null
+    })
 }
 const fileKey = (filename: string) => filename.replace(/\.parquet$/, '')
 async function remoteBytes(filename: string): Promise<number | null> {

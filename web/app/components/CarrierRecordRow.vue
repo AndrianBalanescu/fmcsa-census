@@ -93,6 +93,7 @@ async function loadInspectionStates() {
 async function start() {
   if (started) return
   started = true
+  void loadFleet()
   try {
     const [, streak] = await Promise.all([
       loadInspections(null, 1),
@@ -103,7 +104,6 @@ async function start() {
   }
   catch (error) { inspectionError.value = error instanceof Error ? error.message : String(error) }
   finally { inspectionLoading.value = false }
-  void loadFleet()
 }
 watch(() => props.focusQuery, async (query) => {
   if (!started || inspectionLoading.value) return

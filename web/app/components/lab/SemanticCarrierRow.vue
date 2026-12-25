@@ -14,7 +14,7 @@
  *   external federal link.
  */
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
-import { categoryCells } from '~/composables/useCategoryGaps'
+import CategoryGapChips from '~/components/CategoryGapChips.vue'
 import type { SnapshotOosMarket } from '~/composables/useDuckDB'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { googleImagesSearchUrl } from '~/utils/googleLinks'
@@ -87,8 +87,6 @@ const props = withDefaults(defineProps<{
   panel: false,
   jump: null
 })
-
-const gaps = computed(() => categoryCells(props.carrier, props.market))
 
 const eventsBlock = ref<HTMLElement | null>(null)
 const jumpYmd = computed(() => {
@@ -881,41 +879,25 @@ const CENSUS_JSON_URL = computed(() =>
           <span><Clock class="w-3 h-3" /> last inspection {{ formatDate(carrier.last_insp_date) }}</span>
           <span class="scr-events-window">last 24 months</span>
         </div>
-
-        <div v-if="filingSteps.length" class="scr-diffs" aria-label="Latest filing changes">
-          <div class="scr-diffs-head">
-            <span>Filing changes</span>
-            <small>latest {{ filingSteps.length }}</small>
-          </div>
-          <ol>
-            <li v-for="row in filingSteps" :key="row.change_id" :title="`${row.description} Observed ${filingObserved(row.first_observed_at)}.`">
-              <span class="label">{{ filingLabel(row) }}</span>
-              <span class="pair">
-                <span class="was">{{ filingShown(row.old_value) }}</span>
-                <span class="now">{{ filingShown(row.new_value) }}</span>
-              </span>
-              <span class="delta" :class="{ up: filingSignedStep(row).startsWith('+'), down: filingSignedStep(row).startsWith('-') }">{{ filingSignedStep(row) }}</span>
-              <span class="seen">{{ filingObserved(row.first_observed_at) }}</span>
-            </li>
-          </ol>
-        </div>
       </section>
     </div>
 
-    <div class="scr-category-gaps" aria-label="Seven roadside category gaps versus the pool">
-      <span v-for="gap in gaps" :key="gap.n" class="scr-category-gap" :class="`scr-category-gap--${gap.tone}`" :title="gap.title">
-        <span class="scr-gap-icon" aria-hidden="true">
-          <UnsafeDrivingMark v-if="gap.n === 1" />
-          <StatGlyph v-else-if="gap.n === 2" kind="crash" />
-          <HoursOfServiceMark v-else-if="gap.n === 3" />
-          <VehicleMaintenanceMark v-else-if="gap.n === 4" />
-          <DrugsMark v-else-if="gap.n === 5" />
-          <HazmatGapMark v-else-if="gap.n === 6" />
-          <DriverFitnessMark v-else-if="gap.n === 7" />
-        </span>
-        <b>{{ gap.n }}</b><span>{{ gap.label }}</span><strong>{{ gap.text }}</strong>
-      </span>
+    <div v-if="filingSteps.length" class="scr-diffs" aria-label="Latest filing changes">
+      <span class="scr-diffs-head">Filing changes <small>latest {{ filingSteps.length }}</small></span>
+      <ol>
+        <li v-for="row in filingSteps" :key="row.change_id" :title="`${row.description} Observed ${filingObserved(row.first_observed_at)}.`">
+          <span class="label">{{ filingLabel(row) }}</span>
+          <span class="pair">
+            <span class="was">{{ filingShown(row.old_value) }}</span>
+            <span class="now">{{ filingShown(row.new_value) }}</span>
+          </span>
+          <span class="delta" :class="{ up: filingSignedStep(row).startsWith('+'), down: filingSignedStep(row).startsWith('-') }">{{ filingSignedStep(row) }}</span>
+          <span class="seen">{{ filingObserved(row.first_observed_at) }}</span>
+        </li>
+      </ol>
     </div>
+
+    <CategoryGapChips size="expanded" :carrier="carrier" :market="market" />
     <InspectionPulse :dot="carrier.dot" @select-window="onPulseWindow">
       <template #lead>
         <button
@@ -1060,42 +1042,6 @@ const CENSUS_JSON_URL = computed(() =>
   cursor: pointer;
 }
 .scr-groups-btn:hover { background: var(--omc-chart-soft); }
-.scr-category-gaps {
-  grid-column: 1 / -1;
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
-  margin: 0 0 8px;
-}
-.scr-category-gap {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  align-items: center;
-  gap: 1px 4px;
-  min-width: 0;
-  padding: 3px 5px;
-  border-radius: 5px;
-  background: var(--omc-slate-200);
-  color: var(--omc-slate-700);
-  font-size: 10px;
-  line-height: 1.15;
-}
-.scr-gap-icon { grid-row: span 2; display: flex; align-items: center; }
-.scr-gap-icon :deep(svg),
-.scr-gap-icon :deep(.stat-glyph) { width: 13px; height: 13px; flex: none; }
-.scr-gap-icon :deep(svg.drugs-pair) { width: 18px; }
-.scr-category-gap > b { grid-row: span 2; font-size: 10px; }
-.scr-category-gap > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scr-category-gap > strong { font-variant-numeric: tabular-nums; }
-.scr-category-gap--clean { background: #cfe6b8; color: #14532d; }
-.scr-category-gap--marked { background: #f6e4e6; color: #9f1239; }
-.scr-category-gap--same { background: var(--omc-slate-200); color: var(--omc-slate-700); }
-.scr-category-gap--none { background: #f1f5f9; color: var(--omc-slate-500); }
-@media (max-width: 600px) {
-  .scr-category-gaps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .scr-category-gap { grid-template-columns: auto auto minmax(0, 1fr); padding: 3px; gap: 1px 3px; font-size: 9px; }
-}
 .scr-row {
   --scr-bg: var(--omc-slate-50);
   --scr-border: var(--omc-slate-200);
@@ -1280,12 +1226,11 @@ const CENSUS_JSON_URL = computed(() =>
 }
 @media (max-width: 1100px) {
   .scr-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 .scr-row--panel .scr-body,
 .scr-row--panel .scr-body.scr-body--trio { grid-template-columns: 1fr; }
 .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 720px) {
+@media (max-width: 700px) {
   .scr-body,
   .scr-row--panel .scr-body,
   .scr-row--panel .scr-body.scr-body--trio,
@@ -1451,10 +1396,12 @@ const CENSUS_JSON_URL = computed(() =>
 /* fleet block */
 .scr-fleet { display: flex; flex-direction: column; gap: 5px; }
 .scr-fleet-btn {
-  display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; align-self: flex-start;
+  max-width: 100%;
   font-size: 11px; font-weight: 600; color: #0e7490;
   background: #f0f9ff; border: 1px solid #bae6fd;
-  border-radius: 6px; padding: 2px 8px; cursor: pointer;
+  border-radius: 6px; padding: 4px 8px; cursor: pointer;
+  white-space: normal; line-height: 1.35;
 }
 .scr-fleet-btn:hover { background: #e0f2fe; }
 .scr-fleet-loading {
@@ -1610,19 +1557,19 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-git.up{color:#047857}
 .scr-git.down{color:#be123c}
 .scr-diffs{
-  margin-top:4px;
-  padding-top:4px;
-  border-top:1px dashed var(--scr-border);
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px 8px;
+  padding:4px 10px;
+  border-top:1px solid var(--scr-border);
   font-size:11px;
   line-height:1.25;
   min-width:0;
 }
 .scr-diffs-head{
-  display:flex;
-  align-items:baseline;
-  justify-content:space-between;
-  gap:8px;
-  padding:0 0 2px;
+  flex:0 0 auto;
+  white-space:nowrap;
   font-size:10px;
   font-weight:700;
   letter-spacing:.04em;
@@ -1637,21 +1584,29 @@ const CENSUS_JSON_URL = computed(() =>
   color:#7a8793;
 }
 .scr-diffs ol{
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  flex:1 1 0;
+  min-width:0;
   margin:0;
   padding:0;
   list-style:none;
 }
 .scr-diffs li{
-  display:flex;
+  display:inline-flex;
   align-items:baseline;
-  gap:6px;
-  padding:1px 0;
+  gap:5px;
+  padding:1px 6px;
   min-width:0;
+  max-width:100%;
+  background:var(--omc-surface);
+  border:1px solid #dce5e9;
+  border-radius:4px;
 }
 .scr-diffs .label{
-  flex:1 1 auto;
   min-width:0;
-  color:#334155;
+  color:#536371;
   font-weight:600;
   white-space:nowrap;
   overflow:hidden;
@@ -1671,10 +1626,8 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-diffs .now::before{content:"→ ";color:#94a3b8;font-weight:500;text-decoration:none}
 .scr-diffs .delta{
   flex:0 0 auto;
-  min-width:3.4rem;
   font-variant-numeric:tabular-nums;
   color:var(--omc-slate-500);
-  text-align:right;
   font-weight:700;
 }
 .scr-diffs .delta.up{color:#047857}
@@ -1714,12 +1667,12 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-body { align-items: stretch; }
 .scr-region--trucks,
 .scr-region--drivers,
-.scr-region--events { padding: 4px 8px 5px; gap: 3px; }
+.scr-region--events { padding: 8px 10px; gap: 7px; }
 .scr-headrow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: 6px 8px;
   min-width: 0;
 }
 .scr-headrow .scr-region-title { flex: 0 0 auto; }
@@ -1793,28 +1746,37 @@ const CENSUS_JSON_URL = computed(() =>
   font-weight: 500;
   color: #7a8793;
 }
-.scr-fleet { gap: 3px; }
-.scr-models { gap: 2px; }
-.scr-shippers { gap: 3px; padding-top: 4px; margin-top: 1px; }
-.scr-events-foot { margin-top: 1px; }
+.scr-fleet { gap: 6px; }
+.scr-models { gap: 4px; }
+.scr-shippers { gap: 6px; padding-top: 7px; margin-top: 4px; }
+.scr-events-foot { margin-top: 4px; }
+.scr-sightings { gap: 4px; }
 .scr-insp-head, .scr-frac, .scr-region { min-width: 0; }
 .scr-insp-head > span, .scr-subcount { min-width: 0; }
 @container scr (max-width: 1100px) {
   .scr-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .scr-headrow .scr-big-num,
   .scr-headrow .scr-big--slim .scr-big-num { font-size: 14px; }
   .scr-split, .scr-event-cols { grid-template-columns: minmax(0, 1fr); }
   .scr-insp-head { flex-wrap: wrap; }
   .scr-insp-head b, .scr-event-cols .scr-stat > b { font-size: 13px; }
+  .scr-subcount, .scr-fleet-note, .scr-makes-item { white-space: normal; }
 }
-@container scr (max-width: 680px) {
+@container scr (max-width: 700px) {
   .scr-body,
   .scr-row--panel .scr-body,
   .scr-row--panel .scr-body.scr-body--trio,
-  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio { grid-template-columns: minmax(0, 1fr); }
+  .scr-row:not(.scr-row--panel) .scr-body.scr-body--trio {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    background: transparent;
+  }
   .scr-summary-grid { grid-template-columns: auto minmax(0, 1fr); }
   .scr-split, .scr-event-cols { grid-template-columns: minmax(0, 1fr); }
+  .scr-region--trucks,
+  .scr-region--drivers,
+  .scr-region--events { padding: 8px 10px; gap: 7px; }
 }
 @container scr (max-width: 520px) {
   .scr-diffs li { font-size: 12px; }
@@ -1858,7 +1820,7 @@ const CENSUS_JSON_URL = computed(() =>
     padding: 6px 10px;
   }
   .scr-fleet-note { flex-wrap: wrap; }
-  .scr-category-gaps { padding: 0 8px; box-sizing: border-box; }
+  :deep(.category-gaps--expanded) { padding: 0 8px; box-sizing: border-box; }
   .scr-insp, .scr-event-cols .scr-stat { border-radius: 10px; }
 }
 </style>

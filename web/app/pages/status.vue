@@ -3,6 +3,7 @@ import { computed, ref, onMounted } from 'vue'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { type DatasetMeta } from '~/composables/useDatasetSync'
 import { QC_COMPARE_FIELD_COUNT } from '~/composables/useQcMobile'
+import { DATASET_FILES } from '~/composables/useDatasetCache'
 import {
   CheckCircle,
   ExternalLink,
@@ -18,7 +19,6 @@ import {
   ShieldCheck,
   ArrowRight
 } from 'lucide-vue-next'
-import FuelBenchmarkCard from '~/components/FuelBenchmarkCard.vue'
 
 interface InputFileReceipt {
   csv_sha256?: string
@@ -30,6 +30,10 @@ interface ChangeFeedMeta {
   generated_at?: string
   sources?: Record<string, number | string>
   input_files?: Record<string, InputFileReceipt>
+}
+
+interface PublicationManifest {
+  files?: Record<string, { sha256?: string; bytes?: number }>
 }
 
 interface SourceInput {
@@ -44,6 +48,7 @@ interface SourceInput {
 // The CSVs ingest/pipeline.py downloads. URLs match SOURCE_IDS and the CSV map there.
 const WHOLE_FILE = 'SODA: the whole dataset, paged, saved here as one local file.'
 const CHANGE_DATE = 'SODA: once that local file is on disk, rows with change_date at or after the newest stored value, merged by id. A row that leaves the federal extract stays until a full download.'
+const CHANGE_DATE_VIOLATIONS = 'SODA: once that local file is on disk, rows with change_date at or after the newest stored value. Every stored line for an inspection_id in the delta is replaced. A row that leaves the federal extract stays until a full download.'
 
 const INPUTS: SourceInput[] = [
   { key: 'census', id: 'az4n-8mr2', name: 'Carrier census', use: 'Registration, contacts, fleet, and profile fields. Status I rows are a separate file.', download: WHOLE_FILE, mode: 'whole' },
@@ -55,28 +60,30 @@ const INPUTS: SourceInput[] = [
   { key: 'revocations', id: 'wb4f-neki', name: 'Authority suspensions', use: 'Motus RevokeSuspend history. This is not the separate revocation dataset sa6p-acbp.', download: WHOLE_FILE, mode: 'whole' },
   { key: 'roadside_units', id: 'rbkj-cgst', name: 'Roadside units', use: 'VIN and plate readings recorded on an inspection. A plate here is one reading, not a fixed identity.', download: WHOLE_FILE, mode: 'whole' },
   { key: 'violations', id: '8mt8-2mdr', name: 'SMS violation input', use: 'Experimental. Monthly SMS calculation input. Not the inspection violation list.', download: WHOLE_FILE, mode: 'whole' },
-  { key: 'inspection_violations', id: '876r-jsdb', name: 'Inspection violations', use: 'MCMIS violation lines. Code, text, and OOS flag, joined to the inspection by inspection id.', download: CHANGE_DATE, mode: 'changes' },
+  { key: 'inspection_violations', id: '876r-jsdb', name: 'Inspection violations', use: 'MCMIS violation lines. Code, text, and OOS flag, joined to the inspection by inspection id.', download: CHANGE_DATE_VIOLATIONS, mode: 'changes' },
   { key: 'authority_history', id: '9mw4-x3tu', name: 'Authority history', use: 'Served date, action, and disposition for one USDOT. The card shows the newest 40.', download: WHOLE_FILE, mode: 'whole' }
 ]
+
+const SEARCH_FILE_KEYS = DATASET_FILES.map(name => name.replace(/\.parquet$/, ''))
 
 const PUBLISHED_GROUPS: { id: string; title: string; note: string; keys: string[] }[] = [
   {
     id: 'search',
     title: 'Kept for search',
-    note: 'These six can be stored in this browser. Later searches on this browser read that copy.',
-    keys: ['carriers_details', 'safety', 'changes', 'inspections_history', 'carrier_shippers', 'broker_bonds']
+    note: `These ${DATASET_FILES.length} can be stored in this browser. Later searches on this browser read that copy.`,
+    keys: SEARCH_FILE_KEYS
   },
   {
     id: 'open',
-    title: 'Read when a company is opened',
-    note: 'One USDOT at a time. Not part of the six-file download.',
+    title: 'Read on demand',
+    note: `Not part of the ${DATASET_FILES.length}-file download. Most read one USDOT when a company is opened; the VIN and plate index answers a VIN or plate query, and desk signals cover the list.`,
     keys: ['inspection_violations', 'violations', 'authority_history', 'roadside_units', 'vin_plate_index', 'insurance_filings', 'inactive_census', 'inactive_contacts', 'trailer_seen', 'carrier_signals']
   },
   {
     id: 'desk',
     title: 'Small files the desk reads',
-    note: 'Counts and boards. The desk reads these instead of scanning every roadside row. The company lists for one violation code are a separate file, read when that code is opened.',
-    keys: ['snapshot_stats', 'violation_codes', 'violation_code_tops', 'category_pool', 'vin_decode', 'vin_undecoded']
+    note: 'Counts, boards, and national OOS lists. The desk reads these instead of scanning every roadside row. The company lists for one violation code are a separate file, read when that code is opened.',
+    keys: ['snapshot_stats', 'violation_codes', 'violation_code_tops', 'category_pool', 'oos_orders', 'oos_recent', 'vin_decode', 'vin_undecoded']
   }
 ]
 
@@ -210,14 +217,23 @@ const OUTPUTS: Record<string, { label: string; desc: string }> = {
     label: 'Category pool',
     desc: 'National stop counts for the six category-gap cells. The desk reads this instead of scanning every roadside row.'
   },
+  oos_orders: {
+    label: 'OOS order rows',
+    desc: 'Every kept p2mt-9ige row sorted by USDOT, with order and rescind dates. STATUS is the registration letter, not the order status.'
+  },
+  oos_recent: {
+    label: 'Recent OOS lists and rescind pace',
+    desc: 'Company OOS orders and rescinds in the last 2 or 7 UTC days, with rescind pace. /stats reads this file.'
+  },
   snapshot_stats: {
     label: 'Snapshot scalars',
-    desc: 'Pooled out-of-service rates, the AVG boards, the four run boards, and the roadside date window for this generation.'
+    desc: 'Pooled out-of-service rates, AVG and run boards, category-gap boards, census and roadside coverage, and the roadside date window for this generation.'
   }
 }
 
 const meta = ref<DatasetMeta | null>(null)
 const feed = ref<ChangeFeedMeta | null>(null)
+const publication = ref<PublicationManifest | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const copiedKey = ref<string | null>(null)
@@ -262,10 +278,18 @@ function inputFile(key: string): InputFileReceipt | undefined {
   return feed.value?.input_files?.[key]
 }
 
+const manifestNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const path of Object.keys(publication.value?.files ?? {})) {
+    if (path.includes('/')) continue
+    const dot = path.lastIndexOf('.')
+    if (dot > 0) names.set(path.slice(0, dot), path)
+  }
+  return names
+})
+
 function manifestFileName(key: string): string {
-  if (key === 'violation_codes') return 'violation_codes.json'
-  if (key === 'violation_code_tops') return 'violation_code_tops.json'
-  return key in OUTPUTS || key === 'carrier_snapshot' ? `${key}.parquet` : `${key}.json`
+  return manifestNames.value.get(key) ?? key
 }
 
 function sumBytes(values: Array<number | undefined>): { bytes: number; n: number } | null {
@@ -302,6 +326,30 @@ const censusBits = computed(() => {
   if (typeof status.P === 'number') parts.push(`${status.P.toLocaleString()} pending`)
   if (typeof status.I === 'number') parts.push(`${status.I.toLocaleString()} inactive, not in search`)
   return parts.join(' · ')
+})
+
+const inputs = computed<SourceInput[]>(() => {
+  const catalog = meta.value?.source_catalog
+  if (Array.isArray(catalog) && catalog.length) {
+    return catalog
+      .filter(item => item && typeof item.key === 'string')
+      .map(item => ({
+        key: item.key,
+        id: String(item.id ?? ''),
+        name: String(item.name ?? item.key),
+        use: String(item.use ?? ''),
+        download: String(item.download ?? ''),
+        mode: item.mode === 'changes' ? 'changes' : 'whole'
+      }))
+  }
+  return INPUTS
+})
+const sourceKeys = computed(() => Object.keys(meta.value?.sources ?? {}))
+const sourceCount = computed(() => sourceKeys.value.length || inputs.value.length)
+const unknownSourceKeys = computed(() => sourceKeys.value.filter(key => !inputs.value.some(item => item.key === key)))
+const missingSourceKeys = computed(() => {
+  if (!sourceKeys.value.length) return []
+  return inputs.value.map(item => item.key).filter(key => !sourceKeys.value.includes(key))
 })
 
 const publishedGroups = computed(() => {
@@ -341,13 +389,15 @@ async function fetchStatus() {
   loading.value = true
   error.value = null
   try {
-    const [metaRes, feedRes] = await Promise.all([
+    const [metaRes, feedRes, manifestRes] = await Promise.all([
       fetch(siteUrl('data/meta.json'), { cache: 'no-store' }),
-      fetch(siteUrl('data/change-feed-meta.json'), { cache: 'no-store' })
+      fetch(siteUrl('data/change-feed-meta.json'), { cache: 'no-store' }),
+      fetch(siteUrl('data/publication-manifest.json'), { cache: 'no-store' })
     ])
     if (!metaRes.ok) throw new Error(`meta.json HTTP ${metaRes.status}`)
     meta.value = await metaRes.json()
     feed.value = feedRes.ok ? await feedRes.json() : null
+    publication.value = manifestRes.ok ? await manifestRes.json() : null
   } catch (err: unknown) {
     error.value = err instanceof Error ? err.message : 'Could not load the snapshot manifest'
   } finally {
@@ -359,7 +409,7 @@ onMounted(fetchStatus)
 
 useHead({
   title: 'Status & Sources — OhMyCarrier',
-  meta: [{ name: 'description', content: 'Oh! MyCarrier publishes one dated FMCSA snapshot. Ten federal extracts are cut into Parquet the browser can search. This page is the receipt: sizes, row counts, and SHA-256.' }]
+  meta: [{ name: 'description', content: `Oh! MyCarrier publishes one dated FMCSA snapshot. ${INPUTS.length} federal extracts are cut into Parquet the browser can search. This page is the receipt: sizes, row counts, and SHA-256.` }]
 })
 </script>
 
@@ -368,7 +418,7 @@ useHead({
     <header class="hero">
       <div class="hero-copy">
         <p class="kicker">Oh! MyCarrier · a public snapshot</p>
-        <h1>Ten federal files, cut so this browser can search them.</h1>
+        <h1>{{ sourceCount }} federal files, cut so this browser can search them.</h1>
         <p>
           This is one dated copy of public FMCSA extracts. Search runs in the tab.
           There is no account, and the query does not go to a server we run.
@@ -409,8 +459,8 @@ useHead({
         <p class="kicker on-light">How the search stays in the tab</p>
         <h2>The extracts are large. The search file is a slice.</h2>
         <p>
-          Ten public datasets. Their timestamps are read every five minutes, and this cut follows the publisher.
-          Inspections and crashes keep new <code>change_date</code> rows. The other eight are the whole file.
+          {{ sourceCount }} public datasets. Their timestamps are read every five minutes, and this cut follows the publisher.
+          Inspections, crashes, and inspection violation lines keep new <code>change_date</code> rows. The other eight are the whole file.
           Those files are cut into Parquet so opening one company reads that USDOT.
           A QCMobile call returns one carrier. This search is the whole file, and the same fields line up when you paste your own key.
         </p>
@@ -428,7 +478,7 @@ useHead({
       </div>
       <p v-else-if="loading && !meta" class="cut-wait">Sizes appear when the manifest loads.</p>
       <p class="cut-note">
-        The six files a search can keep on this computer are on
+        The {{ DATASET_FILES.length }} files a search can keep on this computer are on
         <NuxtLink to="/settings#browser-files">Settings</NuxtLink>.
         Citations, roadside units, and authority history stay on the publication and are read for the company you open.
       </p>
@@ -481,11 +531,13 @@ useHead({
 
     <section id="sources" class="status-block">
       <header>
-        <h2>The ten federal inputs</h2>
+        <h2>The {{ sourceCount }} federal inputs</h2>
         <p>The link is the dataset page, not a file download. A <code>rowsUpdatedAt</code> change means the publisher replaced the file. It is not a list of edited rows. The hash under each card is the local SODA file, not the retired <code>rows.csv</code> export.</p>
       </header>
+      <p v-if="unknownSourceKeys.length" class="status-note">meta.json lists source keys this page does not describe yet: {{ unknownSourceKeys.join(', ') }}.</p>
+      <p v-if="missingSourceKeys.length" class="status-note">The page lists source keys that are not in meta.json: {{ missingSourceKeys.join(', ') }}.</p>
       <div class="source-grid">
-        <article v-for="source in INPUTS" :key="source.key">
+        <article v-for="source in inputs" :key="source.key">
           <div class="source-title">
             <h3>{{ source.name }}</h3>
             <code>{{ source.id }}</code>
@@ -529,7 +581,8 @@ useHead({
     <section v-if="meta?.sha256" id="files" class="status-block">
       <header>
         <h2>Files this snapshot publishes</h2>
-        <p>Grouped by how the browser uses them. The row count is that file, not a national total. Download saves that one file to the downloads folder, which is a different place from the six files <NuxtLink to="/settings#browser-files">Settings</NuxtLink> can keep in this browser.</p>
+        <p>Grouped by how the browser uses them. The row count is that file, not a national total. Download saves that one file to the downloads folder, which is a different place from the {{ DATASET_FILES.length }} files <NuxtLink to="/settings#browser-files">Settings</NuxtLink> can keep in this browser. This list covers files hashed in <code>meta.json</code>; other published files, such as stats pages, fuel JSON, and the VIN decode cache, are recorded in <a :href="siteUrl('data/publication-manifest.json')" download>publication-manifest.json</a>.</p>
+        <p v-if="meta?.sha256 && !publication" class="status-note">publication-manifest.json is not in this generation, so download filenames are hidden.</p>
       </header>
       <div v-for="group in publishedGroups" :key="group.id" class="file-group">
         <h3>{{ group.title }}</h3>
@@ -545,7 +598,7 @@ useHead({
               <span class="file-size">
                 {{ fmtBytes(meta.bytes?.[file]) }}
                 <template v-if="meta.row_counts?.[file] != null"> · {{ meta.row_counts[file].toLocaleString() }} rows</template>
-                <a :href="siteUrl(`data/${manifestFileName(file)}`)" download title="Download this file"><Download class="w-3.5 h-3.5" /></a>
+                <a v-if="manifestNames.has(file)" :href="siteUrl(`data/${manifestFileName(file)}`)" download title="Download this file"><Download class="w-3.5 h-3.5" /></a>
               </span>
             </div>
             <details v-if="meta.sha256[file]" class="receipt">
@@ -562,8 +615,6 @@ useHead({
         </div>
       </div>
     </section>
-
-    <FuelBenchmarkCard />
 
     <section class="status-block method">
       <header>

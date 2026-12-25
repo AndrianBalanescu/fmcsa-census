@@ -375,6 +375,7 @@ body { margin: 0; background: var(--omc-bg, var(--omc-bg)); }
 .carrier-workspace .stats-key-host .desk-explain.on { border-color: #9dcec4; color: var(--omc-accent-ink); background: #e7f6f2; }
 .carrier-workspace .stats-key-host .desk-label-switch { width: auto; min-width: 32px; padding: 0 8px; gap: 5px; font-size: 11px; font-weight: 700; }
 .carrier-workspace .stats-key-host .desk-label-switch.on { border-color: #9dcec4; color: var(--omc-accent-ink); background: #e7f6f2; }
+.carrier-workspace .stats-key-host .desk-label-switch:focus-visible { outline: 2px solid var(--omc-accent-ink); outline-offset: 2px; }
 .carrier-workspace .stats-key-host .label-switch-track { position: relative; width: 18px; height: 10px; flex: none; border-radius: 999px; background: #cbd5e1; transition: background .15s ease; }
 .carrier-workspace .stats-key-host .desk-label-switch.on .label-switch-track { background: var(--omc-accent-ink); }
 .carrier-workspace .stats-key-host .label-switch-knob { position: absolute; top: 1px; left: 1px; width: 8px; height: 8px; border-radius: 999px; background: #fff; transition: transform .15s ease; }

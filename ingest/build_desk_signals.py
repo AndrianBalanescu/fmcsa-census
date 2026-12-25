@@ -812,7 +812,7 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
         con.execute(f"""
             CREATE OR REPLACE TEMP TABLE runs AS
             WITH ordered AS (
-                SELECT dot,
+                SELECT dot, st,
                     row_number() OVER (PARTITION BY dot ORDER BY {run_order}) AS n,
                     (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
                       AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean,
@@ -832,13 +832,26 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
                 SELECT dot, kind, max(cnt)::UINTEGER AS streak
                 FROM (SELECT dot, kind, count(*)::UINTEGER AS cnt FROM tagged GROUP BY dot, kind, grp)
                 GROUP BY dot, kind
+            ), summary AS (
+                SELECT dot, count(*)::UINTEGER AS history_total,
+                    -- The current run starts at n=1. run_clean remains the longest
+                    -- clean run anywhere in the ordered history.
+                    count(*) FILTER (WHERE clean AND n < coalesce(
+                        min(n) FILTER (WHERE NOT clean), count(*) + 1
+                    ))::UINTEGER AS current_clean_streak,
+                    to_json(list(DISTINCT upper(trim(st)) ORDER BY upper(trim(st)))
+                        FILTER (WHERE st IS NOT NULL AND regexp_matches(upper(trim(st)), '^[A-Z]{2}$'))) AS states
+                FROM ordered GROUP BY dot
             )
             SELECT dot,
                 max(streak) FILTER (WHERE kind = 'clean') AS run_clean,
                 max(streak) FILTER (WHERE kind = 'violation') AS run_violation,
                 max(streak) FILTER (WHERE kind = 'vclear') AS run_vclear,
-                max(streak) FILTER (WHERE kind = 'dclear') AS run_dclear
-            FROM best GROUP BY dot
+                max(streak) FILTER (WHERE kind = 'dclear') AS run_dclear,
+                max(history_total) AS history_total,
+                max(current_clean_streak) AS current_clean_streak,
+                max(states) AS states
+            FROM best NATURAL JOIN summary GROUP BY dot
         """)
         for kind, column in [("clean", "run_clean"), ("violation", "run_violation"), ("vclear", "run_vclear"), ("dclear", "run_dclear")]:
             rows = con.execute(f"""
@@ -876,7 +889,7 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
             ]
             run_carriers[kind] = con.execute(f"SELECT count(*) FROM runs WHERE {column} IS NOT NULL").fetchone()[0]
     else:
-        con.execute("CREATE OR REPLACE TEMP TABLE runs (dot UINTEGER, run_clean UINTEGER, run_violation UINTEGER, run_vclear UINTEGER, run_dclear UINTEGER)")
+        con.execute("CREATE OR REPLACE TEMP TABLE runs (dot UINTEGER, run_clean UINTEGER, run_violation UINTEGER, run_vclear UINTEGER, run_dclear UINTEGER, history_total UINTEGER, current_clean_streak UINTEGER, states VARCHAR)")
 
     avg_board_rows = con.execute(f"""
         WITH scored AS (
@@ -916,14 +929,18 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
     # ---- one row per DOT ----------------------------------------------------
     temporary = out_parquet + ".part"
     part = _sql_string(temporary)
-    con.execute(f"""
+    previous_threads = con.execute("SELECT current_setting('threads')").fetchone()[0]
+    con.execute("SET threads=1")
+    try:
+        con.execute(f"""
         COPY (
             SELECT
                 coalesce(f.dot, c.dot, v.dot, r.dot) AS dot,
                 f.fp_vehicle, f.fp_driver, f.fp_avg, f.fp_place,
                 c.cat_stops, c.cat_unsafe, c.cat_hos, c.cat_maint, c.cat_drugs, c.cat_hazmat, c.cat_fitness,
                 v.vin_seen,
-                r.run_clean, r.run_violation, r.run_vclear, r.run_dclear
+                r.run_clean, r.run_violation, r.run_vclear, r.run_dclear,
+                r.history_total, r.current_clean_streak, r.states
             FROM fp f
             FULL OUTER JOIN cat c ON c.dot = f.dot
             FULL OUTER JOIN vin_seen v ON v.dot = coalesce(f.dot, c.dot)
@@ -933,7 +950,9 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
             WHERE coalesce(f.dot, c.dot, v.dot, r.dot) IS NOT NULL
             ORDER BY dot
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)
-    """)
+        """)
+    finally:
+        con.execute(f"SET threads={previous_threads}")
     rows = con.execute(f"SELECT count(*) FROM read_parquet('{part}')").fetchone()[0]
     if rows < 1:
         raise RuntimeError("carrier_signals came out empty; refusing to publish an empty artifact")

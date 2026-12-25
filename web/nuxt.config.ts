@@ -140,9 +140,21 @@ export default defineNuxtConfig({
       dataBaseUrl: dataProxy ? '' : (process.env.NUXT_PUBLIC_DATA_BASE_URL || '')
     }
   },
-  vite: dataProxy
-    ? { plugins: [devDataPlugin(dataProxy)] }
-    : undefined,
+  vite: {
+    build: {
+      cssCodeSplit: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/chart.js') || id.includes('node_modules/@kurkle/color')) {
+              return 'vendor-charts'
+            }
+          }
+        }
+      }
+    },
+    ...(dataProxy ? { plugins: [devDataPlugin(dataProxy)] } : {})
+  },
   ssr: true,
   css: [
     '~/assets/css/system.css',
@@ -180,7 +192,8 @@ export default defineNuxtConfig({
     }
   },
   modules: [
-    '@unocss/nuxt'
+    '@unocss/nuxt',
+    '@pinia/nuxt'
   ],
   nitro: {
     preset: 'static',

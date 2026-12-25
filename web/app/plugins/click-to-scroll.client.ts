@@ -1,3 +1,5 @@
+import { onScopeDispose } from 'vue'
+
 const GATE = '.obs-scroll-gate, .model-scroll, .side-scroll'
 
 function gateOf(target: EventTarget | null): HTMLElement | null {
@@ -13,22 +15,38 @@ function releaseOthers(keep: HTMLElement | null) {
 }
 
 export default defineNuxtPlugin(() => {
-  document.addEventListener('pointerdown', (event) => {
+  let active = true
+
+  const onPointerDown = (event: PointerEvent) => {
     const gate = gateOf(event.target)
     releaseOthers(gate)
     if (gate) gate.classList.add('scroll-armed')
-  }, true)
+  }
 
-  document.addEventListener('wheel', (event) => {
+  const onWheel = (event: WheelEvent) => {
+    if (event.deltaY === 0 || event.ctrlKey || event.metaKey) return
     const gate = gateOf(event.target)
-    if (!gate || event.deltaY === 0) return
-    const armed = gate.classList.contains('scroll-armed')
+    if (!gate) return
+    if (!gate.classList.contains('scroll-armed')) return
     const max = gate.scrollHeight - gate.clientHeight
     const atTop = gate.scrollTop <= 0 && event.deltaY < 0
     const atBottom = gate.scrollTop >= max - 1 && event.deltaY > 0
-    if (!armed || max <= 1 || atTop || atBottom) {
-      event.preventDefault()
-      window.scrollBy(0, event.deltaY)
+    if (max <= 1 || atTop || atBottom) {
+      // Release the armed inner scroll so native page scrolling (and trackpad inertia) takes over.
+      gate.classList.remove('scroll-armed')
     }
-  }, { capture: true, passive: false })
+  }
+
+  document.addEventListener('pointerdown', onPointerDown, true)
+  document.addEventListener('wheel', onWheel, { capture: true, passive: true })
+
+  const cleanup = () => {
+    if (!active) return
+    active = false
+    document.removeEventListener('pointerdown', onPointerDown, true)
+    document.removeEventListener('wheel', onWheel, true)
+  }
+
+  onScopeDispose(cleanup)
+  if (import.meta.hot) import.meta.hot.dispose(cleanup)
 })

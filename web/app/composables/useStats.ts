@@ -1,4 +1,5 @@
-import { siteBase, siteUrl } from './useSiteUrl'
+import { siteUrl } from './useSiteUrl'
+import { onPublishedArtifactGenerationChange, readPublishedJson } from './usePublishedArtifact'
 
 export interface StatLeaderItem {
   rank?: number
@@ -190,14 +191,27 @@ const STATS_CACHE = 'tdot-stats-scope-v1'
 let statsIndexPromise: Promise<CompiledStatsIndex> | null = null
 let inspectionAnalyticsPromise: Promise<InspectionAnalytics | null> | null = null
 const scopeCache = new Map<string, Record<string, StatLeaderItem[]>>()
+
+onPublishedArtifactGenerationChange(() => {
+  statsIndexPromise = null
+  inspectionAnalyticsPromise = null
+  scopeCache.clear()
+})
 export async function loadCompiledStatsIndex(refresh = false): Promise<CompiledStatsIndex> {
   if (refresh) statsIndexPromise = null
   if (!statsIndexPromise) {
-    statsIndexPromise = fetch(siteUrl('data/stats/index.json'), { cache: 'no-cache' }).then(async res => {
-      if (!res.ok) throw new Error(`Stats index unavailable (HTTP ${res.status})`)
-      const index = await res.json() as CompiledStatsIndex
-      if (index.schema_version !== 1 || !index.scopes?.ALL) throw new Error('Unsupported compiled stats index')
-      return index
+    statsIndexPromise = readPublishedJson<CompiledStatsIndex>('stats/index.json', {
+      cacheMode: 'revalidate',
+      refresh,
+      validate: (value): value is CompiledStatsIndex => {
+        const idx = value as CompiledStatsIndex | null
+        return Boolean(idx && typeof idx === 'object' && idx.schema_version === 1 && idx.scopes?.ALL)
+      }
+    }).then(result => {
+      if (result.status === 'ok' || result.status === 'empty') return result.data
+      statsIndexPromise = null
+      if (result.status === 'absent') throw new Error(result.message)
+      throw new Error(result.message || 'Unsupported compiled stats index')
     }).catch(error => { statsIndexPromise = null; throw error })
   }
   return statsIndexPromise
@@ -214,21 +228,20 @@ export async function loadInspectionAnalytics(refresh = false): Promise<Inspecti
       } catch {
         // Proceed to same-origin / R2 standalone artifact
       }
-      const urls = [
-        `${siteBase()}data/inspection_analytics.json`,
-        siteUrl('data/inspection_analytics.json')
-      ]
-      for (const url of urls) {
-        try {
-          const res = await fetch(url, { cache: refresh ? 'reload' : 'no-cache' })
-          if (res.ok) {
-            const payload = await res.json() as InspectionAnalytics
-            if (payload?.summary_by_scope?.ALL) return payload
+      let lastError: string | null = null
+      for (const path of ['inspection_analytics.json'] as const) {
+        const result = await readPublishedJson<InspectionAnalytics>(path, {
+          cacheMode: 'revalidate',
+          refresh,
+          validate: (value): value is InspectionAnalytics => {
+            const p = value as InspectionAnalytics | null
+            return Boolean(p && typeof p === 'object' && p.summary_by_scope?.ALL)
           }
-        } catch {
-          // Try next candidate
-        }
+        })
+        if (result.status === 'ok' || result.status === 'empty') return result.data
+        if (result.status === 'error') lastError = result.message
       }
+      if (lastError) console.warn('Inspection analytics read failed:', lastError)
       return null
     })()
   }

@@ -24,6 +24,10 @@ function resolveBase(): string {
 }
 
 export function siteBase(): string {
+  if (import.meta.server) {
+    const base = useRuntimeConfig().app.baseURL || '/'
+    return base.endsWith('/') ? base : `${base}/`
+  }
   return resolveBase()
 }
 

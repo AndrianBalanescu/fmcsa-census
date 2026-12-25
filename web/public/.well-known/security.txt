@@ -1,5 +1,5 @@
 Contact: mailto:hi@ohmycarrier.com
-Expires: 2027-12-31T00:00:00.000Z
+Expires: 2027-06-30T00:00:00.000Z
 Preferred-Languages: en, ro
 Canonical: https://ohmycarrier.com/.well-known/security.txt
 Policy: https://ohmycarrier.com/

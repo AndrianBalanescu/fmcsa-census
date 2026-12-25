@@ -41,7 +41,6 @@ const boxStyle = computed(() => ({
 const fitStyle = computed(() => ({
   '--record-fit': String(fit.value),
   width: fitBox.value.width ? `${fitBox.value.width / fit.value}px` : undefined,
-  height: fitBox.value.height ? `${fitBox.value.height / fit.value}px` : undefined,
 }))
 const fitBox = ref({ width: 0, height: 0 })
 const rowStyle = computed(() => ({
@@ -277,7 +276,7 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   top: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   padding-top: 14px;
   background: #f7fafb;
   border-bottom: 1px solid var(--omc-line);
@@ -318,9 +317,9 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
     inset 0 1px 4px rgba(185, 45, 45, 0.2);
 }
 .record-fit-slot {
-  flex: 1 1 auto;
+  flex: none;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 .record-fit {
   display: flex;
@@ -334,7 +333,7 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   border-bottom: 1px solid var(--omc-line);
 }
 .record-panel-row :deep(.crow) { border-bottom: 0; width: 100%; }
-.record-panel-body { flex: 1 1 auto; overflow: auto; min-height: 0; height: 100%; padding: 8px 12px 22px; }
+.record-panel-body { flex: none; overflow: visible; padding: 10px 12px 36px; }
 .record-panel-edge {
   position: absolute;
   z-index: 4;
@@ -374,11 +373,9 @@ watch(() => [props.carrier.dot, height.value, mode.value] as const, () => { queu
   .record-panel-row {
     width: 100% !important;
     margin-left: 0 !important;
-    max-height: 42vh;
-    overflow: auto;
   }
   .record-panel-rail { display: none; }
-  .record-panel-body { padding: 8px 8px 28px; }
+  .record-panel-body { padding: 8px 8px 36px; }
 }
 .record-panel-rail .sheet-edge,
 .record-panel-resize .sheet-edge { pointer-events: auto; }

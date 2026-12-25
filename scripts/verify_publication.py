@@ -55,6 +55,25 @@ def verify_local_manifest(root):
     hashes, sizes = manifest.get("sha256"), manifest.get("bytes")
     if not isinstance(hashes, dict) or not isinstance(sizes, dict):
         raise ValueError("meta.json must contain sha256 and bytes objects")
+    catalog = manifest.get("source_catalog")
+    if catalog is not None:
+        if not isinstance(catalog, list):
+            raise ValueError("meta.json source_catalog must be a list")
+        catalog_keys = []
+        for entry in catalog:
+            if not isinstance(entry, dict):
+                raise ValueError("meta.json source_catalog entries must be objects")
+            for field in ("key", "id", "name", "use", "mode", "download"):
+                if not isinstance(entry.get(field), str) or not entry[field].strip():
+                    raise ValueError(f"meta.json source_catalog entry missing {field}")
+            if entry["mode"] not in ("whole", "changes"):
+                raise ValueError(f"meta.json source_catalog mode is invalid: {entry['mode']}")
+            catalog_keys.append(entry["key"])
+        if len(set(catalog_keys)) != len(catalog_keys):
+            raise ValueError("meta.json source_catalog has duplicate keys")
+        sources = manifest.get("sources")
+        if isinstance(sources, dict) and sources and set(catalog_keys) != set(sources):
+            raise ValueError("meta.json source_catalog keys do not match sources keys")
     files = []
     for name in REQUIRED_PARQUETS:
         path = root / f"{name}.parquet"
@@ -87,6 +106,30 @@ def verify_local_manifest(root):
         if path.is_file() and path.stat().st_size > 0:
             json.loads(path.read_text(encoding="utf-8"))
             files.append(path)
+    # Every key in meta.json is a dynamic artifact for this generation. Verify
+    # each one against its actual top-level file, including companions and any
+    # future file not named in the static lists above.
+    verified = {str(path.relative_to(root)) for path in files}
+    if set(hashes) != set(sizes):
+        raise ValueError("manifest sha256 and bytes keys do not match")
+    for key, expected_hash in hashes.items():
+        if not isinstance(expected_hash, str) or len(expected_hash) != 64 or any(char not in "0123456789abcdef" for char in expected_hash):
+            raise ValueError(f"manifest sha256 is malformed for key: {key}")
+        expected_size = sizes.get(key)
+        if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 0:
+            raise ValueError(f"manifest byte count is malformed for key: {key}")
+        matches = sorted(path for path in root.iterdir() if path.is_file() and path.stem == key)
+        if not matches:
+            raise ValueError(f"manifest key has no file in publication root: {key}")
+        path = matches[0]
+        relative = str(path.relative_to(root))
+        if expected_size != path.stat().st_size:
+            raise ValueError(f"manifest byte count mismatch: {path}")
+        if expected_hash != digest(path):
+            raise ValueError(f"manifest sha256 mismatch: {path}")
+        if relative not in verified:
+            files.append(path)
+            verified.add(relative)
     stats = root / "stats" / "index.json"
     if not stats.is_file() or stats.stat().st_size == 0:
         raise ValueError(f"required stats index missing: {stats}")

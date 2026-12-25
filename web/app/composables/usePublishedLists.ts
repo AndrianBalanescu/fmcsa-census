@@ -6,13 +6,7 @@ import {
   getStreakBoards,
   type StreakBoardRow
 } from '~/composables/useDuckDB'
-import {
-  CENSUS_CARGO_KEYS,
-  CENSUS_CONTACT_EXTRA_KEYS,
-  CENSUS_DRIVER_EXTRA_KEYS,
-  CENSUS_EQUIPMENT_KEYS,
-  CENSUS_IDENTITY_EXTRA_KEYS
-} from '~/composables/useCensusCompanyFields'
+import { CENSUS_DRIVER_EXTRA_KEYS } from '~/composables/useCensusCompanyFields'
 
 export interface PublishedList {
   id: string
@@ -36,56 +30,6 @@ export const PUBLISHED_LISTS: PublishedList[] = [
     id: 'driver_count_changes',
     title: 'Driver count changes',
     detail: 'Active-profile carriers with a driver, CDL, intrastate-driver, or driver-radius count step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'mileage_changes',
-    title: 'Reported mileage changes',
-    detail: 'Active-profile carriers with a reported-miles or mileage-year step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'mcs150_date_changes',
-    title: 'MCS-150 date changes',
-    detail: 'Active-profile carriers with an MCS-150 date step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'operation_changes',
-    title: 'Operation and hazmat changes',
-    detail: 'Active-profile carriers with an operation, hazmat, or general-freight step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'rating_changes',
-    title: 'Safety rating changes',
-    detail: 'Active-profile carriers with a safety-rating step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'authority_check_changes',
-    title: 'Authority check changes',
-    detail: 'Active-profile carriers with a property, passenger, household-goods, private, or enterprise check step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'registration_status_changes',
-    title: 'Registration status changes',
-    detail: 'Active-profile carriers with a status step or a return from inactive in the retained change ledger. Newest observation first. The total is distinct USDOTs. A carrier that left the active file is not on this list.'
-  },
-  {
-    id: 'company_identity_changes',
-    title: 'Company identity changes',
-    detail: 'Active-profile carriers with a legal name, DBA, officer, MC, organization, carrier/shipper, classification, DUNS, extra docket, or prior-revoke step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'contact_changes',
-    title: 'Contact and address changes',
-    detail: 'Active-profile carriers with a physical or mailing address, county, phone, fax, cell, email, or undeliverable-flag step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'cargo_type_changes',
-    title: 'Cargo type changes',
-    detail: 'Active-profile carriers with a census cargo-type flag or other-cargo description step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
-  },
-  {
-    id: 'equipment_count_changes',
-    title: 'Owned and leased equipment changes',
-    detail: 'Active-profile carriers with an owned, term-leased, or trip-leased equipment count step in the retained change ledger. Newest observation first. The total is distinct USDOTs.'
   },
   {
     id: 'largest_fleets',
@@ -175,22 +119,23 @@ const rankedDots = new Map<string, number[]>()
 const sharedKeys = new Map<string, string[]>()
 let scopeLoaded: Promise<void> | null = null
 let streaksLoaded: Promise<void> | null = null
+let cachedGeneration: string | null = null
+
+/** Clear cached leaderboard USDOT/key lists when the published dataset generation changes. */
+export function clearPublishedListsCache(nextGeneration?: string | null): void {
+  if (nextGeneration !== undefined && cachedGeneration !== null && cachedGeneration === nextGeneration) return
+  rankedDots.clear()
+  sharedKeys.clear()
+  scopeLoaded = null
+  streaksLoaded = null
+  if (nextGeneration !== undefined) cachedGeneration = nextGeneration
+}
 
 /** Ten list shortcuts for the search-history dialog. Opening one loads that list on the main page. */
 const HISTORY_QUICK_IDS = [
   'fill_changes',
   'fleet_count_changes',
   'driver_count_changes',
-  'mileage_changes',
-  'mcs150_date_changes',
-  'operation_changes',
-  'rating_changes',
-  'authority_check_changes',
-  'registration_status_changes',
-  'company_identity_changes',
-  'contact_changes',
-  'cargo_type_changes',
-  'equipment_count_changes',
   'largest_fleets',
   'largest_cdl',
   'most_inspections',
@@ -204,17 +149,7 @@ const HISTORY_QUICK_IDS = [
 
 const CHANGE_TYPE_LISTS: Record<string, string[]> = {
   fleet_count_changes: ['power_units_changed', 'truck_units_changed', 'bus_units_changed'],
-  driver_count_changes: ['drivers_changed', 'cdl_drivers_changed', 'intrastate_drivers_changed', ...CENSUS_DRIVER_EXTRA_KEYS.map(key => `${key}_changed`)],
-  mileage_changes: ['mcs150_mileage_changed', 'mcs150_mileage_year_changed'],
-  mcs150_date_changes: ['mcs150_date_changed'],
-  operation_changes: ['op_type_changed', 'hazmat_indicator_changed', 'general_freight_changed'],
-  rating_changes: ['safety_rating_changed'],
-  authority_check_changes: ['property_chk_changed', 'passenger_chk_changed', 'hhg_chk_changed', 'private_auth_chk_changed', 'enterprise_chk_changed'],
-  registration_status_changes: ['status_changed', 'carrier_reactivated'],
-  company_identity_changes: ['name_changed', 'dba_changed', 'officer_1_changed', 'officer_2_changed', 'mc_changed', 'business_org_desc_changed', 'carship_changed', ...CENSUS_IDENTITY_EXTRA_KEYS.map(key => `${key}_changed`)],
-  contact_changes: ['street_changed', 'city_changed', 'st_changed', 'zip_changed', 'country_changed', 'phone_changed', 'fax_changed', 'cell_phone_changed', 'email_changed', 'mail_street_changed', 'mail_city_changed', 'mail_st_changed', 'mail_zip_changed', 'mail_country_changed', ...CENSUS_CONTACT_EXTRA_KEYS.map(key => `${key}_changed`)],
-  cargo_type_changes: CENSUS_CARGO_KEYS.map(key => `${key}_changed`),
-  equipment_count_changes: CENSUS_EQUIPMENT_KEYS.map(key => `${key}_changed`)
+  driver_count_changes: ['drivers_changed', 'cdl_drivers_changed', 'intrastate_drivers_changed', ...CENSUS_DRIVER_EXTRA_KEYS.map(key => `${key}_changed`)]
 }
 
 export const HISTORY_QUICK_LISTS: PublishedList[] = HISTORY_QUICK_IDS.map(id => {

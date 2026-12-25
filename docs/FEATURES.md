@@ -89,17 +89,18 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Safety rating, blank = Unrated | live | list row, opened record | census |
 | 24-month inspections, crashes, violations, OOS | live | list row | `safety.parquet` |
 | Compact inspection subline: violation count and OOS count | live | list row | `driver_viol_total` / `vehicle_viol_total`; OOS is inspection count |
-| Seven category-gap chips versus the pool | live | list row, opened record | `carrier_signals.parquet` / `category_pool.json`. The seven chips stay on one compact row. A Labels switch in the list header replaces the seven icons with short category names and keeps the count and gap visible. Expand sits in the middle of the list-row footer, with an arrow on its left. |
+| Seven category-gap chips versus the pool | live | list row, opened record | `carrier_signals.parquet` / `category_pool.json`. One chip component draws both sizes. The list row keeps the seven chips on one compact row and prints the count and the signed gap. The opened record prints those same counts on the larger labeled chips, with the category name on its own left-aligned line so the full name stays visible. A tap on a count or a chip opens the receipt sheet for that figure. An Info button on the list header and on the row opens the same sheet. A Labels switch in the list header replaces the seven icons with short category names and keeps the count and gap visible. Expand sits in the middle of the list-row footer, with an arrow on its left. |
 | Gap blank when a required rate is missing | live | list row, opened record | 5 or more inspections with no recorded OOS rate leaves the gap blank, matching `ingest/build_desk_signals.py`. |
 | AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
 | Inspection pulse and last inspection / crash | live | list row, opened record | `inspections_history.parquet` |
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
+| Opened card scrolls as one page | live | opened record | The name, counts, pulse, and docket share one scroll. The identity row is not pinned while the lower half moves. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
 | Roadside units, VIN, make, trailers seen | live | opened record | `roadside_units.parquet`, `trailer_seen.parquet` |
 | Shared VIN on another USDOT | live | opened record | `vin_plate_index.parquet` |
 | Shipper text on inspections | live | opened record | `carrier_shippers.parquet` |
 | Shared phone, email, address | live | chips, lists | contact keys on the profile |
-| Filing DIFF marks and latest 10 filing steps | live | opened record | `changes.parquet`. The latest 10 print as a small list at the bottom of the Events region: field, old value, new value, and signed fleet-count delta. The observed date is in each line's tooltip. |
+| Filing DIFF marks and latest 10 filing steps | live | opened record | `changes.parquet`. The latest 10 print as one full-width strip of small chips between the card regions and the seven category gaps, so the regions keep equal heights: field, old value, new value, and signed fleet-count delta. The observed date is in each line's tooltip. |
 | QCMobile compare with the visitor's own web key | live | opened record, Settings | live FMCSA, not the snapshot |
 | SMS groups modal and most-cited SMS section | experimental | opened record | `violations.parquet` (`8mt8-2mdr`) |
 
@@ -131,6 +132,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | License | live | `/license` | AGPL |
 | `/verify` email / DNS / QCMobile checks | retired 2026-12-23 | `/verify` redirects to `/settings` | visitor key stays on Settings |
 | `/sources` | live | redirects to `/status` | — |
+| 404 and error recovery screen | live | unknown routes and page errors | `web/app/error.vue`, links to `/` and `/status` |
 
 ## Harvest and query, not a page
 
@@ -147,8 +149,6 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 |---|---|---|
 | Score lab | lab | `/testscore` |
 | Chart lab | lab | `/teststats` |
-| Carrier row lab | lab | `/row-lab` |
-
 ## Planned, not shipped
 
 | Feature | Status | Notes |

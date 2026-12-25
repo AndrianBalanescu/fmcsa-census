@@ -2,7 +2,8 @@
  * Roadside unit rows from roadside_units.parquet. The harvest writes that file
  * from rbkj-cgst. A card reads one USDOT from it.
  */
-import { getDuckDB } from './useDuckDB'
+import { availableColumns, getDuckDB } from './useDuckDB'
+import { useCarrierRecordStore } from '~/stores/carrierRecord'
 import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 import { lookupVinDecode, vinPattern, type VinDecodeHit } from './useVinDecode'
 
@@ -190,8 +191,7 @@ async function unitSource(): Promise<{ conn: any; source: string } | null> {
 const UNIT_COLUMNS = `unit_make, vin, unit_license, unit_license_state, report_state, report_number, insp_date, unit_make2, vin2, vehicle_oos_total, driver_oos_total, basic_viol, unsafe_viol, fatigued_viol, dr_fitness_viol, subt_alcohol_viol, vh_maint_viol, hm_viol`
 
 async function unitSelect(conn: { query: (sql: string) => Promise<{ toArray: () => Array<Record<string, unknown>> }> }, source: string): Promise<string> {
-  const described = await conn.query(`DESCRIBE SELECT * FROM '${source}'`)
-  const cols = new Set(described.toArray().map(row => String(row.column_name || row.columnName || '')))
+  const cols = await availableColumns(conn, source)
   const extra = [
     cols.has('unit_type_desc') ? 'unit_type_desc' : '',
     cols.has('unit_type_desc2') ? 'unit_type_desc2' : ''
@@ -331,22 +331,26 @@ function groupFleetUnits(records: RoadsideTractorRecord[], slot: 'power' | 'seco
 export async function fetchRoadsideUnitsForSearch(dotNumber: number, start?: number | null, end?: number | null): Promise<RoadsideTractorRecord[]> {
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return []
-  const located = await unitSource()
-  if (!located) return []
-  const { conn, source } = located
-  const columns = await unitSelect(conn, source)
-  const span = start != null && end != null && Number.isInteger(start) && Number.isInteger(end)
-    ? ` AND ymd >= ${start} AND ymd <= ${end}`
-    : ''
-  const res = await conn.query(`
-    SELECT ${columns}
-    FROM '${source}'
-    WHERE dot = ${cleanDot}${span}
-  `)
-  const rows = res.toArray()
-  const hits = await decodeHitsForRows(rows)
-  fleetDecodeHits = hits
-  return rows.map((row: any) => mapFleetRow(row, hits))
+  const { db } = await getDuckDB()
+  const roadsideUrl = await resolveDataSource(db, 'roadside_units.parquet')
+  return useCarrierRecordStore().cached(`roadside:${roadsideUrl}:${cleanDot}:${start ?? ''}:${end ?? ''}`, async () => {
+    const located = await unitSource()
+    if (!located) return []
+    const { conn, source } = located
+    const columns = await unitSelect(conn, source)
+    const span = start != null && end != null && Number.isInteger(start) && Number.isInteger(end)
+      ? ` AND ymd >= ${start} AND ymd <= ${end}`
+      : ''
+    const res = await conn.query(`
+      SELECT ${columns}
+      FROM '${source}'
+      WHERE dot = ${cleanDot}${span}
+    `)
+    const rows = res.toArray()
+    const hits = await decodeHitsForRows(rows)
+    fleetDecodeHits = hits
+    return rows.map((row: any) => mapFleetRow(row, hits))
+  }, 24)
 }
 
 export interface DocketInspectionReport {
@@ -514,7 +518,9 @@ export async function carriersForVinSeries(series: string): Promise<SeriesCarrie
 export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
-
+  const { db } = await getDuckDB()
+  const roadsideUrl = await resolveDataSource(db, 'roadside_units.parquet')
+  return useCarrierRecordStore().cached(`fleet:${roadsideUrl}:${dot}`, async () => {
   try {
     const data = await fetchAllFleetRows(dot)
     if (data === null) throw new Error('This snapshot does not include the roadside unit file.')
@@ -583,4 +589,5 @@ export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFl
   } catch (err) {
     throw err instanceof Error ? err : new Error(String(err))
   }
+  }, 32)
 }

@@ -15,7 +15,12 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'open-top'): void
+  (e: 'explain', focus: string): void
 }>()
+
+function explain(focus: string) {
+  emit('explain', focus)
+}
 
 const { shipped, cats, fleetReceipts, driverReceipts, crashReceipt, violReceipt, avgReceipt } = useCarrierScore(
   () => props.carrier,
@@ -41,9 +46,9 @@ const topTitle = computed(() => {
     <div class="band-row">
       <span class="vlabel drv" title="Driver filing and driver inspections"><span>D</span><span>R</span><span>V</span></span>
       <div class="cells">
-        <span class="cell hue-driver band" :title="driverReceipts[0]?.title"><b>{{ shipped.drivers }}</b><StatGlyph kind="driver" /></span>
-        <span class="cell hue-driver band insp" :title="shipped.dinspTitle"><span class="insp-top"><b>{{ shipped.dinsp }}</b><StatGlyph kind="insp" /></span><span class="insp-sub"><em class="viol">{{ shipped.dinspViol }}</em><StatGlyph kind="viol" /><em class="oos" :class="{ hit: shipped.dinspOosHit }">{{ shipped.dinspOos }}</em></span></span>
-        <span class="cell gap" :class="shipped.drvTone" :title="driverReceipts[2]?.title"><b>{{ shipped.drvGap }}</b><StatGlyph kind="driver" /></span>
+        <span class="cell hue-driver band" :title="driverReceipts[0]?.title" @click.stop="explain('Drivers')"><b>{{ shipped.drivers }}</b><StatGlyph kind="driver" /></span>
+        <span class="cell hue-driver band insp" :title="shipped.dinspTitle" @click.stop="explain('Driver inspections')"><span class="insp-top"><b>{{ shipped.dinsp }}</b><StatGlyph kind="insp" /></span><span class="insp-sub"><em class="viol">{{ shipped.dinspViol }}</em><StatGlyph kind="viol" /><em class="oos" :class="{ hit: shipped.dinspOosHit }">{{ shipped.dinspOos }}</em></span></span>
+        <span class="cell gap" :class="shipped.drvTone" :title="driverReceipts[2]?.title" @click.stop="explain('Driver vs file')"><b>{{ shipped.drvGap }}</b><StatGlyph kind="driver" /></span>
       </div>
     </div>
     <div v-if="ranks" class="rankline">
@@ -54,14 +59,14 @@ const topTitle = computed(() => {
     <div class="fleet-block">
       <span class="vlabel fleet" title="Fleet filing, vehicle inspections, and seen VINs"><span>F</span><span>L</span><span>E</span><span>E</span><span>T</span></span>
       <div class="cells fleet-grid">
-        <span class="cell hue-fleet" :title="fleetReceipts[0]?.title"><b>{{ shipped.fleet }}</b><StatGlyph kind="truck" /></span>
-        <span class="cell hue-fleet insp" :title="shipped.vinspTitle"><span class="insp-top"><b>{{ shipped.vinsp }}</b><StatGlyph kind="insp" /></span><span class="insp-sub"><em class="viol">{{ shipped.vinspViol }}</em><StatGlyph kind="viol" /><em class="oos" :class="{ hit: shipped.vinspOosHit }">{{ shipped.vinspOos }}</em></span></span>
-        <span class="cell seen" :title="shipped.seenTitle" :style="fitCh(shipped.seenText)"><span class="seen-top"><b>{{ shipped.seenText }}</b><StatGlyph kind="vin" /></span><em :class="shipped.seenTone">{{ shipped.seenPct }}</em></span>
-        <span class="cell faint" :title="shipped.trailerTitle"><b>{{ shipped.trailers }}</b><StatGlyph kind="trailer" /></span>
-        <span class="cell hue-driver" :title="driverReceipts[1]?.title"><b>{{ shipped.cdl }}</b><StatGlyph kind="cdl" /></span>
-        <span class="cell gap" :class="shipped.vehTone" :title="fleetReceipts[2]?.title"><b>{{ shipped.vehGap }}</b><StatGlyph kind="truck" /></span>
-        <span class="cell hue-crash" :title="crashReceipt.title"><b>{{ shipped.crash }}</b><StatGlyph kind="crash" /></span>
-        <span class="cell" :title="violReceipt.title"><b>{{ shipped.viol }}</b><StatGlyph kind="viol" /></span>
+        <span class="cell hue-fleet" :title="fleetReceipts[0]?.title" @click.stop="explain('Fleet')"><b>{{ shipped.fleet }}</b><StatGlyph kind="truck" /></span>
+        <span class="cell hue-fleet insp" :title="shipped.vinspTitle" @click.stop="explain('Vehicle inspections')"><span class="insp-top"><b>{{ shipped.vinsp }}</b><StatGlyph kind="insp" /></span><span class="insp-sub"><em class="viol">{{ shipped.vinspViol }}</em><StatGlyph kind="viol" /><em class="oos" :class="{ hit: shipped.vinspOosHit }">{{ shipped.vinspOos }}</em></span></span>
+        <span class="cell seen" :title="shipped.seenTitle" :style="fitCh(shipped.seenText)" @click.stop="explain('VINs seen')"><span class="seen-top"><b>{{ shipped.seenText }}</b><StatGlyph kind="vin" /></span><em :class="shipped.seenTone">{{ shipped.seenPct }}</em></span>
+        <span class="cell faint" :title="shipped.trailerTitle" @click.stop="explain('Trailers')"><b>{{ shipped.trailers }}</b><StatGlyph kind="trailer" /></span>
+        <span class="cell hue-driver" :title="driverReceipts[1]?.title" @click.stop="explain('CDL')"><b>{{ shipped.cdl }}</b><StatGlyph kind="cdl" /></span>
+        <span class="cell gap" :class="shipped.vehTone" :title="fleetReceipts[2]?.title" @click.stop="explain('Vehicle vs file')"><b>{{ shipped.vehGap }}</b><StatGlyph kind="truck" /></span>
+        <span class="cell hue-crash" :title="crashReceipt.title" @click.stop="explain('Crash')"><b>{{ shipped.crash }}</b><StatGlyph kind="crash" /></span>
+        <span class="cell" :title="violReceipt.title" @click.stop="explain('Viol')"><b>{{ shipped.viol }}</b><StatGlyph kind="viol" /></span>
         <button
           v-if="topLabel"
           type="button"
@@ -69,9 +74,9 @@ const topTitle = computed(() => {
           :class="shipped.avgTone"
           :title="topTitle"
           :aria-label="`${topLabel}, AVG ${shipped.avg}, open the top 50`"
-          @click="emit('open-top')"
+          @click.stop="emit('open-top')"
         ><SkeuoTrophy /><b>{{ topLabel }}</b></button>
-        <span v-else class="cell gap" :class="shipped.avgTone" :title="avgReceipt.title"><b class="o">Ø</b><b>{{ shipped.avg }}</b></span>
+        <span v-else class="cell gap" :class="shipped.avgTone" :title="avgReceipt.title" @click.stop="explain('AVG')"><b class="o">Ø</b><b>{{ shipped.avg }}</b></span>
       </div>
     </div>
   </div>
@@ -140,6 +145,7 @@ const topTitle = computed(() => {
   font-size: calc(13.5px * var(--omc-type-scale, 1));
   font-weight: 650;
   white-space: nowrap;
+  cursor: pointer;
 }
 .cell b {
   flex: none;

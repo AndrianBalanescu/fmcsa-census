@@ -3,15 +3,8 @@ import { ref } from 'vue'
 import { useHead } from '#imports'
 import DeskSelect from '~/components/DeskSelect.vue'
 import QcKeyGuide from '~/components/QcKeyGuide.vue'
-import {
-  AUTHORITY_OPTIONS,
-  SEARCH_FIELD_OPTIONS,
-  TYPE_SCALE_OPTIONS,
-  useDeskSettings,
-  type DeskAuthority,
-  type DeskSearchField,
-  type DeskTypeScale
-} from '~/composables/useDeskSettings'
+import { AUTHORITY_OPTIONS, SEARCH_FIELD_OPTIONS, TYPE_SCALE_OPTIONS, type DeskAuthority, type DeskSearchField, type DeskTypeScale } from '~/stores/deskSettings'
+import { useDeskSettings } from '~/composables/useDeskSettings'
 import { useQcMobile } from '~/composables/useQcMobile'
 
 useHead({

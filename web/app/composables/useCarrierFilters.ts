@@ -5,7 +5,7 @@
 // on the filing, never the OOS status letter. allowed_to_operate is not here:
 // the bulk profile stores SQL NULL for that column.
 
-import type { DeskAuthority } from './useDeskSettings'
+import type { DeskAuthority } from '~/stores/deskSettings'
 import { carshipLetterLabel } from './useFieldLabels'
 
 export const STATE_CODES = [

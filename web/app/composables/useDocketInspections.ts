@@ -80,6 +80,33 @@ export async function listCarrierInspectionStates(dotNumber: number): Promise<st
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return []
   const { db, conn } = await getDuckDB()
+
+  // Fast path: carrier_signals carries sorted json list of distinct states
+  try {
+    const signalsUrl = await resolveDataSource(db, 'carrier_signals.parquet')
+    if (await remoteParquetAvailable(signalsUrl)) {
+      const cols = await availableColumns(conn, signalsUrl)
+      if (cols.has('states')) {
+        const fromSignals = `'${signalsUrl.replace(/'/g, "''")}'`
+        const res = await conn.query(`SELECT states FROM ${fromSignals} WHERE dot = ${dot}`)
+        const row = res.toArray()[0] as { states?: unknown } | undefined
+        if (row?.states != null) {
+          const raw = String(row.states)
+          try {
+            const parsed = JSON.parse(raw)
+            if (Array.isArray(parsed)) {
+              return parsed.map((s: unknown) => String(s || '').trim().toUpperCase()).filter((s: string) => /^[A-Z]{2}$/.test(s))
+            }
+          } catch {
+            // raw json parsing fallback
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`Could not read states from carrier_signals for DOT ${dot}, falling back to history scan:`, err)
+  }
+
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const from = `'${historyUrl.replace(/'/g, "''")}'`
   const res = await conn.query(`

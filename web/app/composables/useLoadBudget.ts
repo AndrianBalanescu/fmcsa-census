@@ -61,42 +61,13 @@ const publishedBytes = ref<Record<string, number>>({})
 let metaLoaded = false
 let resourceHooked = false
 
-const KNOWN_SUFFIXES = [
-  ...new Set([
-    ...DESK_LOAD_GATE.map(row => row.file),
-    'carriers_details.parquet',
-    'safety.parquet',
-    'inspections_history.parquet',
-    'carrier_shippers.parquet',
-    'broker_bonds.parquet',
-    'changes.parquet',
-    'vin_plate_index.parquet',
-    'roadside_units.parquet',
-    'violations.parquet',
-    'inspection_violations.parquet',
-    'violation_codes.json',
-    'violation_code_tops.json',
-    'authority_history.parquet',
-    'insurance_filings.parquet',
-    'inactive_census.parquet',
-    'trailer_seen.parquet',
-    'vin_decode.parquet',
-    'vin_undecoded.json',
-    'category_pool.json',
-    'meta.json',
-    'footer_stats.json',
-    'inspection_analytics.json',
-    'market_weeks.json',
-    'stats/index.json',
-  ]),
-]
-
 function fileFromUrl(url: string): string | null {
   try {
     const path = new URL(url, typeof location !== 'undefined' ? location.href : 'https://local').pathname
-    for (const name of KNOWN_SUFFIXES) {
-      if (path.endsWith(`/data/${name}`) || path.endsWith(`/${name}`)) return name
-    }
+    const marker = '/data/'
+    const at = path.lastIndexOf(marker)
+    if (at < 0) return null
+    return path.slice(at + marker.length) || null
   } catch {
     /* ignore bad URLs */
   }
@@ -112,10 +83,7 @@ async function ensurePublishedBytes() {
     const body = await res.json() as { bytes?: Record<string, number> }
     const next: Record<string, number> = {}
     for (const [key, value] of Object.entries(body.bytes || {})) {
-      if (typeof value === 'number' && value > 0) {
-        next[key.endsWith('.parquet') || key.endsWith('.json') ? key : `${key}.parquet`] = value
-        next[key] = value
-      }
+      if (typeof value === 'number' && value > 0) next[key] = value
     }
     publishedBytes.value = next
   } catch {

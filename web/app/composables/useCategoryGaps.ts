@@ -10,7 +10,7 @@ import { FILE_POINTS_FLOOR, shrunkShare } from './useFilePoints'
 import { formatFitCount, signedPoints } from './useCarrierPresentation'
 import { vinSeenCount } from './useVinSeen'
 
-/** Poster order. Numbers stand in until the icons arrive. */
+/** Poster order. The chip prints the count; the icon is the category mark. */
 export const CATEGORY_GAPS = [
   { n: 1, key: 'unsafe', label: 'Unsafe Driving', short: 'Driving' },
   { n: 2, key: 'crash', label: 'Crash', short: 'Crash' },

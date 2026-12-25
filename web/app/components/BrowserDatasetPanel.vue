@@ -113,7 +113,7 @@ onMounted(refresh)
             {{ copy.matchesPublication ? 'Matches this publication' : (copy.localBytes != null ? 'Different from this publication' : 'Not stored here') }}
           </span>
         </div>
-        <p class="mt-1 text-xs text-slate-600">{{ LABELS[copy.filename] }}</p>
+        <p class="mt-1 text-xs text-slate-600">{{ LABELS[copy.filename] ?? 'Published file in this generation.' }}</p>
         <p class="mt-1 text-xs text-slate-500 tabular-nums">
           Published {{ size(copy.publishedBytes) }}
           <template v-if="copy.publishedRows != null"> · {{ copy.publishedRows.toLocaleString() }} rows</template>

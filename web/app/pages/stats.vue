@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, defineAsyncComponent } from 'vue'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { type SnapshotPresetId } from '~/composables/useSnapshotPresets'
 import { boardStepFromCategory, boardStepHref, boardStepShareText, type BoardStep } from '~/composables/useBoardStep'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
-import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
-import TruckAnalytics from '~/components/TruckAnalytics.vue'
-import MarketWeeks from '~/components/MarketWeeks.vue'
-import OosOrderBoard from '~/components/OosOrderBoard.vue'
-import ChartLabBoard from '~/components/ChartLabBoard.vue'
-import CategoryMonthChart from '~/components/CategoryMonthChart.vue'
+const CarrierChangesTimeline = defineAsyncComponent(() => import('~/components/CarrierChangesTimeline.vue'))
+const TruckAnalytics = defineAsyncComponent(() => import('~/components/TruckAnalytics.vue'))
+const MarketWeeks = defineAsyncComponent(() => import('~/components/MarketWeeks.vue'))
+const OosOrderBoard = defineAsyncComponent(() => import('~/components/OosOrderBoard.vue'))
+const ChartLabBoard = defineAsyncComponent(() => import('~/components/ChartLabBoard.vue'))
+const CategoryMonthChart = defineAsyncComponent(() => import('~/components/CategoryMonthChart.vue'))
 import PulseBoard from '~/components/stats/PulseBoard.vue'
-import StatsBoardModal from '~/components/StatsBoardModal.vue'
+const StatsBoardModal = defineAsyncComponent(() => import('~/components/StatsBoardModal.vue'))
 import {
   getTopShippersLeaderboard,
   getStreakBoards,

@@ -252,6 +252,23 @@ Do not change `/opt/ohmycarrier` or its refresh timer. That directory is a diffe
   but before Pages completion may leave app and rolling release on different
   generations; inspect both run histories rather than assuming atomic cutover.
 
+### Generation retention and recovery safeguards
+
+Published artifacts under `generations/<id>/data/` carry `Cache-Control: public, max-age=31536000, immutable`. The mutable pointer `data/generation.json` carries `Cache-Control: no-cache, no-transform`.
+
+To inspect or prune old generations without endangering active deployments or rollback options, use `scripts/retain_generations.py`. It is dry-run by default, checks receipts against Cloudflare R2 before proposing deletions, and protects:
+1. The currently active generation pointed to by `data/generation.json`;
+2. The immediate prior receipt-authenticated generation for rollback;
+3. Any generation explicitly protected via `--protect-generation <id>` or `R2_ROLLBACK_GENERATION`.
+
+```bash
+# Dry run inspection (requires boto3, R2 credentials in environment)
+python3 scripts/retain_generations.py --bucket transparentdot --keep 14 --older-than-days 30
+
+# Apply with live verification
+python3 scripts/retain_generations.py --bucket transparentdot --keep 14 --older-than-days 30 --apply
+```
+
 ### Roll back the app's dataset selection
 
 Retain the previous verified generation ID and full public base URL from its

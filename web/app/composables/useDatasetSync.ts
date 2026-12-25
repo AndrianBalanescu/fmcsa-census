@@ -1,5 +1,6 @@
 import { ref, computed, onUnmounted } from 'vue'
-import { siteUrl } from './useSiteUrl'
+import { readDatasetMeta, setPublishedArtifactGeneration } from './usePublishedArtifact'
+import { clearPublishedListsCache } from './usePublishedLists'
 
 export interface DatasetMeta {
   dataset_version: string
@@ -18,6 +19,15 @@ export interface DatasetMeta {
   } | null
   /** Census CSV counts for status A, P, and I on this generation. */
   census_status?: { A: number; P: number; I: number } | null
+  /** Producer-owned source catalogue for this generation. */
+  source_catalog?: Array<{
+    key: string
+    id: string
+    name: string
+    use: string
+    mode: 'whole' | 'changes'
+    download: string
+  }>
 }
 
 export type DatasetStatus = 'current' | 'aging' | 'stale' | 'offline' | 'unknown'
@@ -70,6 +80,8 @@ export function datasetStatusLabel(status: DatasetStatus): string {
 export function useDatasetSync() {
   const meta = ref<DatasetMeta | null>(null)
   const status = ref<DatasetStatus>('unknown')
+  const source = ref<'network' | 'cached' | 'unavailable'>('unavailable')
+  const lastError = ref<string | null>(null)
   const checkedAt = ref<string | null>(null)
   let timer: ReturnType<typeof setInterval> | null = null
   onUnmounted(() => {
@@ -78,11 +90,11 @@ export function useDatasetSync() {
   })
 
   async function checkDataset(): Promise<void> {
-    try {
-      const res = await fetch(siteUrl('data/meta.json'), { cache: 'no-store' })
-      if (!res.ok) throw new Error(`meta.json returned HTTP ${res.status}`)
-      const manifest: unknown = await res.json()
-      if (!isDatasetMeta(manifest)) throw new Error('meta.json failed structural validation')
+    // Freshness detection must bypass both browser HTTP cache and memory cache.
+    const result = await readDatasetMeta({ cacheMode: 'no-store', refresh: true })
+    if (result.status === 'ok' && isDatasetMeta(result.data)) {
+      const manifest = result.data as DatasetMeta
+      lastError.value = null
       // A same-origin deploy can replace the Parquet files under this page. A
       // partial cache clear would leave mounted rows waiting on requests that are
       // never re-issued; a reload starts every USDOT-keyed cache from the new
@@ -94,22 +106,38 @@ export function useDatasetSync() {
         }
       }
       seenDatasetVersion = manifest.dataset_version
+      setPublishedArtifactGeneration(manifest.dataset_version)
+      clearPublishedListsCache(manifest.dataset_version)
+      try {
+        const { useCarrierRecordStore } = await import('~/stores/carrierRecord')
+        useCarrierRecordStore().setGeneration(manifest.dataset_version || manifest.generated_at || null)
+      } catch {
+        // non-blocking
+      }
       meta.value = manifest
+      source.value = 'network'
       status.value = classifyDataset(manifest)
       checkedAt.value = new Date().toISOString()
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(manifest)) } catch { /* storage blocked */ }
-    } catch {
-      let cached: DatasetMeta | null = null
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY)
-        if (raw) {
-          const parsed: unknown = JSON.parse(raw)
-          if (isDatasetMeta(parsed)) cached = parsed
-        }
-      } catch { /* ignore */ }
-      meta.value = cached
-      status.value = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'unknown'
+      return
     }
+
+    lastError.value = result.status === 'absent'
+      ? result.message
+      : result.status === 'error'
+        ? result.message
+        : 'meta.json returned an empty manifest'
+    let cached: DatasetMeta | null = null
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY)
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw)
+        if (isDatasetMeta(parsed)) cached = parsed
+      }
+    } catch { /* ignore */ }
+    meta.value = cached
+    source.value = cached ? 'cached' : 'unavailable'
+    status.value = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'unknown'
   }
 
   function startDatasetWatch() {
@@ -125,11 +153,12 @@ export function useDatasetSync() {
       return `Offline - dataset manifest from ${m.dataset_version} (generated ${m.generated_at} UTC). Verify critical insurance status when back online. Click to re-check.`
     }
     if (!m) {
-      return 'Dataset manifest unavailable (data/meta.json not found). Data files still load live from the site data folder. Click to re-check.'
+      const reason = lastError.value ? ` (${lastError.value})` : ''
+      return `Dataset manifest unavailable${reason}. Data files still load live from the site data folder. Click to re-check.`
     }
     const carriers = m.row_counts?.carriers_details
     return `FMCSA dataset ${m.dataset_version} - generated ${m.generated_at} UTC${carriers ? ` - ${carriers.toLocaleString()} carrier profiles` : ''}. The publisher VM reads source timestamps every 5 minutes. Click to re-check.`
   })
 
-  return { meta, status, checkedAt, label, tooltip, checkDataset, startDatasetWatch }
+  return { meta, status, source, lastError, checkedAt, label, tooltip, checkDataset, startDatasetWatch }
 }

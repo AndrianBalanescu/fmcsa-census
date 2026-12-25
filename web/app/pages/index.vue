@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import {
   searchCarriers, searchCarriersWithTotal, batchLookupCarriers, getSnapshotOosMarket, getMeanFilePointTop, getHeavyCountGreens, type SortSpec,
   type MeanFilePointPlace, type SnapshotOosMarket, type HeavyCountGreens,
@@ -15,18 +15,19 @@ import {
   readCarrierLists, writeCarrierLists, parseCarrierListFile, createCarrierList,
   MAX_CARRIER_LIST_IMPORT_BYTES, MAX_CARRIER_LISTS, MAX_DOTS_PER_LIST, type CarrierListFile
 } from '~/composables/useCarrierLists'
-import CarrierChangesTimeline from '~/components/CarrierChangesTimeline.vue'
-import FilingAuthorityModal from '~/components/FilingAuthorityModal.vue'
-import DeskDex from '~/components/DeskDex.vue'
-import { flashStatLabels, statLabelsOn } from '~/composables/useStatLabelsFlash'
-import TopFilePoints from '~/components/TopFilePoints.vue'
+const CarrierChangesTimeline = defineAsyncComponent(() => import('~/components/CarrierChangesTimeline.vue'))
+const FilingAuthorityModal = defineAsyncComponent(() => import('~/components/FilingAuthorityModal.vue'))
+const DeskDex = defineAsyncComponent(() => import('~/components/DeskDex.vue'))
+const StatExplainModal = defineAsyncComponent(() => import('~/components/StatExplainModal.vue'))
+import { openStatExplain, statExplainDot, statExplainOpen } from '~/composables/useStatExplain'
+const TopFilePoints = defineAsyncComponent(() => import('~/components/TopFilePoints.vue'))
 import CarrierRecordPanel from '~/components/CarrierRecordPanel.vue'
 import CompactCarrierRow from '~/components/CompactCarrierRow.vue'
 import MapsMark from '~/components/MapsMark.vue'
 import CarrierIdentity from '~/components/CarrierIdentity.vue'
 import CarrierOperatingStatus from '~/components/CarrierOperatingStatus.vue'
 import CarrierInsightChips from '~/components/CarrierInsightChips.vue'
-import QcKeyGuide from '~/components/QcKeyGuide.vue'
+const QcKeyGuide = defineAsyncComponent(() => import('~/components/QcKeyGuide.vue'))
 import { useDatasetSync } from '~/composables/useDatasetSync'
 import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult } from '~/composables/useQcMobile'
 import { useNationalDesk } from '~/composables/useNationalDesk'
@@ -44,7 +45,7 @@ import {
 import { isSnapshotPreset, snapshotPresetLabel, type SnapshotPresetId } from '~/composables/useSnapshotPresets'
 import { boardStepCacheKey, boardStepLabel, boardStepQuery, parseBoardStep, type BoardStep } from '~/composables/useBoardStep'
 import {
-  Search, Truck, ShieldCheck, ExternalLink, Zap, Phone, Mail, BookOpen,
+  Search, Truck, ShieldCheck, ExternalLink, Zap, Phone, Mail, BookOpen, Info,
   User, AlertCircle, CheckCircle2, XCircle, Star, History, SlidersHorizontal,
   Check, Code2, Share2, Trash2, X, ClipboardList,
   AlertTriangle, ShieldAlert, Award, ChevronDown, ChevronUp, Eye, Building2,
@@ -783,7 +784,6 @@ onUnmounted(() => {
   workspaceListeners?.abort()
   clearTimeout(freshnessTimer)
   clearTimeout(searchSlowTimer)
-  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
   currentSearchSeq++
 })
 
@@ -887,43 +887,12 @@ onMounted(() => {
   }
 })
 
-// Real-time as-you-type search with debouncing and sequence tracking
-let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+// Searches run on submit (Enter or the Search button), not on every keystroke.
 let currentSearchSeq = 0
-
-watch(query, (newVal) => {
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
-
-  const clean = newVal.trim()
-  // A deep link may select a numeric field, but a new text query must not
-  // silently search only the numeric column. Explicit numeric scopes still work.
-  if ((searchField.value === 'dot' || searchField.value === 'mc') && clean && /[^\d\s]/.test(clean)) {
-    searchField.value = 'all'
-  }
-  if (clean === '') {
-    if (predicates.value.length || snapshotPreset.value || boardStep.value) void handleSearch(undefined, true)
-    else clearSearch()
-    return
-  }
-
-  // If user has typed at least 2 characters or numbers, trigger real-time search after short 250ms debounce
-  if (clean.length >= 2) {
-    searchDebounceTimer = setTimeout(() => {
-      handleSearch(undefined, true)
-    }, 250)
-  }
-})
 
 function clearSearch(skipUrl = false) {
   currentSearchSeq++
   loading.value = false
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
   query.value = ''
   searchField.value = defaultSearchField.value
   searchWidenedFrom.value = null
@@ -1142,10 +1111,6 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   pagedDots.value = null
   mixBanner.value = ''
   viewSeq++
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
   if (overrideQuery !== undefined) query.value = overrideQuery
   if ((searchField.value === 'dot' || searchField.value === 'mc') && /[^\d\s]/.test(query.value.trim())) {
     searchField.value = 'all'
@@ -1776,6 +1741,11 @@ watch(displayedCarriers, rows => {
 }, { immediate: true })
 
 const panelCarrier = computed(() => displayedCarriers.value.find(row => row.dot === expandedDot.value) ?? null)
+const explainCarrier = computed(() => {
+  const dot = statExplainDot.value
+  if (dot == null) return panelCarrier.value
+  return displayedCarriers.value.find(row => row.dot === dot) ?? panelCarrier.value
+})
 
 const singleMatch = computed(() => {
   if (displayedCarriers.value.length !== 1) return false
@@ -1937,6 +1907,11 @@ async function loadMoreCarriers() {
         :sort-column="sortColumn"
         :sort-direction="sortDirection"
         @close="showDex = false"
+      />
+      <StatExplainModal
+        v-if="statExplainOpen"
+        :carrier="explainCarrier"
+        :market="oosMarket"
       />
       <TopFilePoints
         v-if="showTopBoard"
@@ -2422,7 +2397,7 @@ async function loadMoreCarriers() {
                 autocomplete="off"
                 spellcheck="false"
                 aria-label="Search carriers by anything: DOT, name, phone, VIN, plate, email, MC, officer, or inspection id"
-                :placeholder="searchField === 'officer' ? 'Officer name' : (searchField === 'phone' ? 'Phone' : (searchField === 'email' ? 'Email on the census filing' : (searchField === 'dot' ? 'USDOT number' : (searchField === 'mc' ? 'MC number' : (searchField === 'vehicle' ? 'VIN or plate — experimental' : 'Paste the USDOT, MC, phone, or email — see who filed it')))))"
+                :placeholder="searchField === 'officer' ? 'Officer name' : (searchField === 'phone' ? 'Phone' : (searchField === 'email' ? 'Email on filing' : (searchField === 'dot' ? 'USDOT number' : (searchField === 'mc' ? 'MC number' : (searchField === 'vehicle' ? 'VIN or plate' : 'USDOT, MC, name, phone…')))))"
                 class="search-query"
                 autofocus
                 @keydown.enter.prevent="handleSearch()"
@@ -2604,14 +2579,12 @@ async function loadMoreCarriers() {
           </button>
           <button
             type="button"
-            class="desk-dex desk-explain"
-            :class="{ on: statLabelsOn }"
-            title="Show the count labels for 3 seconds"
-            aria-label="Explain the counts"
-            :aria-pressed="statLabelsOn"
-            @click="flashStatLabels()"
+            class="desk-dex"
+            title="What the counts mean"
+            aria-label="What the counts mean"
+            @click="openStatExplain(expandedDot)"
           >
-            <span>Explain</span>
+            <Info class="w-4 h-4" />
           </button>
           <button
             type="button"

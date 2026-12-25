@@ -69,23 +69,13 @@ jobs:
         if: steps.freshness.outputs.changed == 'false'
         run: |
           set -euo pipefail
+          python scripts/check_publish_required.py data/export
           mkdir -p web/public/data
-          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json; do
-            test -s "data/export/$file" || { echo "::error::Required restored artifact missing: $file"; exit 1; }
-            cp "data/export/$file" web/public/data/
-          done
-          test -s data/export/stats/index.json
-          if [ -s data/export/category_pool.json ]; then cp data/export/category_pool.json web/public/data/; fi
-          if [ -s data/export/oos_recent.json ]; then cp data/export/oos_recent.json web/public/data/; fi
+          cp data/export/*.parquet data/export/*.json web/public/data/
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
 
       - name: Require every FMCSA generation output
-        run: |
-          set -euo pipefail
-          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json carrier_signals.parquet snapshot_stats.json; do
-            test -s "data/export/$file" || { echo "::error::Required FMCSA output missing: $file"; exit 1; }
-          done
-          test -s data/export/stats/index.json
+        run: python scripts/check_publish_required.py data/export
 
       - name: Stage regenerated analytics, manifests and change feed before footer
         run: |
@@ -232,20 +222,13 @@ jobs:
           # verify_publication.py. data-latest was written by an older workflow
           # revision and carries only part of a generation, so this path fails
           # until one successful producer run replaces it.
-          # The same list the producer requires (line "Require every FMCSA
+          # The same contract the producer requires (line "Require every FMCSA
           # generation output") and the same set verify_publication.py checks, so
           # a release that passes here cannot fail one step later.
-          incomplete=0
-          for file in carriers_details.parquet safety.parquet changes.parquet inspections_history.parquet carrier_shippers.parquet broker_bonds.parquet vin_plate_index.parquet meta.json change-feed-meta.json inspection_analytics.json carrier_signals.parquet snapshot_stats.json fuel_latest.json fuel_history.json footer_stats.json processed/truck_analytics.json stats-scopes.tar.gz generation.json publication-manifest.json; do
-            if [ ! -s "data/export/$file" ]; then
-              echo "::error::Previous release data-latest is incomplete: $file is missing"
-              incomplete=1
-            fi
-          done
-          if [ "$incomplete" -ne 0 ]; then
+          python scripts/check_publish_required.py --release data/export || {
             echo '::error::Cannot fall back to the previous release. The FMCSA producer must succeed once to publish a complete release.'
             exit 1
-          fi
+          }
           if [ -s data/export/truck_analytics.json ]; then
             mkdir -p data/export/processed
             mv data/export/truck_analytics.json data/export/processed/truck_analytics.json
@@ -417,56 +400,39 @@ jobs:
           PY
           done
 
+      - name: Build release asset list from publication manifest
+        if: steps.policy.outputs.publish == 'true'
+        id: release_assets
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          root = pathlib.Path('data/export')
+          manifest = json.loads((root / 'publication-manifest.json').read_text(encoding='utf-8'))
+          files = {f"data/export/{path}" for path in manifest.get('files', {}) if not path.startswith('stats/')}
+          internal = (
+              'source_versions.json', 'stats-scopes.tar.gz', 'carrier_snapshot.parquet',
+              'carrier_snapshot.parquet.all-status', 'generation.json', 'publication-manifest.json',
+          )
+          for name in internal:
+              if (root / name).is_file():
+                  files.add(f"data/export/{name}")
+          if not files:
+              raise SystemExit('No release assets found')
+          print('files<<EOF')
+          print('\n'.join(sorted(files)))
+          print('EOF')
+          PY
+
       - name: Publish candidate generation in GitHub Release
         if: steps.policy.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: data-latest
-          # The list is the one the fallback restore checks. An asset that is
-          # dropped here makes the release incomplete for the next run, and
-          # action-gh-release never removes an asset it no longer uploads, so a
-          # stale name would survive. trailer_seen and inactive_contacts are
-          # companions: present when the harvest wrote them.
-          files: |
-            data/export/carriers_details.parquet
-            data/export/safety.parquet
-            data/export/changes.parquet
-            data/export/inspections_history.parquet
-            data/export/carrier_shippers.parquet
-            data/export/broker_bonds.parquet
-            data/export/vin_plate_index.parquet
-            data/export/violations.parquet
-            data/export/inspection_violations.parquet
-            data/export/violation_codes.json
-            data/export/violation_code_tops.json
-            data/export/authority_history.parquet
-            data/export/roadside_units.parquet
-            data/export/vin_decode.parquet
-            data/export/vin_undecoded.json
-            data/export/insurance_filings.parquet
-            data/export/inactive_census.parquet
-            data/export/trailer_seen.parquet
-            data/export/inactive_contacts.parquet
-            data/export/market_weeks.json
-            data/export/market_snapshots.json
-            data/export/carrier_signals.parquet
-            data/export/snapshot_stats.json
-            data/export/oos_orders.parquet
-            data/export/oos_recent.json
-            data/export/category_pool.json
-            data/export/source_versions.json
-            data/export/change-feed-meta.json
-            data/export/meta.json
-            data/export/stats-scopes.tar.gz
-            data/export/carrier_snapshot.parquet
-            data/export/carrier_snapshot.parquet.all-status
-            data/export/fuel_latest.json
-            data/export/fuel_history.json
-            data/export/inspection_analytics.json
-            data/export/footer_stats.json
-            data/export/publication-manifest.json
-            data/export/generation.json
-            data/export/processed/truck_analytics.json
+          # The list comes from publication-manifest.json plus the internal
+          # restore assets, so a new companion is uploaded without a hand edit.
+          # An asset dropped here makes the next fallback restore incomplete;
+          # action-gh-release never removes an asset it no longer uploads.
+          files: ${{ steps.release_assets.outputs.files }}
 
       - name: Dispatch optional Pages refresh pinned to existing generation (unchanged poll)
         if: steps.policy.outputs.publish == 'false'

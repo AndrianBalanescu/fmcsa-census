@@ -198,6 +198,9 @@ def _sql_path(path: Path) -> str:
     return str(path).replace("'", "''")
 
 
+NHTSA_GROUP_CAP = 1000
+
+
 def _nhtsa_groups(roadside: Path, decode: Path, kind: str):
     """Group roadside sightings by NHTSA make, model, year, and powertrain or trailer body."""
     import duckdb
@@ -314,14 +317,18 @@ def _nhtsa_groups(roadside: Path, decode: Path, kind: str):
             'year_code': year_code,
             **_rates(int(total), int(vehicle), int(driver)),
         })
-    return groups, year_rows, {
+    published = groups[:NHTSA_GROUP_CAP]
+    return published, year_rows, {
         'sightings': int(coverage[0] or 0),
         'decoded_sightings': int(coverage[1] or 0),
         'undecoded_sightings': int(coverage[2] or 0),
+        'groups_total': len(groups),
+        'groups_published': len(published),
+        'published_sightings': sum(g['total_inspections'] for g in published),
         'unit_type_filter': has_type,
         'kind': kind,
-        'roadside': str(roadside),
-        'decode': str(decode),
+        'roadside': roadside.name,
+        'decode': decode.name,
     }
 
 

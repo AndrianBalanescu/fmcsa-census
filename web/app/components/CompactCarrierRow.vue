@@ -10,21 +10,13 @@ import LastInspPill from '~/components/LastInspPill.vue'
 import InspectionPulse from '~/components/InspectionPulse.vue'
 import HazmatMark from '~/components/HazmatMark.vue'
 import CarrierScoreCompact from '~/components/CarrierScoreCompact.vue'
-import StatColumnKey from '~/components/StatColumnKey.vue'
-import StatGlyph from '~/components/StatGlyph.vue'
-import UnsafeDrivingMark from '~/components/UnsafeDrivingMark.vue'
-import HoursOfServiceMark from '~/components/HoursOfServiceMark.vue'
-import VehicleMaintenanceMark from '~/components/VehicleMaintenanceMark.vue'
-import DrugsMark from '~/components/DrugsMark.vue'
-import HazmatGapMark from '~/components/HazmatGapMark.vue'
-import DriverFitnessMark from '~/components/DriverFitnessMark.vue'
-import { categoryCells } from '~/composables/useCategoryGaps'
-import { statLabelsOn } from '~/composables/useStatLabelsFlash'
+import CategoryGapChips from '~/components/CategoryGapChips.vue'
+import { openStatExplain } from '~/composables/useStatExplain'
 import { carrierHeadline, formatDate, formatInsurance, highlightMatch } from '~/composables/useCarrierPresentation'
 import { flagLabel } from '~/composables/useFieldLabels'
-import { ChevronDown, ExternalLink, User } from 'lucide-vue-next'
+import { ChevronDown, ExternalLink, Info, User } from 'lucide-vue-next'
 
-const { showInactiveFilings, gapLabels } = useDeskSettings()
+const { showInactiveFilings } = useDeskSettings()
 const props = defineProps<{
   carrier: CarrierSearchResult
   vintage?: string | null
@@ -128,8 +120,6 @@ async function copyOfficer(slot: 1 | 2, name: string) {
 }
 
 const headline = computed(() => carrierHeadline(props.carrier.name, props.carrier.dba))
-const cats = computed(() => categoryCells(props.carrier, props.market))
-
 function copyName() {
   copyNameText(headline.value.primaryFull || props.carrier.name || '')
 }
@@ -313,46 +303,18 @@ const censusUrl = computed(() =>
       <EntityChip v-if="carrier.street || carrier.city" kind="address" compact :navigate="false" :value="addressKey(carrier)" :query="query" />
       <button v-if="shared(carrier.address_carrier_count, carrier.insight_address_key)" type="button" class="more" :aria-label="`${carrier.address_carrier_count} carriers list this address`" :title="`${carrier.address_carrier_count} active carriers list this address on the census filing.`" @click="emit('open-group', { type: 'address', key: carrier.insight_address_key! })">×{{ carrier.address_carrier_count }}<template v-if="showInactiveFilings && carrier.address_inactive_count != null"> · {{ carrier.address_inactive_count }} inactive</template></button>
     </span>
-    <span class="omc-counts" @click.stop>
-      <span class="counts-swap">
-        <CarrierScoreCompact
-          class="counts-live"
-          :class="{ 'is-away': statLabelsOn }"
-          :inert="statLabelsOn || undefined"
-          :aria-hidden="statLabelsOn || undefined"
-          :carrier="carrier"
-          :market="market"
-          :top="top"
-          :ranks="false"
-          @open-top="emit('open-top')"
-        />
-        <StatColumnKey
-          v-if="statLabelsOn"
-          class="counts-key"
-          :sort-column="sortColumn"
-          :sort-direction="sortDirection"
-          @sort="emit('sort', $event)"
-        />
-      </span>
+    <span class="omc-counts" title="What these counts mean" @click.stop="openStatExplain(carrier.dot)">
+      <CarrierScoreCompact
+        :carrier="carrier"
+        :market="market"
+        :top="top"
+        :ranks="false"
+        @open-top="emit('open-top')"
+        @explain="openStatExplain(carrier.dot, $event)"
+      />
     </span>
     <span ref="pulseHost" class="row-pulse" @click.stop>
-      <span class="omc-basics" :class="{ labels: statLabelsOn }" :aria-label="statLabelsOn ? 'Category labels' : gapLabels ? 'Category short labels, counts and gaps' : 'Category counts and gaps'">
-        <span v-for="gap in cats" :key="gap.n" class="omc-basic" :class="[gap.tone, { labeled: statLabelsOn }]" :title="gap.title">
-          <span v-if="gapLabels" class="omc-basic-short">{{ gap.short }}</span>
-          <span v-else class="omc-basic-top">
-            <UnsafeDrivingMark v-if="gap.n === 1" />
-            <StatGlyph v-else-if="gap.n === 2" kind="crash" />
-            <HoursOfServiceMark v-else-if="gap.n === 3" />
-            <VehicleMaintenanceMark v-else-if="gap.n === 4" />
-            <DrugsMark v-else-if="gap.n === 5" />
-            <HazmatGapMark v-else-if="gap.n === 6" />
-            <DriverFitnessMark v-else-if="gap.n === 7" />
-          </span>
-          <span class="omc-basic-n">{{ gap.countText }}</span>
-          <span class="omc-basic-gap">{{ gap.text }}</span>
-          <span v-if="statLabelsOn" class="omc-basic-label">{{ gap.label }}</span>
-        </span>
-      </span>
+      <CategoryGapChips size="compact" :carrier="carrier" :market="market" />
       <InspectionPulse v-if="pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
     </span>
     <div ref="toolsHost" class="row-tools" @click.stop>
@@ -385,6 +347,15 @@ const censusUrl = computed(() =>
       <div class="row-tools-right">
         <a :href="saferUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Open official FMCSA SAFER carrier snapshot">SAFER <ExternalLink class="w-2.5 h-2.5" /></a>
         <a :href="censusUrl" target="_blank" rel="noopener noreferrer" class="row-link" title="Raw census JSON for this USDOT">census <ExternalLink class="w-2.5 h-2.5" /></a>
+        <button
+          type="button"
+          class="row-explain"
+          title="What the counts mean"
+          aria-label="What the counts mean"
+          @click="openStatExplain(carrier.dot)"
+        >
+          <Info class="w-3.5 h-3.5" />
+        </button>
         <slot name="tools" />
       </div>
     </div>
@@ -397,15 +368,15 @@ const censusUrl = computed(() =>
   position: relative;
   width: 100%;
   min-height: 52px;
-  padding: 2px 8px 6px;
+  padding: 4px 8px 8px;
   border: 0;
   border-bottom: 1px solid var(--omc-line);
   background: var(--omc-surface);
   text-align: left;
   align-items: center;
 }
-.crow.open { background: #f0fdf8; }
-.who-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; }
+.crow.open { background: #f0fdf8; padding: 6px 8px 10px; }
+.who-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; max-width: 100%; overflow: hidden; }
 .row-tools {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -567,7 +538,7 @@ const censusUrl = computed(() =>
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 6px;
   margin-top: 1px;
   overflow: hidden;
   user-select: text;
@@ -597,116 +568,8 @@ const censusUrl = computed(() =>
 .row-pulse:has(.inspection-pulse) { min-height: 70px; }
 .row-pulse :deep(.inspection-pulse) { border-top: 0; background: transparent; padding: 0; }
 .pulse-scores { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.counts-swap {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.omc-counts { height: 100%; }
-.counts-live { height: 100%; }
-.counts-live.is-away {
-  visibility: hidden;
-  pointer-events: none;
-}
-.counts-swap :deep(.counts-key.omc-counts),
-.counts-swap :deep(.omc-counts.counts-key) {
-  position: absolute;
-  inset: 0;
-  grid-column: auto;
-  grid-row: auto;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  max-width: none;
-}
-.omc-basics {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 3px;
-  width: 100%;
-  min-width: 0;
-}
-.omc-basic {
-  position: relative;
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.05;
-  font-size: 9.5px;
-  color: var(--omc-slate-700);
-  background: var(--omc-slate-200);
-  border-radius: 2px;
-  padding: 1px 0;
-}
-.omc-basic-n,
-.omc-basic-gap {
-  max-width: 100%;
-  overflow: hidden;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-  white-space: nowrap;
-}
-.omc-basic-gap { font-weight: 750; }
-.omc-basic.labeled .omc-basic-top,
-.omc-basic.labeled .omc-basic-short,
-.omc-basic.labeled .omc-basic-n { visibility: hidden; }
-.omc-basic-label {
-  position: absolute;
-  left: 1px;
-  right: 1px;
-  top: 1px;
-  bottom: 11px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-size: 6.5px;
-  font-weight: 750;
-  line-height: 1.08;
-  letter-spacing: -0.04em;
-}
-.omc-basic-short {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 15px;
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 6.5px;
-  font-weight: 780;
-  line-height: 1;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.omc-basic-top { display: flex; align-items: center; gap: 1px; }
-.omc-basic-top :deep(svg),
-.omc-basic-top :deep(.stat-glyph) { width: 15px; height: 15px; flex: none; }
-.omc-basic-top :deep(svg.drugs-pair) { width: 21px; }
-.omc-basic.clean { color: #14532d; background: #cfe6b8; }
-.omc-basic.marked { color: #9f1239; background: #f6e4e6; }
-.omc-basic.same { color: var(--omc-slate-700); background: var(--omc-slate-200); }
-.omc-basic.none { color: var(--omc-slate-500); background: transparent; }
-@container desk (max-width: 900px) {
-  .omc-basic-top :deep(svg),
-  .omc-basic-top :deep(.stat-glyph) { width: 15px; height: 15px; }
-}
-@container desk (max-width: 480px) {
-  .omc-basics { gap: 1px; }
-  .omc-basic { font-size: 8.5px; }
-  .omc-basic-short { height: 13px; font-size: 6px; letter-spacing: 0.01em; }
-  .omc-basic-top :deep(svg),
-  .omc-basic-top :deep(.stat-glyph) { width: 13px; height: 13px; }
-  .omc-basic-top :deep(svg.drugs-pair) { width: 18px; }
-}
-.stack { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; min-width: 0; }
+.omc-counts { height: 100%; cursor: pointer; }
+.stack { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; min-width: 0; }
 .cell { overflow: hidden; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .cell :deep(.ec-addr-text) {
   display: flex !important;
@@ -730,6 +593,16 @@ const censusUrl = computed(() =>
   color: #3d5562 !important;
 }
 .cell :deep(.ec-addr-locality)::before { content: none !important; }
+@container desk (max-width: 1000px) {
+  .who-wrap { overflow: visible; }
+  .row-tools-left,
+  .row-tools-right { flex-wrap: wrap; }
+  .facts .cell.phone,
+  .facts .cell.email {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
 @container desk (max-width: 720px) {
   .row-tools-left,
   .row-tools-right { flex-wrap: wrap; }

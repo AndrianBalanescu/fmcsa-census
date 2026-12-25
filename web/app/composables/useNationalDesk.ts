@@ -1,10 +1,9 @@
-import { ref } from 'vue'
+import { useState } from '#imports'
 
 export type DeskPhase = 'idle' | 'busy' | 'results'
 
-const phase = ref<DeskPhase>('idle')
-const shown = ref(false)
-
 export function useNationalDesk() {
+  const phase = useState<DeskPhase>('national-desk-phase', () => 'idle')
+  const shown = useState<boolean>('national-desk-shown', () => false)
   return { phase, shown }
 }

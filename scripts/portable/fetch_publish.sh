@@ -139,6 +139,7 @@ if [[ "$MODE" == run ]]; then
     fi
 fi
 export R2_PUBLIC_BASE_URL="${R2_PUBLIC_BASE_URL:-}"
+export R2_ARTIFACT_ORIGINS="${R2_ARTIFACT_ORIGINS:-}"
 if [[ "$MODE" != harvest ]]; then
     "$PYTHON" - <<'PY'
 import os
@@ -149,8 +150,9 @@ if u.scheme != 'https' or not u.netloc or u.username or u.password or u.query or
 PY
 fi
 
-# Validate ALL public artifact bytes, plus exact seven range responses. Reuse
-# shared receipt requirements and HTTP helpers rather than accepting HTTP 200.
+# Full verification is used by verify and unchanged-generation checks. A newly
+# uploaded generation uses its local upload receipt to hash only new uploads;
+# copied objects additionally require authenticated R2 metadata below.
 verify_public() {
     export R2_PUBLIC_BASE_URL
     "$PYTHON" - <<'PY'
@@ -180,26 +182,75 @@ if (root / 'generation.json').exists() and json.loads((root / 'generation.json')
     if selection != json.loads((root / 'generation.json').read_text()) or raw != (root / 'publication-manifest.json').read_bytes():
         raise ValueError('Public receipt/selector differs from local candidate')
 entries = json.loads(raw)['files']
+uploads = None
+upload_receipt = root / 'r2-upload-receipt.json'
+if upload_receipt.is_file():
+    candidate = json.loads(upload_receipt.read_text())
+    if candidate.get('generation') != generation:
+        raise ValueError('R2 upload receipt is for a different generation')
+    uploads = candidate.get('uploaded')
+    copied = candidate.get('copied')
+    if not isinstance(uploads, list) or not isinstance(copied, list) or set(uploads) & set(copied) or set(uploads) | set(copied) != set(entries):
+        raise ValueError('R2 upload receipt does not account for every publication object exactly once')
+    if any(not isinstance(name, str) or name not in entries for name in (*uploads, *copied)):
+        raise ValueError('R2 upload receipt contains an invalid path')
+origins = [origin.strip().rstrip('/') for origin in os.environ.get('R2_ARTIFACT_ORIGINS', '').split(',') if origin.strip()]
+from urllib.parse import urlparse
+for origin in origins:
+    parsed = urlparse(origin)
+    if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError('R2_ARTIFACT_ORIGINS must be a comma-separated allowlist of HTTPS origins')
+    if origin == '*':
+        raise ValueError('R2_ARTIFACT_ORIGINS does not accept a wildcard')
 for name in (*[p + '.parquet' for p in REQUIRED_PARQUETS], *REQUIRED_JSON, 'stats/index.json'):
     if name not in entries: raise ValueError(f'Missing required receipt entry: {name}')
 for name, expected in entries.items():
     rel = pathlib.PurePosixPath(name)
     if rel.is_absolute() or '..' in rel.parts or str(rel) != name:
         raise ValueError('Unsafe receipt path')
+    if uploads is not None and name not in uploads:
+        continue  # Authenticated copy checks below replace duplicate public downloads.
     digest = hashlib.sha256(); size = 0
     print(f'Public GET: {name}', flush=True)
     request = urllib.request.Request(base + '/data/' + quote(name), headers={'User-Agent': 'curl/8.5.0', 'Accept': 'application/json' if name.endswith('.json') else '*/*'})
     with urllib.request.urlopen(request, timeout=300) as response:
         if response.status != 200: raise ValueError(f'HTTP failure: {name}')
+        if response.headers.get('Cache-Control') != 'public, max-age=31536000, immutable':
+            raise ValueError(f'Generation object is not immutable-cacheable: {name}')
+        if origins and response.headers.get('Timing-Allow-Origin') != ', '.join(origins):
+            raise ValueError(f'Timing-Allow-Origin mismatch: {name}')
         for chunk in iter(lambda: response.read(1024 * 1024), b''):
             digest.update(chunk); size += len(chunk)
     if size != expected['bytes'] or digest.hexdigest() != expected['sha256']:
         raise ValueError(f'Public bytes/hash mismatch: {name}')
 for name in REQUIRED_PARQUETS:
-    status, headers, body = fetch(base + '/data/' + name + '.parquet', {'Range': 'bytes=0-3'})
+    status, headers, body = fetch(base + '/data/' + name + '.parquet', {'Range': 'bytes=0-3', **({'Origin': origins[0]} if origins else {})})
     if status != 206 or body != b'PAR1' or headers.get('Content-Range', '').lower() != f"bytes 0-3/{entries[name + '.parquet']['bytes']}":
         raise ValueError(f'Invalid range response: {name}')
-print(f'Public generation {generation}: all {len(entries)} full hashes/bytes and seven exact PAR1 ranges verified')
+    if origins:
+        allow_origin = headers.get('Access-Control-Allow-Origin', '')
+        if allow_origin not in ('*', origins[0]):
+            raise ValueError(f'CORS does not allow configured app origin: {name}')
+    if headers.get('Cache-Control') != 'public, max-age=31536000, immutable':
+        raise ValueError(f'Range response is not immutable-cacheable: {name}')
+    if origins and headers.get('Timing-Allow-Origin') != ', '.join(origins):
+        raise ValueError(f'Range Timing-Allow-Origin mismatch: {name}')
+if uploads is None:
+    print(f'Public generation {generation}: all {len(entries)} full hashes/bytes and seven exact PAR1 ranges verified')
+else:
+    # Only objects actually copied by this publication can be checked at their
+    # authenticated source. Metadata is not a hash of the destination bytes, so
+    # scheduled full public audits remain mandatory.
+    import boto3
+    s3 = boto3.client('s3', endpoint_url='https://' + os.environ['CLOUDFLARE_ACCOUNT_ID'] + '.r2.cloudflarestorage.com', region_name='auto', aws_access_key_id=os.environ['CLOUDFLARE_R2_ACCESS_KEY_ID'], aws_secret_access_key=os.environ['CLOUDFLARE_R2_SECRET_ACCESS_KEY'], aws_session_token=os.environ.get('CLOUDFLARE_R2_SESSION_TOKEN') or None)
+    for name in copied:
+        expected = entries[name]
+        head = s3.head_object(Bucket=os.environ['R2_BUCKET'], Key='generations/' + generation + '/data/' + name)
+        if head.get('ContentLength') != expected['bytes'] or head.get('ETag', '').strip('"') != expected['sha256'] or head.get('CacheControl') != 'public, max-age=31536000, immutable' or head.get('Metadata', {}).get('publication-sha256') != expected['sha256']:
+            raise ValueError(f'Authenticated R2 copy metadata mismatch: {name}')
+        if origins and head.get('TimingAllowOrigin') != ', '.join(origins):
+            raise ValueError(f'R2 copy Timing-Allow-Origin mismatch: {name}')
+    print(f'Public generation {generation}: fully hashed {len(uploads)} uploads; authenticated metadata checked {len(copied)} copies; seven exact PAR1 ranges verified')
 PY
 }
 if [[ "$MODE" == verify ]]; then verify_public; exit 0; fi
@@ -356,6 +407,7 @@ except (OSError, ValueError, KeyError):
     previous_generation = None
 bucket = os.environ['R2_BUCKET']
 uploaded = copied = 0
+uploaded_names, copied_names = [], []
 for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     rel = pathlib.PurePosixPath(name)
     src = root / rel
@@ -365,13 +417,29 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     entry, prior = receipt['files'].get(name), previous_files.get(name)
     if previous_generation and entry and prior and prior.get('sha256') == entry['sha256'] and prior.get('bytes') == entry['bytes']:
         try:
-            s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, ContentType=content_type, MetadataDirective='REPLACE')
-            copied += 1
-            continue
+    origins = [origin.strip().rstrip('/') for origin in os.environ.get('R2_ARTIFACT_ORIGINS', '').split(',') if origin.strip()]
+    from urllib.parse import urlparse
+    for origin in origins:
+        parsed = urlparse(origin)
+        if origin == '*' or parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+            raise ValueError('R2_ARTIFACT_ORIGINS must be a comma-separated allowlist of exact HTTPS origins')
+    if not entry:
+        # The immutable selector and receipt are not receipt entries themselves.
+        entry = {'sha256': hashlib.sha256(src.read_bytes()).hexdigest(), 'bytes': src.stat().st_size}
+    common = {'ContentType': content_type, 'CacheControl': 'public, max-age=31536000, immutable', 'Metadata': {'publication-sha256': entry['sha256'], 'publication-bytes': str(entry['bytes'])}}
+    if origins:
+        common['TimingAllowOrigin'] = ', '.join(origins)
+    try:
+        s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, MetadataDirective='REPLACE', **common)
+        copied_names.append(name)
+        copied += 1
+        continue
         except Exception as error:
             print(f'Copy of unchanged {name} failed, uploading instead: {type(error).__name__}')
-    s3.upload_file(str(src), bucket, prefix + name, ExtraArgs={'ContentType': content_type})
+    s3.upload_file(str(src), bucket, prefix + name, ExtraArgs=common)
+    uploaded_names.append(name)
     uploaded += 1
+root.joinpath('r2-upload-receipt.json').write_text(json.dumps({'generation': os.environ['GENERATION'], 'uploaded': uploaded_names, 'copied': copied_names}, indent=2) + '\n')
 print(f'Uploaded {uploaded} objects, server-side copied {copied} unchanged objects')
 PY
 verify_public
@@ -385,7 +453,7 @@ import boto3
 from botocore.config import Config
 root = pathlib.Path(os.environ.get('STATE_DIR', 'data')) / 'export'
 s3 = boto3.client('s3', endpoint_url='https://' + os.environ['CLOUDFLARE_ACCOUNT_ID'] + '.r2.cloudflarestorage.com', region_name='auto', aws_access_key_id=os.environ['CLOUDFLARE_R2_ACCESS_KEY_ID'], aws_secret_access_key=os.environ['CLOUDFLARE_R2_SECRET_ACCESS_KEY'], aws_session_token=os.environ.get('CLOUDFLARE_R2_SESSION_TOKEN') or None, config=Config(connect_timeout=30, read_timeout=300, retries={'max_attempts': 3}))
-s3.put_object(Bucket=os.environ['R2_BUCKET'], Key='data/generation.json', Body=(root / 'generation.json').read_bytes(), ContentType='application/json')
+s3.put_object(Bucket=os.environ['R2_BUCKET'], Key='data/generation.json', Body=(root / 'generation.json').read_bytes(), ContentType='application/json', CacheControl='no-cache')
 print('Wrote the constant pointer data/generation.json')
 POINTER_PY
 mkdir -p "$STATE_DIR/portable-published"

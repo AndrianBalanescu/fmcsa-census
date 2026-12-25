@@ -148,6 +148,7 @@
           <div>
             <h5>Tractor make, model, year, and engine</h5>
             <small>Roadside sightings grouped by NHTSA vPIC decode of VIN positions 1–8 plus the year character. A blank NHTSA field stays blank.</small>
+            <small v-if="groupCaption(analyticsData?.dimension_scope?.nhtsa)" class="group-cap">{{ groupCaption(analyticsData?.dimension_scope?.nhtsa) }}</small>
           </div>
           <label class="model-search">
             <input v-model="modelSearchQuery" type="search" placeholder="Search model" />
@@ -246,6 +247,7 @@
           <div>
             <h5>Trailer make, model, year, and body</h5>
             <small>Second-unit and trailer sightings decoded by NHTSA vPIC. Counts are roadside rows, not owned trailers.</small>
+            <small v-if="groupCaption(analyticsData?.dimension_scope?.nhtsa?.trailer)" class="group-cap">{{ groupCaption(analyticsData?.dimension_scope?.nhtsa?.trailer) }}</small>
           </div>
           <label class="model-search">
             <input v-model="trailerSearchQuery" type="search" placeholder="Search trailer" />
@@ -471,15 +473,18 @@
             <input v-model="undecodedSearch" type="search" placeholder="Search VIN" />
           </label>
         </div>
-        <p v-if="undecodedError" role="status">{{ undecodedError }}</p>
+        <p v-if="undecodedCounts" class="module-desc">
+          {{ number(undecodedCounts.undecoded_keys) }} decode keys with no NHTSA make ·
+          {{ number(undecodedCounts.partial_keys) }} keys with make and no model ·
+          {{ number(undecodedCounts.invalid_length_vins) }} VINs with the wrong length ·
+          {{ number(undecodedCounts.invalid_char_vins) }} VINs with invalid characters
+        </p>
+        <button v-if="!undecodedRequested" type="button" class="undecoded-load" @click="loadUndecoded">
+          Load the full list{{ undecodedSizeMb ? ` (about ${undecodedSizeMb} MB)` : '' }}
+        </button>
+        <p v-else-if="undecodedError" role="status">{{ undecodedError }}</p>
         <p v-else-if="undecodedLoading" role="status">Loading the undecoded VIN list.</p>
         <template v-else-if="undecodedData">
-          <p class="module-desc">
-            {{ number(undecodedData.counts?.undecoded_keys) }} decode keys with no NHTSA make ·
-            {{ number(undecodedData.counts?.partial_keys) }} keys with make and no model ·
-            {{ number(undecodedData.counts?.invalid_length_vins) }} VINs with the wrong length ·
-            {{ number(undecodedData.counts?.invalid_char_vins) }} VINs with invalid characters
-          </p>
           <div class="table-responsive model-scroll">
             <table class="tractor-table">
               <thead>
@@ -525,7 +530,10 @@ const trailerSearchQuery = ref<string>('')
 const undecodedSearch = ref<string>('')
 const undecodedData = ref<any>(null)
 const undecodedError = ref('')
-const undecodedLoading = ref(true)
+const undecodedLoading = ref(false)
+const undecodedRequested = ref(false)
+const undecodedSizeMb = ref<string>('')
+const undecodedCounts = computed(() => undecodedData.value?.counts || analyticsData.value?.undecoded_counts || null)
 
 const vinInput = ref<string>('1FUJHHDRXPLNV1381')
 const decodedResult = ref<any>(null)
@@ -542,6 +550,19 @@ onMounted(async () => {
     console.warn('Could not load truck_analytics.json:', err)
   }
   try {
+    const head = await fetch(siteUrl('data/vin_undecoded.json'), { method: 'HEAD' })
+    const bytes = Number(head.headers.get('content-length'))
+    if (head.ok && bytes > 0) undecodedSizeMb.value = (bytes / 1e6).toFixed(0)
+  } catch {
+    // the size label keeps its default
+  }
+})
+
+async function loadUndecoded() {
+  undecodedRequested.value = true
+  undecodedLoading.value = true
+  undecodedError.value = ''
+  try {
     const res = await fetch(siteUrl('data/vin_undecoded.json'))
     if (res.status === 404) {
       undecodedData.value = null
@@ -556,7 +577,7 @@ onMounted(async () => {
   } finally {
     undecodedLoading.value = false
   }
-})
+}
 
 function number(val: number | undefined | null): string {
   return typeof val === 'number' ? val.toLocaleString() : '0'
@@ -698,6 +719,14 @@ function onVinInput() {
     decodedResult.value = null
     vinError.value = ''
   }
+}
+
+function groupCaption(scope: any): string {
+  if (!scope || !scope.groups_total || !scope.sightings) return ''
+  const n = (v: number) => Number(v).toLocaleString('en-US')
+  const share = ((scope.published_sightings / scope.sightings) * 100).toFixed(1)
+  if (scope.groups_published >= scope.groups_total) return `All ${n(scope.groups_total)} groups, ${n(scope.sightings)} sightings.`
+  return `Largest ${n(scope.groups_published)} of ${n(scope.groups_total)} groups, covering ${n(scope.published_sightings)} of ${n(scope.sightings)} sightings (${share}%). Search reads only the published groups.`
 }
 
 const filteredTrailers = computed(() => {
@@ -1282,6 +1311,21 @@ async function decodeCurrentVin() {
 .pane-head small {
   color: #637d8d;
   font-size: 12px;
+}
+.undecoded-load {
+  margin: 4px 0 8px;
+  padding: 6px 12px;
+  border: 1px solid #c9d8d2;
+  border-radius: 8px;
+  background: #f5faf8;
+  font-size: 13px;
+  font-weight: 600;
+  color: #24524a;
+  cursor: pointer;
+}
+.pane-head small.group-cap {
+  display: block;
+  margin-top: 2px;
 }
 
 .model-search input {

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-25
+
+- Importing saved desk settings from a JSON file no longer fails with an internal error; the settings import and export actions now stay bound to the shared store.
+- Switching to a newer data snapshot cleanly clears in-flight carrier detail promises, compiled stats, and cached manifest entries so a slow response from an older snapshot cannot overwrite the new snapshot's cache.
+- Added a dedicated error and missing-page screen so broken links or page load failures show an explicit recovery screen with links back to carrier search and dataset status, rather than a blank default error page.
+- Page scrolling over tables and side panels no longer intercepts native wheel or trackpad movement or blocks pinch-zoom; reaching the top or bottom of an armed inner table hands control back to normal page scrolling.
+- Under the hood: shared published JSON artifacts (`meta.json`, `snapshot_stats.json`, stats index) now load through one deduplicated, snapshot-aware reader that distinguishes missing files (404) from network, parse, or host-fallback HTML errors instead of swallowing failures as empty results, and DuckDB-WASM queries now run on a typed foreground-first queue with abort support. Initial search and stats pages also lazy-load heavy modals, tab panels, and Chart.js bundles so non-chart screens do not download chart libraries. All published carrier data and field rules stay the same.
+
+- Under the hood: shared national desk state and base-URL resolution are now isolated safely during server rendering, duplicate global CSS and unused icon/dead-code setup were removed, and all published data rules remain unchanged.
+
+- Opening a carrier record is noticeably faster: Fleet observations start loading immediately alongside the inspection history, instead of waiting in line behind docket counts, states, and streaks.
+- Background checks and run-board calculations no longer delay the carrier details on screen. User-requested inspections and searches run in a foreground lane, while background queries yield until the foreground is clear.
+- Inspection states, clean streaks, and total event counts for opened carriers now load straight from precalculated summary signals in `carrier_signals.parquet`, falling back to full-table history scans only when an older dataset snapshot is loaded.
+- Vehicle and roadside tractor records are cached in memory per snapshot generation. Scrolling through carriers or filtering inspections by tractor VIN no longer repeats duplicate DESCRIBE or table scans.
+- Search placeholder text on narrow screens was shortened to prevent text clipping at 320px width. Mobile filter chips and touch targets meet minimum accessible contrast and sizing.
+- Publication automation now enforces immutable caching (`max-age=31536000, immutable`) on generation-prefixed artifacts and no-cache on the mutable pointer (`generation.json`), with automated dry-run generation retention auditing.
+
+
 ## 2026-12-24 (site hosting)
 
 - The site moved from GitHub Pages to Cloudflare Pages. The address is the same: `ohmycarrier.com`, and `www.ohmycarrier.com` now redirects to it from Cloudflare. Carrier data still comes from the same files, so nothing on screen changes.
@@ -25,6 +43,8 @@
 - The opened carrier card scrolls as one page. The name, counts, and pulse no longer stay pinned while only the lower half of the record moves.
 
 ## 2026-12-23
+
+- The GitHub release asset list is now generated from `publication-manifest.json` plus the internal restore assets instead of a hand-maintained list. A missing `SOURCE_CATALOG` entry derives a source name and warns instead of aborting the harvest. `/status` hides download links when the manifest is absent rather than guessing `.parquet`. The compact category chips carry per-chip names and the Labels switch has a focus ring.
 
 - `meta.json` now carries `source_catalog`, emitted by the pipeline from `SOURCE_IDS` and the change-date registry; `/status` renders it when present so a new or changed source needs no manual status edit, and `verify_publication.py` rejects a catalog whose keys drift from `sources`.
 
