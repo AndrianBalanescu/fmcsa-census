@@ -68,10 +68,10 @@ const barTone = computed(() => {
           <span class="meter-tip" role="tooltip">{{ tooltip }}</span>
         </span>
       </div>
-      <div class="flex items-baseline gap-1.5 shrink-0">
+      <div class="flex items-baseline justify-end gap-x-1.5 gap-y-0.5 flex-wrap min-w-0">
         <span v-if="hasValue" class="font-mono text-[12px] font-bold text-slate-800 tabular-nums">{{ Number(value).toFixed(1) }}%</span>
         <span v-else class="text-[10px] text-slate-400 italic">no rate</span>
-        <span v-if="caption" class="text-[9px] text-slate-400 font-mono">{{ caption }}</span>
+        <span v-if="caption" class="text-[9px] text-slate-500 font-mono truncate">{{ caption }}</span>
       </div>
     </div>
 

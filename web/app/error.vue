@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { NuxtError } from '#app'
+import { useRuntimeConfig } from '#imports'
 import { siteUrl } from '~/composables/useSiteUrl'
 
 const props = defineProps<{
@@ -14,8 +15,9 @@ const detail = computed(() => {
   return msg || 'The page failed to load. Published carrier data is still available from the home page.'
 })
 
-const homeHref = siteUrl('')
-const statusHref = siteUrl('status')
+const basePath = computed(() => useRuntimeConfig().app.baseURL || '/')
+const homeHref = computed(() => siteUrl(''))
+const statusHref = computed(() => siteUrl('status'))
 
 useHead(() => ({
   title: `${heading.value} — OhMyCarrier`,
@@ -25,7 +27,7 @@ useHead(() => ({
 }))
 
 function goHome() {
-  clearError({ redirect: homeHref })
+  clearError({ redirect: basePath.value })
 }
 </script>
 
@@ -36,9 +38,9 @@ function goHome() {
       <h1>{{ heading }}</h1>
       <p class="omc-error-detail">{{ detail }}</p>
       <div class="omc-error-actions">
-        <button type="button" class="omc-error-btn omc-error-btn--primary" @click="goHome">
+        <a :href="homeHref" class="omc-error-btn omc-error-btn--primary" @click.prevent="goHome">
           Back to carrier search
-        </button>
+        </a>
         <a :href="statusHref" class="omc-error-btn omc-error-btn--secondary">
           Dataset status
         </a>
