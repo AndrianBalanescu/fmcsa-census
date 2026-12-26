@@ -1,0 +1,28 @@
+name: Carrier filter guards
+
+on:
+  push:
+    paths:
+      - web/app/composables/carrierSql.ts
+      - web/app/composables/useCarrierFilters.ts
+      - web/scripts/check-filters.ts
+      - web/package.json
+      - .github/workflows/filter-guards.yml
+  pull_request:
+    paths:
+      - web/app/composables/carrierSql.ts
+      - web/app/composables/useCarrierFilters.ts
+      - web/scripts/check-filters.ts
+      - web/package.json
+      - .github/workflows/filter-guards.yml
+  workflow_dispatch:
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: cd web && bun run check:filters

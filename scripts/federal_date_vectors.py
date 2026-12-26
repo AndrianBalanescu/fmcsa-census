@@ -10,7 +10,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import duckdb
 
-from ingest.federal_dates import VECTORS, dd_mon_yy_to_ymd, federal_date_sql, federal_ymd_sql
+from ingest.federal_dates import (
+    INVALID_VECTORS,
+    VECTORS,
+    dd_mon_yy_to_ymd,
+    federal_date_sql,
+    federal_ymd_sql,
+)
 
 
 def main() -> None:
@@ -35,6 +41,12 @@ def main() -> None:
     blank = con.execute(ymd_sql, ["not-a-date"]).fetchone()[0]
     if blank is not None:
         raise SystemExit(f"unparseable SQL must stay NULL, got {blank}")
+    for text in INVALID_VECTORS:
+        if dd_mon_yy_to_ymd(text) is not None:
+            raise SystemExit(f"impossible day must stay None: {text}")
+        sql_day = con.execute(ymd_sql, [text]).fetchone()[0]
+        if sql_day is not None:
+            raise SystemExit(f"impossible day must stay NULL in SQL: {text} -> {sql_day}")
     print("federal date vectors hold")
 
 

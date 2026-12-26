@@ -2,13 +2,14 @@
 
 p2mt-9ige has no order-status field. Per FMCSA's OOS Data Dictionary (Rev03,
 2025-01-24) STATUS is the USDOT *registration* status, and order state lives only
-in OOS_RESCIND_DATE. This module owns the three rules that the producer
+in OOS_RESCIND_DATE. This module owns the four rules that the producer
 (ingest/pipeline.py) and the audit (scripts/audit_health.py) must share, so the
 two cannot drift apart:
 
 1. Which rows are structurally shifted, and therefore excluded.
 2. Which orders are in effect (the rescind boundary, evaluated on the UTC date).
 3. Which in-effect orders carry a date the file cannot read (counted, not dropped).
+4. Which rows carry a rescind date the file cannot read (refused, not dropped).
 
 Authenticated 27-DOT QCMobile comparison on 2026-12-01 (docs/DATA-SEMANTICS.md):
 the API flag is N iff any unrescinded order exists, independent of registration
@@ -44,7 +45,8 @@ PARSED_REASON_DATE = """coalesce(
 
 # An order is in effect when its rescind is blank, or dated after today. A rescind
 # dated on or before today is rescinded. An unparseable non-empty rescind fails
-# the predicate, so the order is not treated as in effect.
+# the predicate, so the order is not treated as in effect; shifted_predicate
+# refuses the whole file when a non-shifted row carries one.
 IN_EFFECT = f"""(nullif(trim(rescind_date),'') IS NULL
                    OR {PARSED_RESCIND_DATE} > {TODAY_UTC})"""
 
@@ -87,21 +89,27 @@ def shifted_predicate(con, oos_csv):
     nothing wrong shipped — but that was luck, not a guard. One ACTIVE row among
     them could publish a fabricated oos_date or hide a real one.
 
-    So this does two things:
+    So this does three things:
       1. Returns the SQL predicate, which the derivation uses to EXCLUDE those
          rows explicitly, rather than relying on a downstream filter catching
          them by accident.
       2. Fails the build if any shifted row is ACTIVE, because dropping an
          actively-effective order would silently hide a real one.
+      3. Fails the build if a non-shifted row carries a non-empty rescind date
+         the file cannot read: that order is neither in effect nor rescinded, so
+         dropping it could hide a live one.
     """
-    cache_key = (id(con), os.path.abspath(oos_csv), os.path.getmtime(oos_csv))
+    cache_key = (os.path.abspath(oos_csv), os.path.getmtime(oos_csv), os.path.getsize(oos_csv))
     if cache_key in _SHAPE_CACHE:
         return _SHAPE_CACHE[cache_key]
 
-    total, shifted, shifted_active = con.execute(f"""
+    total, shifted, shifted_active, unknown_rescind = con.execute(f"""
         SELECT count(*),
                count(*) FILTER (WHERE {SHIFTED}),
-               count(*) FILTER (WHERE {SHIFTED} AND upper(trim(coalesce(status,''))) = 'ACTIVE')
+               count(*) FILTER (WHERE {SHIFTED} AND upper(trim(coalesce(status,''))) = 'ACTIVE'),
+               count(*) FILTER (WHERE NOT ({SHIFTED})
+                                  AND nullif(trim(rescind_date),'') IS NOT NULL
+                                  AND {PARSED_RESCIND_DATE} IS NULL)
         FROM {_read_csv(oos_csv)}
     """).fetchone()
 
@@ -111,6 +119,13 @@ def shifted_predicate(con, oos_csv):
             "rows are ACTIVE. Their fields no longer line up with the header, so oos_date "
             "cannot be derived from them correctly, and dropping them could hide a live "
             "order. Refusing to build — inspect the raw CSV before re-running."
+        )
+    if unknown_rescind:
+        raise RuntimeError(
+            f"OOS source shape moved: {unknown_rescind:,} of {total:,} rows carry a non-empty "
+            "rescind date the file cannot read. Such an order is neither in effect nor "
+            "rescinded, so dropping it could hide a live order. Refusing to build — extend "
+            "PARSED_RESCIND_DATE for the new format, or inspect the raw CSV before re-running."
         )
     if shifted:
         print(

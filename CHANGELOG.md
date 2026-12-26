@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+- A shared link with a very large last-inspection or last-crash day count no longer breaks the search with a date-range error. The count is capped at 100 years and the filter still runs.
+- The harvest now refuses to build when an out-of-service row carries a rescind date it cannot read, instead of silently dropping an order that is neither in effect nor rescinded. The current snapshot has none.
+- Violation and roadside dates with an impossible calendar day (00, beyond 31, 30-FEB, or 29-FEB outside a leap year) now stay blank instead of being published as a made-up YYYYMMDD integer.
+- The JSON query API no longer returns a server error for a search word with more digits than a USDOT or MC number can hold; the word still matches text columns.
+- Under the hood: filter letters are escaped where the SQL is built, not only where the shared link is decoded, and the unreadable-rescind guard runs in both the profile build and the order-file build.
+- Docs: measured receipts moved out of the field-rule register into `docs/MEASUREMENTS.md`, and a docs check keeps layout prose and receipt blocks out of `DATA-SEMANTICS.md`. The carrier filter guards have a named check: `bun run check:filters`.
+
 - The expanded carrier record now opens as a clean fullscreen modal with a single `X` close button, removing the edge stripes, floating side rail, minimize/maximize controls, and bottom resize handle. Pressing Escape or clicking `X` closes it; all carrier data and tools stay the same.
 - Embedded carrier cards (`/embed/<USDOT>`) now load directly instead of returning a 404 on Cloudflare Pages, allow third-party iframe embedding, read the published snapshot metadata through the shared artifact reader, ignore non-positive USDOTs cleanly, and stay within 320–390px frames.
 - The 404 and error recovery screen no longer overflows horizontally on 320–390px viewports, marks error pages `noindex`, and uses base-path-aware links back to search and dataset status.

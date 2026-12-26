@@ -5,6 +5,7 @@
   "scripts": {
     "build": "nuxt build",
     "typecheck": "tsc --build",
+    "check:filters": "bun scripts/check-filters.ts",
     "typecheck:vue": "nuxt typecheck",
     "dev": "nuxt dev",
     "generate": "nuxt generate",

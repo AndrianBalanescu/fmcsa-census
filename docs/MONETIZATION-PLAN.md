@@ -11,7 +11,7 @@ Platforma are deja un semnal de integritate calculat: contactele partajate
 (`insight_phone_key` / `insight_email_key` / `insight_address_key` +
 `phone/email/address_carrier_count` și `_inactive_count`), produse în
 `ingest/carrier_insights.py:generate_carrier_insights`, consumate de
-`CarrierInsightChips.vue` → `open-group` → `index.vue:openSharedGroupModal` +
+`CarrierInsightChips.vue` → `open-group` → `index.vue:openSharedGroup` +
 `useDuckDB.ts:getSharedCarrierGroup` / `getInsightKeyCarrierPage`.
 
 **Singura valoare nouă, necopiabilă** nu este reîmpachetarea datelor publice,

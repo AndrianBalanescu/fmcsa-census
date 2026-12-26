@@ -11,6 +11,7 @@ These describe what `ingest/pipeline.py:build_carriers_details` must produce for
 | Past rescind only | DOT 1002, census `A` | 2019-01-01 order, rescinded 2020-01-01 (past) | `oos_date` NULL, `oos_rescinded_date` = 2020-01-01 |
 | Unparseable order date, unrescinded | DOT 1003, census `A` | order dated `03/31/20xx` (unparseable), no rescind | `oos_date` NULL, `oos_unknown_date_orders` = 1. The order is counted, not dropped. |
 | Rescind dated today | DOT 1004, census `A` | 2024-01-01 order, rescinded on the UTC date (`oos_selection.TODAY_UTC`) | `oos_date` NULL, `oos_rescinded_date` = today (rescinded on or before today) |
+| Unreadable rescind date | DOT 1005, census `A` | 2024-01-01 order, rescind `N/A` (non-empty, unparseable) | **build refuses** — `shifted_predicate` raises before any row is written, because the order is neither in effect nor rescinded and dropping it could hide a live order. |
 | Bulk flag | all cases | — | `allowed_to_operate` NULL on every row |
 
 ## Reproduction shape

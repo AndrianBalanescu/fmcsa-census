@@ -296,12 +296,15 @@ def search_clause(resource: dict, phrase: str) -> tuple[str, list]:
                 f"upper(CAST({quote_ident(column)} AS VARCHAR)) LIKE ? ESCAPE '\\'"
             )
             params.append("%" + like_escape(word.upper()) + "%")
-        if word.isdigit() and "dot" in resource["columns"]:
-            ors.append(f"{quote_ident('dot')} = ?")
-            params.append(int(word))
-        if word.isdigit() and "mc" in resource["columns"]:
-            ors.append(f"{quote_ident('mc')} = ?")
-            params.append(int(word))
+        if word.isascii() and word.isdigit() and len(word) <= 10:
+            number = int(word)
+            if number <= 4294967295:
+                if "dot" in resource["columns"]:
+                    ors.append(f"{quote_ident('dot')} = ?")
+                    params.append(number)
+                if "mc" in resource["columns"]:
+                    ors.append(f"{quote_ident('mc')} = ?")
+                    params.append(number)
         groups.append("(" + " OR ".join(ors) + ")")
     return " AND ".join(groups), params
 

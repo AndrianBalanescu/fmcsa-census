@@ -93,6 +93,25 @@ def main():
                 f"FROM read_parquet('{out}')"
             ).fetchall()
         }
+        # A non-empty rescind date the file cannot read is neither in effect nor
+        # rescinded. The producer must refuse the file, not drop the order.
+        bad = tmp / "oos_unreadable_rescind.csv"
+        bad.write_text(
+            "\n".join([
+                OOS_HEADER,
+                "1005,X,,2024-01-01,reason,INACTIVE,N/A",
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        refused = False
+        try:
+            build_carriers_details(
+                duckdb.connect(), str(census), None, str(bad), None, str(tmp / "bad_rescind.parquet")
+            )
+        except RuntimeError as exc:
+            if "rescind date the file cannot read" not in str(exc):
+                raise
+            refused = True
     expected = {
         7989: (None, None, None, None, 0),
         1000206: ("2011-03-01", "reason", "2010-04-23", None, 0),
@@ -109,6 +128,9 @@ def main():
             failed = True
     if 999999 in rows:
         print("DOT 999999 census status I is in the profile; A/P filter failed", file=sys.stderr)
+        failed = True
+    if not refused:
+        print("an unreadable rescind date did not refuse the build", file=sys.stderr)
         failed = True
     if failed:
         raise SystemExit(1)

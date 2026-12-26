@@ -15,6 +15,7 @@ The app shows the published record: the filing, the fleet, the inspections, the 
 - [docs/FEATURES.md](docs/FEATURES.md) — visitor-facing feature register. Add or retire a row when a feature ships or leaves.
 - [docs/DATASETS.md](docs/DATASETS.md) — source IDs and output files.
 - [docs/DATA-SEMANTICS.md](docs/DATA-SEMANTICS.md) — field rules that are easy to get wrong.
+- [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) — measured receipts for one generation; rules point here instead of carrying counts.
 - [docs/OOS-REGRESSION.md](docs/OOS-REGRESSION.md) — named acceptance cases for OOS order selection before changing that SQL.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — publication, secrets, rollback. A green workflow is not a deployed site until that page's checks have actually passed.
 
@@ -39,4 +40,4 @@ The app shows the published record: the filing, the fleet, the inspections, the 
 
 ## Check
 
-From `web/`: `bun run typecheck` and `bun run generate`. For a behavior change, run the affected flow against real artifacts and write down what you ran. Publication checks are in `docs/OPERATIONS.md`.
+From `web/`: `bun run typecheck`, `bun run check:filters`, and `bun run generate`. For a behavior change, run the affected flow against real artifacts and write down what you ran. Docs: `python3 scripts/doc_lint.py` — the field register carries rules only, with no layout prose and no receipt blocks. Publication checks are in `docs/OPERATIONS.md`.

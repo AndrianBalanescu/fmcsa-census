@@ -232,6 +232,14 @@ Do not change `/opt/ohmycarrier` or its refresh timer. That directory is a diffe
   `daily-data-automation-failure`, linking the failed run. That includes producer
   failure even if fallback allows publication. A successful publication with
   **both** producers successful closes existing daily alerts.
+- A refused OOS shape stops the harvest before any file is written:
+  `OOS source shape moved: ... structurally shifted rows are ACTIVE` or
+  `... rows carry a non-empty rescind date the file cannot read`. Both mean the
+  source grammar moved. Extend `PARSED_RESCIND_DATE` (or the shift predicate) in
+  `ingest/oos_selection.py`, add the case to `docs/OOS-REGRESSION.md` and
+  `scripts/oos_regression.py`, then rerun. Do not bypass the guard or hand-edit
+  the CSV: the order is neither in effect nor rescinded, so dropping it could
+  hide a live order.
 - Pages creates/comments on `pages-deployment-failure` for build, deployment or
   verification failures; a successful verified Pages run closes those alerts.
 - Re-running a failed Pages **job** inside the same run uploads a second artifact

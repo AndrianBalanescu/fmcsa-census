@@ -1,5 +1,5 @@
 import type { CarrierPredicate } from './useCarrierFilters'
-import { missingPredicateColumns, predicateUsesSafety } from './useCarrierFilters'
+import { MAX_AGE_DAYS, missingPredicateColumns, predicateUsesSafety } from './useCarrierFilters'
 
 // Pure SQL text builders for carrier search filters. No connection or module state:
 // each function takes its inputs and returns SQL text. useDuckDB.ts runs the text.
@@ -73,7 +73,7 @@ function ageClause(column: string, op: 'within' | 'older' | 'none', days?: numbe
   // `current_date - INTERVAL 90 DAY` and `current_date - 90`.
   const parsed = `CAST(try_strptime(nullif(trim(cast(${column} AS VARCHAR)), ''), '%Y%m%d') AS DATE)`
   if (op === 'none') return `${parsed} IS NULL`
-  const n = Math.trunc(days ?? NaN)
+  const n = Math.min(Math.trunc(days ?? NaN), MAX_AGE_DAYS)
   if (!Number.isFinite(n) || n < 0) return 'FALSE'
   const cutoff = utcDaysAgo(n)
   if (op === 'within') return `${parsed} >= DATE '${cutoff}'`
@@ -81,7 +81,8 @@ function ageClause(column: string, op: 'within' | 'older' | 'none', days?: numbe
 }
 
 export function carshipHas(column: string, letter: string): string {
-  return `(';' || upper(trim(cast(${column} AS VARCHAR))) || ';') LIKE '%;${letter};%'`
+  if (!/^[A-Z]$/.test(letter)) throw new Error(`Invalid carship letter: ${letter}`)
+  return `(';' || upper(trim(cast(${column} AS VARCHAR))) || ';') LIKE '%;${sqlLiteral(letter)};%'`
 }
 
 export function censusClauses(predicates: CarrierPredicate[], prefix: string): string[] {
@@ -111,7 +112,7 @@ export function censusClauses(predicates: CarrierPredicate[], prefix: string): s
       if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
     } else if (predicate.kind === 'op') {
       const column = qcol(prefix, 'op_type')
-      const letters = predicate.values.filter(value => value !== 'blank').map(value => `'${value}'`)
+      const letters = predicate.values.filter(value => value !== 'blank').map(value => `'${sqlLiteral(value)}'`)
       const parts: string[] = []
       if (letters.length === 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`)
       else if (letters.length > 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
@@ -120,7 +121,7 @@ export function censusClauses(predicates: CarrierPredicate[], prefix: string): s
     } else if (predicate.kind === 'authority') {
       const column = qcol(prefix, predicate.field)
       if (predicate.value === 'blank') clauses.push(blankColumn(column))
-      else clauses.push(`upper(trim(cast(${column} AS VARCHAR))) = '${predicate.value}'`)
+      else clauses.push(`upper(trim(cast(${column} AS VARCHAR))) = '${sqlLiteral(predicate.value)}'`)
     } else if (predicate.kind === 'anyAuthority') {
       clauses.push(`(${qcol(prefix, 'common_authority_status')} = 'A' OR ${qcol(prefix, 'contract_authority_status')} = 'A' OR ${qcol(prefix, 'broker_authority_status')} = 'A')`)
     } else if (predicate.kind === 'flag') {
@@ -130,7 +131,7 @@ export function censusClauses(predicates: CarrierPredicate[], prefix: string): s
       else clauses.push(flagBlank(column))
     } else if (predicate.kind === 'rating') {
       const column = qcol(prefix, 'safety_rating')
-      const letters = predicate.values.filter(value => value !== 'unrated').map(value => `'${value}'`)
+      const letters = predicate.values.filter(value => value !== 'unrated').map(value => `'${sqlLiteral(value)}'`)
       const parts: string[] = []
       if (letters.length === 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`)
       else if (letters.length > 1) parts.push(`upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
@@ -138,7 +139,7 @@ export function censusClauses(predicates: CarrierPredicate[], prefix: string): s
       if (parts.length) clauses.push(parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`)
     } else if (predicate.kind === 'status') {
       const column = qcol(prefix, 'status')
-      const letters = predicate.values.map(value => `'${value}'`)
+      const letters = predicate.values.map(value => `'${sqlLiteral(value)}'`)
       clauses.push(letters.length === 1
         ? `upper(trim(cast(${column} AS VARCHAR))) = ${letters[0]}`
         : `upper(trim(cast(${column} AS VARCHAR))) IN (${letters.join(', ')})`)
@@ -146,6 +147,7 @@ export function censusClauses(predicates: CarrierPredicate[], prefix: string): s
       const column = qcol(prefix, 'oos_date')
       clauses.push(predicate.value === 'present' ? `NOT (${blankColumn(column)})` : blankColumn(column))
     } else if (predicate.kind === 'date') {
+      if (!/^\d{8}$/.test(predicate.day)) throw new Error(`Invalid date filter day: ${predicate.day}`)
       const normalized = ymdColumn(qcol(prefix, predicate.field))
       const cmp = predicate.op === 'before' ? '<=' : '>='
       clauses.push(`(regexp_matches(${normalized}, '^[0-9]{8}$') AND ${normalized} ${cmp} '${predicate.day}')`)

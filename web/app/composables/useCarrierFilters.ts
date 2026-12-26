@@ -426,6 +426,14 @@ function parseBound(raw: string): number | undefined {
   return whole
 }
 
+/** "Within N days" is capped at 100 years. A larger shared-link value would move the UTC cutoff outside the JavaScript date range and throw instead of filtering. A huge within is truthfully every row, so the cap reads it as 100 years rather than rejecting the link. */
+export const MAX_AGE_DAYS = 36500
+
+function parseAgeDays(raw: string): number | undefined {
+  const days = parseBound(raw)
+  return days == null ? undefined : Math.min(days, MAX_AGE_DAYS)
+}
+
 function parseDay(raw: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim())
   if (!match) return null
@@ -522,7 +530,7 @@ export function predicateFromDraft(item: CatalogItem, draft: FilterDraft): Carri
     case 'age': {
       if (item.id !== 'last_insp_date' && item.id !== 'last_crash_date') return null
       if (draft.ageOp === 'none') return { id: item.id, kind: 'age', field: item.id, op: 'none' }
-      const days = parseBound(draft.days)
+      const days = parseAgeDays(draft.days)
       if (days == null) return null
       return { id: item.id, kind: 'age', field: item.id, op: draft.ageOp, days }
     }
@@ -665,6 +673,12 @@ function numberParam(params: URLSearchParams, name: string): number | undefined 
   return parseBound(raw)
 }
 
+function ageDaysParam(params: URLSearchParams, name: string): number | undefined {
+  const raw = param(params, name)
+  if (!raw) return undefined
+  return parseAgeDays(raw)
+}
+
 function decodeRange(params: URLSearchParams, field: NumberField): CarrierPredicate | null {
   const min = numberParam(params, `${field}.gte`)
   const max = numberParam(params, `${field}.lte`)
@@ -786,12 +800,12 @@ export function decodePredicates(params: URLSearchParams): CarrierPredicate[] {
       list.push({ id: field, kind: 'age', field, op: 'none' })
       continue
     }
-    const within = numberParam(params, `${root}.within`)
+    const within = ageDaysParam(params, `${root}.within`)
     if (within != null) {
       list.push({ id: field, kind: 'age', field, op: 'within', days: within })
       continue
     }
-    const older = numberParam(params, `${root}.older`)
+    const older = ageDaysParam(params, `${root}.older`)
     if (older != null) list.push({ id: field, kind: 'age', field, op: 'older', days: older })
   }
 
