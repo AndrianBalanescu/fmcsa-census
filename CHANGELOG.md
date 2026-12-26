@@ -1,5 +1,6 @@
 # Changelog
 
+- A shared link that carries both a search term and a desk filter no longer loses the filter while the page loads. The address keeps `?q=…&f=1&vehicle_make.in=…`, the filter chip stays on screen, and the same carriers come back instead of the term being searched unfiltered. Links with no filter keep the same address they had before.
 - The sidebar now lists the `/stats` tabs under Analytics & Stats: Charts, Weigh stations, Tractors, Leaderboards, and Recent. The same five entries appear in the phone drawer. Each link carries `?tab=`, and the page now honours `?tab=tractors` and `?tab=leaderboards` too, so a link opens the tab it names instead of the default. The parent row marks active only when no tab is selected.
 - The two coverage boards at the top of `/stats` (This snapshot and Roadside fleet) start clamped to 350px with a fade and a "Show all counts" arrow; the arrow opens both boards fully and "Collapse counts" clamps them again. Nothing in the counts changed.
 - On `/stats` → Tractors the tractor-model table and the trailer table each use the full content width, stacked one below the other, instead of sharing two columns.

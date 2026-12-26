@@ -244,7 +244,7 @@ watch([defaultSearchField, defaultAuthority, defaultHazmatOnFile, defaultOosOnFi
   if (query.value.trim() || searched.value) return
   searchField.value = defaultSearchField.value
   if (typeof window !== 'undefined') {
-    const live = new URLSearchParams(window.location.search)
+    const live = urlSearchParams()
     if (live.has('f') || parseBoardStep(live)) return
   }
   predicates.value = deskDefaults()
@@ -490,6 +490,20 @@ watch(changeCarrier, (carrier) => {
 
 const route = useRoute()
 const router = useRouter()
+
+// The router can momentarily replace the URL with the prerendered path while
+// hydrating, so the live location may lack the query the app is still loading
+// from. Fall back to the router query in that window instead of reading an
+// empty query and rewriting the desk filter away.
+function urlSearchParams(): URLSearchParams {
+  const live = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
+  if (live.toString()) return live
+  const fromRoute = new URLSearchParams()
+  for (const [name, value] of Object.entries(route.query)) {
+    if (typeof value === 'string') fromRoute.set(name, value)
+  }
+  return fromRoute
+}
 let lastLookup = ''
 watch(() => [route.query, route.hash], () => {
   applyUrlState()
@@ -644,10 +658,8 @@ function navigateToCarrier(dot: number) {
 
 // Restore search state from the URL (initial load and browser Back/Forward).
 function queryParam(name: string): string | null {
-  if (typeof window !== 'undefined') {
-    const live = new URLSearchParams(window.location.search).get(name)
-    if (live && live.trim()) return live
-  }
+  const live = urlSearchParams().get(name)
+  if (live && live.trim()) return live
   const fromRoute = route.query[name]
   if (typeof fromRoute === 'string' && fromRoute.trim()) return fromRoute
   return null
@@ -655,7 +667,7 @@ function queryParam(name: string): string | null {
 
 function applyUrlState() {
   if (typeof window === 'undefined') return
-  const params = new URLSearchParams(window.location.search)
+  const params = urlSearchParams()
   snapshotPreset.value = isSnapshotPreset(params.get('preset')) ? params.get('preset') as SnapshotPresetId : null
   boardStep.value = parseBoardStep(params)
   if (params.has('f') || params.has('sort') || params.has('order') || snapshotPreset.value || boardStep.value) {
@@ -1115,7 +1127,7 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   showSharedGroupModal.value = false
   if (query.value.trim() && !isAuto) saveHistory(query.value)
   lastLookup = lookupKey({ q: query.value.trim() || null })
-  const live = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+  const live = typeof window !== 'undefined' ? urlSearchParams() : null
   const deskSort = currentSort()
   const urlAlready = !!live
     && live.has('f')
