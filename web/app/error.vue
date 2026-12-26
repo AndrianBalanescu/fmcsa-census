@@ -91,12 +91,15 @@ function goHome() {
 .omc-error-actions {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 10px;
 }
 .omc-error-btn {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
   min-height: 40px;
   padding: 0 16px;
   border-radius: 8px;

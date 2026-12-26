@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { request as httpsRequest } from 'node:https'
 import { join, resolve } from 'node:path'
 import { defineNuxtConfig } from 'nuxt/config'
@@ -199,7 +199,35 @@ export default defineNuxtConfig({
     'nitro:build:public-assets'(nitro) {
       const dir = resolve(nitro.options.output.publicDir)
       mkdirSync(dir, { recursive: true })
-      writeFileSync(resolve(dir, '_redirects'), `${baseURL}embed/*  ${baseURL}embed/0  200\n`)
+      writeFileSync(resolve(dir, '_redirects'), `${baseURL}embed/*  ${baseURL}embed/0/  200\n`)
+      const headersPath = resolve(dir, '_headers')
+      const embedHeaderBlock = [
+        `${baseURL}embed/*`,
+        '  ! X-Frame-Options',
+        '  ! Cross-Origin-Opener-Policy',
+        '  ! Cross-Origin-Resource-Policy',
+        '  Content-Security-Policy: frame-ancestors *',
+        ''
+      ].join('\n')
+      if (existsSync(headersPath)) {
+        const existing = readFileSync(headersPath, 'utf8')
+        if (!existing.includes(`${baseURL}embed/*`)) {
+          writeFileSync(headersPath, `${existing.trimEnd()}\n\n${embedHeaderBlock}`)
+        }
+      } else {
+        writeFileSync(headersPath, `/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n\n${embedHeaderBlock}`)
+      }
+      const notFoundPath = resolve(dir, '404.html')
+      if (existsSync(notFoundPath)) {
+        let html = readFileSync(notFoundPath, 'utf8')
+        html = html.replace(/<title>[^<]*<\/title>/, '<title>Page not found — OhMyCarrier</title>')
+        if (!html.includes('name="robots"')) {
+          html = html.replace('</head>', '<meta name="robots" content="noindex"></head>')
+        } else {
+          html = html.replace(/<meta name="robots" content="[^"]*">/, '<meta name="robots" content="noindex">')
+        }
+        writeFileSync(notFoundPath, html)
+      }
     }
   },
   nitro: {
@@ -213,7 +241,6 @@ export default defineNuxtConfig({
       '/sources': { ssr: true },
       '/verify': { ssr: true },
       '/license': { ssr: true },
-      '/404.html': { ssr: true },
       '/status': { ssr: false },
       '/stats': { ssr: false },
       '/teststats': { ssr: false }
@@ -230,8 +257,7 @@ export default defineNuxtConfig({
         '/practice',
         '/sources',
         '/license',
-        '/verify',
-        '/404.html'
+        '/verify'
       ]
     }
   }

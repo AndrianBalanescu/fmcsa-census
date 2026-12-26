@@ -23,7 +23,7 @@ import {
 import { fetchTopTractorModels, type FleetModelBreakdown } from '~/composables/useCarrierFleet'
 import { formatInsurance, formatDate, formatRate, formatCityState } from '~/composables/useCarrierPresentation'
 import { safetyRatingLabel, authorityLabel, flagLabel } from '~/composables/useFieldLabels'
-import { siteUrl } from '~/composables/useSiteUrl'
+import { siteBase, siteUrl } from '~/composables/useSiteUrl'
 import { readDatasetMeta } from '~/composables/usePublishedArtifact'
 import StatCell from '~/components/dash/StatCell.vue'
 import MeterBar from '~/components/dash/MeterBar.vue'
@@ -35,7 +35,20 @@ import { watch } from 'vue'
 definePageMeta({ layout: false })
 
 const route = useRoute()
-const dot = computed(() => Number(route.params.dot))
+function dotFromLocation(): number {
+  if (typeof window === 'undefined') return Number.NaN
+  const base = siteBase()
+  const path = window.location.pathname.startsWith(base)
+    ? window.location.pathname.slice(base.length)
+    : window.location.pathname.replace(/^\/+/, '')
+  const m = /^embed\/([^/?#]+)/.exec(path)
+  return m ? Number(m[1]) : Number.NaN
+}
+const dot = computed(() => {
+  const fromParam = Number(route.params.dot)
+  if (Number.isFinite(fromParam) && fromParam > 0) return fromParam
+  return dotFromLocation()
+})
 const validDot = computed(() => (Number.isFinite(dot.value) && dot.value > 0 ? dot.value : null))
 const dark = computed(() => route.query.theme === 'dark')
 
@@ -98,7 +111,7 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
 
       <!-- missing -->
       <div v-else-if="!carrier" class="text-[11px] py-6 text-center" :class="subTone">
-        No federal census record for USDOT {{ dot }} in the published dataset.
+        {{ validDot ? `No federal census record for USDOT ${validDot} in the published dataset.` : 'Provide a valid USDOT number in the embed URL (for example, /embed/53467).' }}
       </div>
 
       <template v-else>
