@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import DeskSelect from '~/components/DeskSelect.vue'
+import DeskSelect, { type DeskSelectOption } from '~/components/DeskSelect.vue'
 import {
   AGE_CHOICES, FLAG_CHOICES, LETTER_CHOICES,
   type CatalogItem, type FilterDraft
@@ -9,7 +9,7 @@ import {
 const props = defineProps<{
   kicker: string
   items: CatalogItem[]
-  kind: 'range' | 'text' | 'flag' | 'authority' | 'date' | 'age'
+  kind: 'range' | 'text' | 'flag' | 'authority' | 'date' | 'age' | 'vehicle' | 'vehicleRange'
   activeId: string
   draft: FilterDraft
   setIds: string[]
@@ -17,6 +17,8 @@ const props = defineProps<{
   inputId: string
   ageDraft?: FilterDraft
   ageLabel?: string
+  vehicleOptions?: DeskSelectOption[]
+  vehicleLoading?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -77,6 +79,10 @@ function onDays(event: Event) {
 
 function onAgeDays(event: Event) {
   emit('patchAge', { ageOp: 'within', days: textOf(event) })
+}
+
+function onVehicleValues(values: string | string[]) {
+  emit('patch', { vehicleValues: Array.isArray(values) ? values : [] })
 }
 </script>
 
@@ -175,6 +181,32 @@ function onAgeDays(event: Event) {
         <label v-if="draft.ageOp !== 'none'" class="fx fx-field">
           <span>Days</span>
           <input :value="draft.days" type="text" inputmode="numeric" autocomplete="off" placeholder="90" :aria-label="`${activeItem.label} days`" @input="onDays" @keydown.enter.prevent.stop="emit('add')" />
+        </label>
+      </template>
+
+      <template v-else-if="kind === 'vehicle'">
+        <DeskSelect
+          :input-id="inputId"
+          multiple
+          searchable
+          :max-options="80"
+          :label="activeItem.label"
+          :model-value="draft.vehicleValues"
+          :options="vehicleOptions ?? []"
+          :placeholder="vehicleLoading ? 'Loading…' : 'Any'"
+          :aria-label="activeItem.label"
+          @update:model-value="onVehicleValues"
+        />
+      </template>
+
+      <template v-else-if="kind === 'vehicleRange'">
+        <label class="fx fx-field">
+          <span>{{ activeItem.id === 'trailer_length' ? 'From (ft)' : 'Year from' }}</span>
+          <input :id="inputId" :value="draft.min" type="text" inputmode="numeric" autocomplete="off" :maxlength="activeItem.id === 'trailer_length' ? 3 : 4" :aria-label="`${activeItem.label} minimum`" @input="onBound('min', $event)" @keydown.enter.prevent.stop="emit('add')" />
+        </label>
+        <label class="fx fx-field">
+          <span>{{ activeItem.id === 'trailer_length' ? 'To (ft)' : 'Year to' }}</span>
+          <input :value="draft.max" type="text" inputmode="numeric" autocomplete="off" placeholder="any" :maxlength="activeItem.id === 'trailer_length' ? 3 : 4" :aria-label="`${activeItem.label} maximum`" @input="onBound('max', $event)" @keydown.enter.prevent.stop="emit('add')" />
         </label>
       </template>
 

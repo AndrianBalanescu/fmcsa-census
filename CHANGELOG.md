@@ -5,6 +5,8 @@
 - On `/stats` → Tractors the tractor-model table and the trailer table each use the full content width, stacked one below the other, instead of sharing two columns.
 - On `/stats` → Tractors, the tractor-model, trailer, and undecoded-VIN boards are now paged, sortable on every column, and searchable by any field in the table (make, model, year, engine, decode key, rates, tier). The tractor board no longer repeats the model year ("2020 2020 VNL D13" is now "2020 VNL D13"). Phones get the same search and page controls over compact cards, plus a sort field and a direction button. Sorting stays unchanged in meaning: counts and rates sort by value, text sorts alphabetically.
 
+- The desk search now filters by what the roadside VINs decode to: make, model, trailer body (dry van, flatbed, tank, and 26 other NHTSA trailer body classes), model year span, and trailer length span in feet. A new Make select sits in the desk row, and the rest are in More. Counts are sightings on inspection rows, not a filed fleet. A Conestoga is not a vehicle class in the NHTSA decode, so it cannot be filtered. Share links carry the filter (`vehicle_make.in=KENWORTH|TIMPTE, INC`). A generation without the new file says the filter cannot run instead of matching every carrier.
+
 ## 2026-12-26
 
 - There is now a Privacy and browser-storage page and a Report & corrections page, both linked in the footer. The privacy page lists what this browser keeps and what a page address can send to the host; the report page separates a site error, a dispute about federal data (DataQs), and a private concern. The mail address is listed, but actual inbound delivery still has to be checked by the operator. Nothing on screen changes for a normal search.

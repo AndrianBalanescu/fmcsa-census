@@ -61,6 +61,7 @@ Both `vin_plate_index.parquet` and `roadside_units.parquet` are written with a t
 | `oos_orders.parquet` | The OOS CSV already downloaded | Every kept `p2mt-9ige` row, sorted by USDOT. `/stats` does not scan this file. |
 | `oos_recent.json` | Built with that file | 30 UTC days of order and rescind counts, the named rows for the last 7 UTC days, and `rescind_pace` for orders old enough to observe. `/stats?tab=oos` reads this file. |
 | `vin_decode.parquet` | `ingest/vin_decode.py`, from roadside VINs and NHTSA vPIC | One row per decode key: VIN positions 1–8 plus position 10. Make, model, year, engine, GVWR, and trailer fields. Fleet cards and the `/stats` VIN inspector read it. |
+| `carrier_vehicles.parquet` | `ingest/build_carrier_vehicles.py`, from `roadside_units.parquet` and `vin_decode.parquet` | One row per USDOT with list columns: makes, models (`make model`), years, trailer bodies, trailer lengths (feet, 8–60), and body classes decoded from the roadside VINs. The desk vehicle filters read it. |
 | `vin_undecoded.json` | Built with that file | Decode keys with no NHTSA make, keys with make and no model, VINs with invalid characters, and VINs whose length is not 17. `/stats` lists them. |
 
 `carrier_signals.parquet` and `snapshot_stats.json` exist so a browser does not recompute snapshot-invariant figures. They are written after the main build, they read no raw CSV, and a generation without them still renders through the older scans.

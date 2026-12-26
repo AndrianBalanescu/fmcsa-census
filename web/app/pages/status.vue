@@ -83,7 +83,7 @@ const PUBLISHED_GROUPS: { id: string; title: string; note: string; keys: string[
     id: 'desk',
     title: 'Small files the desk reads',
     note: 'Counts, boards, and national OOS lists. The desk reads these instead of scanning every roadside row. The company lists for one violation code are a separate file, read when that code is opened.',
-    keys: ['snapshot_stats', 'violation_codes', 'violation_code_tops', 'category_pool', 'oos_orders', 'oos_recent', 'vin_decode', 'vin_undecoded']
+    keys: ['snapshot_stats', 'violation_codes', 'violation_code_tops', 'category_pool', 'oos_orders', 'oos_recent', 'vin_decode', 'vin_undecoded', 'carrier_vehicles']
   }
 ]
 
@@ -184,6 +184,10 @@ const OUTPUTS: Record<string, { label: string; desc: string }> = {
   vin_decode: {
     label: 'NHTSA VIN decode cache',
     desc: 'Make, model, year, engine, and trailer fields for each roadside VIN key.'
+  },
+  carrier_vehicles: {
+    label: 'Vehicle attributes by USDOT',
+    desc: 'Make, model, year, trailer body, trailer length, and body class seen on a USDOT. One row per USDOT, list columns. Decoded from the VIN, not a filed fleet.'
   },
   vin_undecoded: {
     label: 'Undecoded VINs',

@@ -26,6 +26,7 @@ export const DESK_LOAD_GATE: LoadGateRow[] = [
   { widget: 'Category gaps (six stop cells)', file: 'roadside_units.parquet', when: 'open USDOT first; rest of list on idle', gate: 'heavy', note: '~145 MB companion when published.' },
   { widget: 'Fleet DNA / unit cards', file: 'roadside_units.parquet', when: 'open fleet / docket units', gate: 'heavy' },
   { widget: 'NHTSA VIN decode', file: 'vin_decode.parquet', when: 'fleet card, docket units, /stats VIN inspector', gate: 'medium' },
+  { widget: 'Vehicle filters (make, model, year, trailer body)', file: 'carrier_vehicles.parquet', when: 'first vehicle filter or its option list', gate: 'medium', note: 'One row per USDOT with list columns. Built from the roadside rows and the VIN decode.' },
   { widget: 'Violation chips', file: 'inspection_violations.parquet', when: 'chips when the docket opens', gate: 'heavy' },
   { widget: 'SMS group chart', file: 'violations.parquet', when: 'experimental SMS groups modal', gate: 'heavy' },
   { widget: 'Violation code page', file: 'violation_codes.json', when: '/violations', gate: 'cheap' },

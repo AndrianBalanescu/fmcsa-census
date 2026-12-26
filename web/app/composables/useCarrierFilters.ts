@@ -90,6 +90,34 @@ export type AuthorityField = 'common_authority_status' | 'contract_authority_sta
 
 export type TextField = 'city' | 'zip' | 'country' | 'business_org_desc'
 
+// Vehicle attributes come from carrier_vehicles.parquet: one row per USDOT with
+// the NHTSA vPIC values decoded from a VIN seen on that USDOT. A list column on
+// that file, not a Census column. Counts are sightings, not fleet units.
+export type VehicleListField = 'make' | 'model' | 'trailer_body'
+export type VehicleRangeField = 'year' | 'trailer_length'
+
+const VEHICLE_LIST_COLUMN: Record<VehicleListField, string> = {
+  make: 'makes',
+  model: 'models',
+  trailer_body: 'trailer_bodies'
+}
+
+const VEHICLE_RANGE_COLUMN: Record<VehicleRangeField, string> = {
+  year: 'years',
+  trailer_length: 'trailer_lengths'
+}
+
+export const TRAILER_LENGTH_MIN = 0
+export const TRAILER_LENGTH_MAX = 200
+
+export function vehicleListColumn(field: VehicleListField): string {
+  return VEHICLE_LIST_COLUMN[field]
+}
+
+export function vehicleRangeColumn(field: VehicleRangeField): string {
+  return VEHICLE_RANGE_COLUMN[field]
+}
+
 export type CarshipLetter = 'C' | 'S' | 'B' | 'R' | 'F' | 'I' | 'T' | 'blank'
 
 export type CarrierPredicate =
@@ -106,12 +134,15 @@ export type CarrierPredicate =
   | { id: 'oos'; kind: 'oos'; value: 'present' | 'absent' }
   | { id: 'add_date' | 'mcs150_date'; kind: 'date'; field: 'add_date' | 'mcs150_date'; op: 'before' | 'after'; day: string }
   | { id: 'last_insp_date' | 'last_crash_date'; kind: 'age'; field: 'last_insp_date' | 'last_crash_date'; op: 'within' | 'older' | 'none'; days?: number }
+  | { id: 'vehicle_make' | 'vehicle_model' | 'trailer_body'; kind: 'vehicleList'; field: VehicleListField; values: string[] }
+  | { id: 'vehicle_year' | 'trailer_length'; kind: 'vehicleRange'; field: VehicleRangeField; min?: number; max?: number }
 
 export type CatalogEditor =
   | 'states' | 'contains' | 'prefix' | 'exact'
   | 'range' | 'min'
   | 'op' | 'carship' | 'authority' | 'anyAuthority' | 'flag'
   | 'rating' | 'status' | 'oos' | 'date' | 'age'
+  | 'vehicle' | 'vehicleRange'
 
 export interface CatalogItem {
   id: CarrierPredicate['id']
@@ -174,7 +205,15 @@ export const FILTER_CATALOG: CatalogItem[] = [
 
   { id: 'phone_carrier_count', group: 'Shared contact', label: 'Shared phone', hint: 'Distinct active DOTs on the same phone. Minimum.', editor: 'min' },
   { id: 'email_carrier_count', group: 'Shared contact', label: 'Shared email', hint: 'Distinct active DOTs on the same email. Minimum.', editor: 'min' },
-  { id: 'address_carrier_count', group: 'Shared contact', label: 'Shared address', hint: 'Distinct active DOTs on the same address. Minimum.', editor: 'min' }
+  { id: 'address_carrier_count', group: 'Shared contact', label: 'Shared address', hint: 'Distinct active DOTs on the same address. Minimum.', editor: 'min' },
+
+  // Vehicle attributes: NHTSA vPIC decode of a VIN seen on the USDOT's roadside rows.
+  // A blank means no decoded VIN carried that field, not that the carrier has no such vehicle.
+  { id: 'vehicle_make', group: 'Vehicles seen', label: 'Make', hint: 'NHTSA make decoded from a VIN seen on this USDOT. A sighting, not a filed fleet count.', editor: 'vehicle' },
+  { id: 'vehicle_model', group: 'Vehicles seen', label: 'Model', hint: 'Make and model from the VIN decode. Pick the make first to shorten the list.', editor: 'vehicle' },
+  { id: 'trailer_body', group: 'Vehicles seen', label: 'Trailer body', hint: 'NHTSA trailer body class from the VIN. Dry van is BOX OR VAN ENCLOSED TRAILER, flatbed is FLATBED OR PLATFORM TRAILER. Conestoga is not a class here.', editor: 'vehicle' },
+  { id: 'vehicle_year', group: 'Vehicles seen', label: 'Model year', hint: 'Model year decoded from the VIN, 1900 through 2100. A USDOT matches when any decoded VIN falls in the span.', editor: 'vehicleRange' },
+  { id: 'trailer_length', group: 'Vehicles seen', label: 'Trailer length', hint: 'Trailer length in feet decoded from the VIN, clamped to 8 through 60. Any trailer on the USDOT in the span matches.', editor: 'vehicleRange' }
 ]
 
 const CATALOG_BY_ID = new Map(FILTER_CATALOG.map(item => [item.id, item]))
@@ -192,31 +231,42 @@ export function predicateUsesSafety(predicate: CarrierPredicate): boolean {
   if (predicate.kind === 'range') return SAFETY_FIELDS.has(predicate.field)
   if (predicate.kind === 'age') return true
   return false
-}/** Columns the predicate reads. A missing column fails the query instead of matching everyone. */
-export function predicateColumns(predicate: CarrierPredicate): { census: string[]; safety: string[] } {
+}
+
+/** True when the predicate reads carrier_vehicles.parquet instead of the census or safety file. */
+export function predicateUsesVehicles(predicate: CarrierPredicate): boolean {
+  return predicate.kind === 'vehicleList' || predicate.kind === 'vehicleRange'
+}
+
+/** Columns the predicate reads. A missing column fails the query instead of matching everyone. */
+export function predicateColumns(predicate: CarrierPredicate): { census: string[]; safety: string[]; vehicles: string[] } {
+  const none = { census: [] as string[], safety: [] as string[], vehicles: [] as string[] }
   switch (predicate.kind) {
-    case 'states': return { census: ['st'], safety: [] }
-    case 'text': return { census: [predicate.id], safety: [] }
+    case 'states': return { census: ['st'], safety: [], vehicles: [] }
+    case 'text': return { census: [predicate.id], safety: [], vehicles: [] }
     case 'range': {
-      if (predicateUsesSafety(predicate)) return { census: [], safety: [predicate.field] }
+      if (predicateUsesSafety(predicate)) return { census: [], safety: [predicate.field], vehicles: [] }
       const census: string[] = []
       if (predicate.min != null || predicate.max != null || predicate.field !== 'mcs150_mileage') census.push(predicate.field)
       if (predicate.field === 'mcs150_mileage' && (predicate.yearMin != null || predicate.yearMax != null)) census.push('mcs150_mileage_year')
       if (!census.length) census.push(predicate.field)
-      return { census, safety: [] }
+      return { census, safety: [], vehicles: [] }
     }
-    case 'op': return { census: ['op_type'], safety: [] }
-    case 'carship': return { census: ['carship'], safety: [] }
-    case 'authority': return { census: [predicate.field], safety: [] }
+    case 'op': return { census: ['op_type'], safety: [], vehicles: [] }
+    case 'carship': return { census: ['carship'], safety: [], vehicles: [] }
+    case 'authority': return { census: [predicate.field], safety: [], vehicles: [] }
     case 'anyAuthority':
-      return { census: ['common_authority_status', 'contract_authority_status', 'broker_authority_status'], safety: [] }
-    case 'flag': return { census: [predicate.field], safety: [] }
-    case 'rating': return { census: ['safety_rating'], safety: [] }
-    case 'status': return { census: ['status'], safety: [] }
-    case 'oos': return { census: ['oos_date'], safety: [] }
-    case 'date': return { census: [predicate.field], safety: [] }
-    case 'age': return { census: [], safety: [predicate.field] }
+      return { census: ['common_authority_status', 'contract_authority_status', 'broker_authority_status'], safety: [], vehicles: [] }
+    case 'flag': return { census: [predicate.field], safety: [], vehicles: [] }
+    case 'rating': return { census: ['safety_rating'], safety: [], vehicles: [] }
+    case 'status': return { census: ['status'], safety: [], vehicles: [] }
+    case 'oos': return { census: ['oos_date'], safety: [], vehicles: [] }
+    case 'date': return { census: [predicate.field], safety: [], vehicles: [] }
+    case 'age': return { census: [], safety: [predicate.field], vehicles: [] }
+    case 'vehicleList': return { census: [], safety: [], vehicles: [vehicleListColumn(predicate.field)] }
+    case 'vehicleRange': return { census: [], safety: [], vehicles: [vehicleRangeColumn(predicate.field)] }
   }
+  return none
 }
 
 export function missingPredicateColumns(
@@ -229,6 +279,15 @@ export function missingPredicateColumns(
     const need = predicateColumns(predicate)
     for (const column of need.census) if (!census.has(column)) missing.push(column)
     for (const column of need.safety) if (!safety.has(column)) missing.push(column)
+  }
+  return [...new Set(missing)]
+}
+
+/** carrier_vehicles.parquet columns the vehicle predicates read. Missing must fail, never match everyone. */
+export function missingVehicleColumns(predicates: CarrierPredicate[], vehicles: Set<string>): string[] {
+  const missing: string[] = []
+  for (const predicate of predicates) {
+    for (const column of predicateColumns(predicate).vehicles) if (!vehicles.has(column)) missing.push(column)
   }
   return [...new Set(missing)]
 }
@@ -304,7 +363,34 @@ export function predicateLabel(predicate: CarrierPredicate): string {
       if (predicate.op === 'within') return `${name} within ${predicate.days}d`
       return `${name} older than ${predicate.days}d`
     }
+    case 'vehicleList': {
+      const name = predicate.field === 'make' ? 'Make' : predicate.field === 'model' ? 'Model' : 'Trailer body'
+      const values = predicate.values.map(value => trailerBodyLabel(predicate.field, value))
+      return `${name} ${values.join(', ')}`
+    }
+    case 'vehicleRange': {
+      const name = predicate.field === 'year' ? 'Model year' : 'Trailer length'
+      const span = yearSpan(predicate.min, predicate.max)
+      return predicate.field === 'trailer_length' && span ? `Trailer ${span} ft` : `${name} ${span}`.trim()
+    }
   }
+}
+
+/** Friendly words for the NHTSA trailer body class. Unknown values stay as they came. */
+const TRAILER_BODY_WORD: Record<string, string> = {
+  'BOX OR VAN ENCLOSED TRAILER': 'Dry van',
+  'FLATBED OR PLATFORM TRAILER': 'Flatbed',
+  'TANK TRAILER': 'Tank',
+  'GRAIN, CHIP, OR GRAVEL TRAILER': 'Grain, chip, or gravel',
+  'INTERMODAL CONTAINER CHASSIS OR TRAILER': 'Intermodal chassis'
+}
+
+function trailerBodyLabel(field: VehicleListField, value: string): string {
+  return field === 'trailer_body' ? (TRAILER_BODY_WORD[value] ?? value) : value
+}
+
+export function trailerBodyWord(value: string): string {
+  return TRAILER_BODY_WORD[value] ?? value
 }
 
 function yearSpan(min?: number, max?: number): string {
@@ -332,6 +418,7 @@ export interface FilterDraft {
   day: string
   ageOp: 'within' | 'older' | 'none'
   days: string
+  vehicleValues: string[]
 }
 
 export function emptyDraft(): FilterDraft {
@@ -352,7 +439,8 @@ export function emptyDraft(): FilterDraft {
     dateOp: 'before',
     day: '',
     ageOp: 'within',
-    days: '90'
+    days: '90',
+    vehicleValues: []
   }
 }
 
@@ -402,6 +490,13 @@ export function draftFromPredicate(predicate: CarrierPredicate): FilterDraft {
       break
     case 'anyAuthority':
       break
+    case 'vehicleList':
+      draft.vehicleValues = [...predicate.values]
+      break
+    case 'vehicleRange':
+      if (predicate.min != null) draft.min = String(predicate.min)
+      if (predicate.max != null) draft.max = String(predicate.max)
+      break
   }
   return draft
 }
@@ -446,6 +541,19 @@ function parseDay(raw: string): string | null {
 
 function cleanText(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').slice(0, 80)
+}
+
+/** A decoded make, model, or body class is uppercase as NHTSA writes it. Blank is dropped, never a wildcard. */
+function cleanVehicleValue(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 80)
+}
+
+// Pipe is the list separator in the desk URL. It is absent from every decoded make,
+// model, and body class in the published generation; a comma is not (TIMPTE, INC).
+export const VEHICLE_PARAM_SEP = '|'
+
+function splitVehicleValues(raw: string): string[] {
+  return [...new Set(raw.split(VEHICLE_PARAM_SEP).map(value => cleanVehicleValue(value)).filter(Boolean))].slice(0, 50)
 }
 
 export function predicateFromDraft(item: CatalogItem, draft: FilterDraft): CarrierPredicate | null {
@@ -534,6 +642,30 @@ export function predicateFromDraft(item: CatalogItem, draft: FilterDraft): Carri
       if (days == null) return null
       return { id: item.id, kind: 'age', field: item.id, op: draft.ageOp, days }
     }
+    case 'vehicle': {
+      const field = item.id === 'trailer_body' ? 'trailer_body' : item.id === 'vehicle_model' ? 'model' : 'make'
+      const values = [...new Set(draft.vehicleValues.map(value => cleanVehicleValue(value)).filter(Boolean))].slice(0, 50)
+      if (!values.length) return null
+      const id = field === 'make' ? 'vehicle_make' : field === 'model' ? 'vehicle_model' : 'trailer_body'
+      return { id, kind: 'vehicleList', field, values }
+    }
+    case 'vehicleRange': {
+      const field = item.id === 'trailer_length' ? 'trailer_length' : 'year'
+      const min = parseBound(draft.min)
+      const max = parseBound(draft.max)
+      if (min != null && max != null && min > max) return null
+      if (field === 'year') {
+        if ((min != null && (min < 1900 || min > 2100)) || (max != null && (max < 1900 || max > 2100))) return null
+        if (min == null && max == null) return null
+        return { id: 'vehicle_year', kind: 'vehicleRange', field: 'year', min, max }
+      }
+      const bound = (value: number | undefined) => value == null ? undefined : Math.min(value, TRAILER_LENGTH_MAX)
+      const low = bound(min)
+      const high = bound(max)
+      if (low == null && high == null) return null
+      if (low != null && high != null && low > high) return null
+      return { id: 'trailer_length', kind: 'vehicleRange', field: 'trailer_length', min: low, max: high }
+    }
   }
 }
 
@@ -569,7 +701,8 @@ const PARAM_ROOTS = new Set<string>([
   'oos_date', 'add_date', 'mcs150_date',
   'insp_total', 'driver_insp', 'vehicle_insp', 'crash_total', 'viol_total',
   'last_insp', 'last_crash',
-  'phone_carrier_count', 'email_carrier_count', 'address_carrier_count'
+  'phone_carrier_count', 'email_carrier_count', 'address_carrier_count',
+  'vehicle_make', 'vehicle_model', 'trailer_body', 'vehicle_year', 'trailer_length'
 ])
 
 export function isDeskFilterParam(name: string): boolean {
@@ -647,6 +780,16 @@ export function encodeDeskQuery(predicates: CarrierPredicate[], sort: DeskSort |
         const root = predicate.field === 'last_insp_date' ? 'last_insp' : 'last_crash'
         if (predicate.op === 'none') params[`${root}.none`] = '1'
         else params[`${root}.${predicate.op}`] = String(predicate.days ?? 0)
+        break
+      }
+      case 'vehicleList': {
+        const root = predicate.field === 'make' ? 'vehicle_make' : predicate.field === 'model' ? 'vehicle_model' : 'trailer_body'
+        params[`${root}.in`] = predicate.values.join(VEHICLE_PARAM_SEP)
+        break
+      }
+      case 'vehicleRange': {
+        const root = predicate.field === 'year' ? 'vehicle_year' : 'trailer_length'
+        encodeNumber(params, root, predicate.min, predicate.max)
         break
       }
     }
@@ -807,6 +950,27 @@ export function decodePredicates(params: URLSearchParams): CarrierPredicate[] {
     }
     const older = ageDaysParam(params, `${root}.older`)
     if (older != null) list.push({ id: field, kind: 'age', field, op: 'older', days: older })
+  }
+
+  const make = splitVehicleValues(param(params, 'vehicle_make.in'))
+  if (make.length) list.push({ id: 'vehicle_make', kind: 'vehicleList', field: 'make', values: make })
+  const model = splitVehicleValues(param(params, 'vehicle_model.in'))
+  if (model.length) list.push({ id: 'vehicle_model', kind: 'vehicleList', field: 'model', values: model })
+  const bodies = splitVehicleValues(param(params, 'trailer_body.in'))
+  if (bodies.length) list.push({ id: 'trailer_body', kind: 'vehicleList', field: 'trailer_body', values: bodies })
+
+  const yearMin = decodeYearParam(params, 'vehicle_year.gte')
+  const yearMax = decodeYearParam(params, 'vehicle_year.lte')
+  if ((yearMin != null || yearMax != null) && !(yearMin != null && yearMax != null && yearMin > yearMax)) {
+    list.push({ id: 'vehicle_year', kind: 'vehicleRange', field: 'year', min: yearMin, max: yearMax })
+  }
+  const lenMin = numberParam(params, 'trailer_length.gte')
+  const lenMax = numberParam(params, 'trailer_length.lte')
+  const clampLen = (value: number | undefined) => value == null ? undefined : Math.min(value, TRAILER_LENGTH_MAX)
+  const lowLen = clampLen(lenMin)
+  const highLen = clampLen(lenMax)
+  if ((lowLen != null || highLen != null) && !(lowLen != null && highLen != null && lowLen > highLen)) {
+    list.push({ id: 'trailer_length', kind: 'vehicleRange', field: 'trailer_length', min: lowLen, max: highLen })
   }
 
   return list

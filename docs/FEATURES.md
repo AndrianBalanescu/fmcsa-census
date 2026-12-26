@@ -51,13 +51,14 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 
 | Feature | Status | Where | Artifact |
 |---|---|---|---|
-| Filter composer, 43 chips | live | `/` | `FILTER_CATALOG` in `useCarrierFilters.ts` |
+| Filter composer, 48 chips | live | `/` | `FILTER_CATALOG` in `useCarrierFilters.ts` |
 | Place: census state, several codes on one chip | live | `/` | `st` |
 | Fleet ranges: power units, trucks, buses, drivers, CDL, intrastate drivers, reported miles and mileage year | live | `/` | MCS-150 columns |
 | Operation A/B/C/blank; company type `carship` letters | live | `/` | census |
 | Authority letters, any active authority, five commodity checks | live | `/` | authority columns |
 | Insurance on file, BIPD required amount, insurance filing count | live | `/` | profile |
 | Hazmat, general freight, safety rating, registration A/P, MCS-150 outdated, OOS order date, census add date, MCS-150 date, organization text | live | `/` | census |
+| Vehicles seen: make, model, trailer body (dry van, flatbed, tank, and the rest of the NHTSA trailer body classes), model year span, trailer length span (feet) | live | `/` | `carrier_vehicles.parquet`, from the roadside VINs and the NHTSA vPIC decode |
 | 24-month minima: inspections, driver inspections, vehicle inspections, crashes, violations | live | `/` | `safety.parquet`, joined only when a 24-month chip or safety sort is on |
 | Last inspection / last crash: within, older, none | live | `/` | `safety.parquet` |
 | Shared phone, email, address minima | live | `/` | contact counts on the profile |

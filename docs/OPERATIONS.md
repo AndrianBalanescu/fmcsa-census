@@ -58,6 +58,7 @@ Companion files are published when the harvest wrote them. They are not in the s
 - `authority_history.parquet` from `9mw4-x3tu`
 - `roadside_units.parquet` from the roadside CSV already on disk. `fetch_publish.sh` builds it when the parquet is missing or older than that CSV, including on a run whose census sources did not change
 - `vin_decode.parquet` and `vin_undecoded.json` from those roadside VINs through NHTSA vPIC. `fetch_publish.sh` rebuilds them when the decode cache is missing or older than the roadside parquet
+- `carrier_vehicles.parquet` from the roadside parquet and that decode. `fetch_publish.sh` and `ingest.yml` rebuild it when it is missing or older than either input
 - `insurance_filings.parquet` from the insurance CSV
 - `inactive_census.parquet` from status I rows of the census CSV
 - `oos_orders.parquet` and `oos_recent.json` from the OOS CSV already on disk. `/stats?tab=oos` reads the JSON.

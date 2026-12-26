@@ -329,12 +329,16 @@ fi
 if [[ "$changed" == true || ! -s "$STATE_DIR/export/processed/truck_analytics.json" || ( -s "$STATE_DIR/export/vin_decode.parquet" && "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/processed/truck_analytics.json" ) ]]; then
     "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --undecoded "$STATE_DIR/export/vin_undecoded.json"
 fi
+if [[ -s "$STATE_DIR/export/roadside_units.parquet" && -s "$STATE_DIR/export/vin_decode.parquet" ]] && { [[ "$MODE" == rebuild || "$changed" == true || ! -s "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" ]]; }; then
+    log "Building carrier_vehicles from the roadside and VIN decode parquet on disk"
+    "$PYTHON" "$PROJECT_DIR/ingest/build_carrier_vehicles.py" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --out "$STATE_DIR/export/carrier_vehicles.parquet"
+fi
 # Stage complete outputs even on unchanged runs: footer and auditor read here.
 for name in carriers_details safety changes inspections_history carrier_shippers broker_bonds vin_plate_index; do
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
-for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json oos_orders.parquet oos_recent.json vin_decode.parquet vin_undecoded.json; do
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet snapshot_stats.json oos_orders.parquet oos_recent.json vin_decode.parquet vin_undecoded.json carrier_vehicles.parquet; do
     if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"

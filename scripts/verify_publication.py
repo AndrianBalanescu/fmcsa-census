@@ -35,6 +35,7 @@ OPTIONAL_PARQUETS = (
     "carrier_signals",
     "oos_orders",
     "vin_decode",
+    "carrier_vehicles",
 )
 
 def digest(path):

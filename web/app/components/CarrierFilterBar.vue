@@ -3,9 +3,10 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import CarrierFilterComposer from '~/components/CarrierFilterComposer.vue'
 import DeskSelect from '~/components/DeskSelect.vue'
+import { getVehicleVocabulary } from '~/composables/useDuckDB'
 import {
   CARSHIP_CHOICES, FILTER_CATALOG, FLAG_CHOICES, LETTER_CHOICES, OP_CHOICES, RATING_CHOICES, SORT_OPTIONS, STATE_CODES, STATUS_CHOICES,
-  catalogItem, draftFromPredicate, emptyDraft, predicateCacheKey, predicateFromDraft, predicateLabel, sortToken, upsertPredicate,
+  catalogItem, draftFromPredicate, emptyDraft, predicateCacheKey, predicateFromDraft, predicateLabel, sortToken, trailerBodyWord, upsertPredicate,
   type CarrierPredicate, type CarshipLetter, type CatalogItem, type DeskSort, type FilterDraft
 } from '~/composables/useCarrierFilters'
 
@@ -24,7 +25,7 @@ const emit = defineEmits<{
   reset: []
 }>()
 
-type Slot = 'deskCount' | 'deskText' | 'moreCount' | 'moreFlag' | 'moreAuth' | 'moreText' | 'date' | 'age'
+type Slot = 'deskCount' | 'deskText' | 'moreCount' | 'moreFlag' | 'moreAuth' | 'moreText' | 'date' | 'age' | 'vehicle' | 'vehicleRange'
 
 const deskCountIds = new Set(['power_units', 'drivers', 'total_cdl', 'insp_total', 'crash_total'])
 const deskTextIds = new Set(['city', 'zip'])
@@ -35,7 +36,8 @@ const DESK_IDS = new Set([
   'power_units', 'drivers', 'total_cdl', 'insp_total', 'crash_total',
   'op', 'carship',
   'hazmat_indicator', 'oos',
-  'last_insp_date', 'last_crash_date'
+  'last_insp_date', 'last_crash_date',
+  'vehicle_make'
 ])
 
 function byEditor(editor: CatalogItem['editor'] | CatalogItem['editor'][], skip: Set<string>) {
@@ -51,6 +53,9 @@ const moreAuth = byEditor('authority', deskAuthIds)
 const moreTexts = byEditor(['contains', 'prefix', 'exact'], deskTextIds)
 const dateItems = byEditor('date', new Set())
 const ageItems = byEditor('age', new Set())
+const vehicleItems = byEditor('vehicle', new Set())
+const vehicleRangeItems = byEditor('vehicleRange', new Set())
+const vehicleMakeItem = vehicleItems.find(item => item.id === 'vehicle_make')
 
 const slotItems: Record<Slot, CatalogItem[]> = {
   deskCount: deskCounts,
@@ -60,12 +65,14 @@ const slotItems: Record<Slot, CatalogItem[]> = {
   moreAuth: moreAuth,
   moreText: moreTexts,
   date: dateItems,
-  age: ageItems
+  age: ageItems,
+  vehicle: vehicleItems,
+  vehicleRange: vehicleRangeItems
 }
 
 const drafts = reactive<Record<string, FilterDraft>>({})
 const notes = reactive<Record<Slot, string>>({
-  deskCount: '', deskText: '', moreCount: '', moreFlag: '', moreAuth: '', moreText: '', date: '', age: ''
+  deskCount: '', deskText: '', moreCount: '', moreFlag: '', moreAuth: '', moreText: '', date: '', age: '', vehicle: '', vehicleRange: ''
 })
 const active = reactive<Record<Slot, string>>({
   deskCount: deskCounts[0]?.id ?? 'power_units',
@@ -75,7 +82,9 @@ const active = reactive<Record<Slot, string>>({
   moreAuth: moreAuth[0]?.id ?? 'contract_authority_status',
   moreText: moreTexts[0]?.id ?? 'country',
   date: dateItems[0]?.id ?? 'add_date',
-  age: ageItems[0]?.id ?? 'last_insp_date'
+  age: ageItems[0]?.id ?? 'last_insp_date',
+  vehicle: vehicleItems[0]?.id ?? 'vehicle_make',
+  vehicleRange: vehicleRangeItems[0]?.id ?? 'vehicle_year'
 })
 
 let ownKey = ''
@@ -115,6 +124,36 @@ const statusOptions = STATUS_CHOICES
 const opOptions = OP_CHOICES
 const typeOptions = CARSHIP_CHOICES
 
+// The make list comes from carrier_vehicles.parquet, not an embedded list: 3,506 values.
+const vehicleVocab = ref<{ makes: { value: string; label: string; count: number }[]; models: { value: string; label: string; count: number }[]; trailerBodies: { value: string; label: string; count: number }[] } | null>(null)
+const vehicleLoading = ref(false)
+const makeOptions = computed(() => (vehicleVocab.value?.makes ?? []).map(row => ({ value: row.value, label: row.label })))
+
+const vehicleComposerOptions = computed(() => {
+  const activeId = active.vehicle
+  if (activeId === 'vehicle_model') {
+    const make = drafts.vehicle_make?.vehicleValues ?? []
+    const makes = new Set(make)
+    return (vehicleVocab.value?.models ?? [])
+      .filter(row => !makes.size || [...makes].some(prefix => row.value.startsWith(`${prefix} `)))
+      .map(row => ({ value: row.value, label: row.label }))
+  }
+  if (activeId === 'trailer_body') {
+    return (vehicleVocab.value?.trailerBodies ?? []).map(row => ({ value: row.value, label: trailerBodyWord(row.value) }))
+  }
+  return makeOptions.value
+})
+
+async function loadVehicleVocab() {
+  if (vehicleVocab.value || vehicleLoading.value) return
+  vehicleLoading.value = true
+  try {
+    vehicleVocab.value = await getVehicleVocabulary()
+  } finally {
+    vehicleLoading.value = false
+  }
+}
+
 const carshipValues = computed(() => drafts.carship?.carship ?? [])
 const hasCarrier = computed(() => carshipValues.value.includes('C'))
 const hasBroker = computed(() => carshipValues.value.includes('B'))
@@ -146,6 +185,7 @@ watch(() => props.menuOpen, (open) => {
 })
 
 watch(moreOpen, async (open) => {
+  if (open) void loadVehicleVocab()
   await nextTick()
   const dialog = moreDialog.value
   if (!dialog) return
@@ -180,6 +220,8 @@ function cleared(item: CatalogItem): boolean {
     case 'oos': return draft.oos === ''
     case 'date': return !draft.day.trim()
     case 'age': return false
+    case 'vehicle': return draft.vehicleValues.length === 0
+    case 'vehicleRange': return !draft.min.trim() && !draft.max.trim()
     default: return false
   }
 }
@@ -207,6 +249,8 @@ function noteFor(item: CatalogItem): string {
   if (item.editor === 'range' || item.editor === 'min') return 'Use a whole number, 0 or more. Min stays at or below max.'
   if (item.editor === 'date') return 'Pick a day.'
   if (item.editor === 'age') return 'Enter the number of days, or choose None in 24 mo.'
+  if (item.editor === 'vehicle') return 'Pick one or more values, then Add.'
+  if (item.editor === 'vehicleRange') return 'Use a whole number. Min stays at or below max.'
   if (item.editor === 'flag' || item.editor === 'authority') return 'Choose a value, then Add.'
   return 'Enter a value, then Add.'
 }
@@ -356,7 +400,7 @@ function focusPredicate(predicate: CarrierPredicate) {
   if (!DESK_IDS.has(predicate.id)) moreOpen.value = true
   const slot = slotFor(predicate.id)
   if (!slot) return
-  if (slot !== 'deskCount' && slot !== 'deskText') moreOpen.value = true
+  if (slot !== 'deskCount' && slot !== 'deskText' && predicate.id !== 'vehicle_make') moreOpen.value = true
   pickSlot(slot, predicate.id)
 }
 
@@ -370,6 +414,14 @@ function onStates(values: string | string[]) {
   const item = catalogItem('states')
   if (!draft || !item) return
   draft.states = Array.isArray(values) ? values : []
+  commitItem(item)
+}
+
+function onMake(values: string | string[]) {
+  const draft = drafts.vehicle_make
+  const item = vehicleMakeItem
+  if (!draft || !item) return
+  draft.vehicleValues = Array.isArray(values) ? [...values] : []
   commitItem(item)
 }
 
@@ -547,6 +599,20 @@ function onMoreClick(event: MouseEvent) {
           @update:model-value="onOos"
         />
 
+        <DeskSelect
+          dense
+          multiple
+          searchable
+          :max-options="60"
+          label="Make"
+          :model-value="drafts.vehicle_make?.vehicleValues ?? []"
+          :options="makeOptions"
+          :placeholder="vehicleLoading ? 'Loading…' : 'Any'"
+          aria-label="Vehicle make"
+          @update:model-value="onMake"
+          @click="loadVehicleVocab"
+        />
+
         <button type="button" class="fx-more" :class="{ on: moreLive > 0 }" @click="moreOpen = true">
           More
           <span v-if="moreLive">{{ moreLive }}</span>
@@ -722,6 +788,36 @@ function onMoreClick(event: MouseEvent) {
           @patch="patchSlot('age', $event)"
           @add="addSlot('age')"
           @clear="clearSlot('age')"
+        />
+        <CarrierFilterComposer
+          kicker="Vehicles seen on the roadside row (VIN decoded)"
+          :items="vehicleItems"
+          kind="vehicle"
+          :active-id="active.vehicle"
+          :draft="draftOf(active.vehicle)"
+          :set-ids="setIds"
+          :note="notes.vehicle"
+          :vehicle-options="vehicleComposerOptions"
+          :vehicle-loading="vehicleLoading"
+          input-id="fx-vehicle"
+          @pick="pickSlot('vehicle', $event)"
+          @patch="patchSlot('vehicle', $event)"
+          @add="addSlot('vehicle')"
+          @clear="clearSlot('vehicle')"
+        />
+        <CarrierFilterComposer
+          kicker="Vehicle year and trailer length"
+          :items="vehicleRangeItems"
+          kind="vehicleRange"
+          :active-id="active.vehicleRange"
+          :draft="draftOf(active.vehicleRange)"
+          :set-ids="setIds"
+          :note="notes.vehicleRange"
+          input-id="fx-vehicleRange"
+          @pick="pickSlot('vehicleRange', $event)"
+          @patch="patchSlot('vehicleRange', $event)"
+          @add="addSlot('vehicleRange')"
+          @clear="clearSlot('vehicleRange')"
         />
       </div>
     </dialog>

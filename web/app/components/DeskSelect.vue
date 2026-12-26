@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   layout?: 'list' | 'grid'
   emptyValue?: string
   inputId?: string
+  maxOptions?: number
 }>(), {
   placeholder: 'Any',
   multiple: false,
@@ -27,7 +28,8 @@ const props = withDefaults(defineProps<{
   dense: false,
   disabled: false,
   layout: 'list',
-  emptyValue: ''
+  emptyValue: '',
+  maxOptions: 0
 })
 
 const emit = defineEmits<{
@@ -51,11 +53,16 @@ const selected = computed(() => {
 
 const selectedSet = computed(() => new Set(props.multiple ? selected.value as string[] : [selected.value as string].filter(Boolean)))
 
-const filtered = computed(() => {
+const matched = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return props.options
   return props.options.filter(option => option.label.toLowerCase().includes(q) || option.value.toLowerCase().includes(q))
 })
+
+// A long vocabulary (3,506 makes) renders a capped list. The count line says how
+// many are hidden; a search narrows it. Keyboard navigation only reaches the shown rows.
+const hiddenCount = computed(() => props.maxOptions > 0 ? Math.max(0, matched.value.length - props.maxOptions) : 0)
+const filtered = computed(() => props.maxOptions > 0 ? matched.value.slice(0, props.maxOptions) : matched.value)
 
 const summary = computed(() => {
   if (props.multiple) {
@@ -253,6 +260,7 @@ onUnmounted(() => {
         <span>{{ option.label }}</span>
       </button>
       <p v-if="!filtered.length" class="desk-select-empty">No match</p>
+      <p v-else-if="hiddenCount > 0" class="desk-select-empty">{{ hiddenCount }} more — type to narrow</p>
     </div>
     </Teleport>
   </div>

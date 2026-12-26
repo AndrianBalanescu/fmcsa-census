@@ -63,6 +63,9 @@ jobs:
           if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/processed/truck_analytics.json ] || { [ -s data/export/vin_decode.parquet ] && [ data/export/vin_decode.parquet -nt data/export/processed/truck_analytics.json ]; }; then
             python ingest/truck_analytics.py --output-dir data/export/processed --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --undecoded data/export/vin_undecoded.json
           fi
+          if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/carrier_vehicles.parquet ] || { [ -s data/export/vin_decode.parquet ] && [ data/export/vin_decode.parquet -nt data/export/carrier_vehicles.parquet ]; }; then
+            python ingest/build_carrier_vehicles.py --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --out data/export/carrier_vehicles.parquet
+          fi
           test -s data/export/processed/truck_analytics.json
 
       - name: Restore unchanged FMCSA outputs to browser staging

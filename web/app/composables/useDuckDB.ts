@@ -5,12 +5,13 @@ import {
   missingPredicateColumns,
   predicateCacheKey,
   predicateUsesSafety,
+  predicateUsesVehicles,
   type CarrierPredicate,
   type SortKey
 } from './useCarrierFilters'
 import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
 import { FILE_POINTS_FLOOR, HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
-import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause } from './carrierSql'
+import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause, vehicleClauses } from './carrierSql'
 import { isSnapshotPreset, snapshotPresetNeeds, snapshotPresetSql, type SnapshotPresetId } from './useSnapshotPresets'
 import { boardStepCacheKey, type BoardStep } from './useBoardStep'
 import { ddMonYyToDateSql, ddMonYyToYmd } from './federalDates'
@@ -639,6 +640,92 @@ async function signalsSource(): Promise<string | null> {
     })
   }
   return signalsSourceTask
+}
+
+// Vehicle attributes: carrier_vehicles.parquet, one row per USDOT with makes, models,
+// years, trailer_bodies, trailer_lengths, and body_classes list columns decoded from
+// the roadside VINs. A vehicle filter is a USDOT membership test against this file.
+let vehicleSourceTask: Promise<string | null> | null = null
+
+/** Resolved carrier_vehicles.parquet URL, or null when this snapshot has no file. */
+function vehicleUrl(): Promise<string | null> {
+  if (!vehicleSourceTask) {
+    vehicleSourceTask = (async () => {
+      const { db } = await getDuckDB()
+      const url = await resolveDataSource(db, 'carrier_vehicles.parquet')
+      if (!(await remoteParquetAvailable(url))) return null
+      return url
+    })().catch((err) => {
+      vehicleSourceTask = null
+      throw err
+    })
+  }
+  return vehicleSourceTask
+}
+
+// The columns vehicleClauses reads. A generation that predates a column must fail the
+// filter instead of matching every carrier on the empty list.
+const VEHICLE_COLUMNS = ['dot', 'makes', 'models', 'years', 'trailer_bodies', 'trailer_lengths']
+
+/** SQL AND-fragment for the vehicle predicates. Empty when none. Throws when the file is missing. */
+async function vehicleClause(
+  conn: any,
+  predicates: CarrierPredicate[],
+  dotExpr: string
+): Promise<string> {
+  const wanted = predicates.filter(predicateUsesVehicles)
+  if (!wanted.length) return ''
+  const url = await vehicleUrl()
+  if (!url) throw new Error('This snapshot has no carrier_vehicles file, so a vehicle filter cannot run.')
+  const columns = await availableColumns(conn, url)
+  for (const name of VEHICLE_COLUMNS) {
+    if (!columns.has(name)) {
+      throw new Error(`carrier_vehicles.parquet is missing ${name}, so a vehicle filter cannot run.`)
+    }
+  }
+  const source = url.startsWith('omc_cache_') ? `'${url}'` : `'${sqlLiteral(url)}'`
+  return vehicleClauses(wanted, dotExpr, source).join(' AND ')
+}
+
+export interface VehicleVocabulary {
+  makes: { value: string; label: string; count: number }[]
+  models: { value: string; label: string; count: number }[]
+  trailerBodies: { value: string; label: string; count: number }[]
+}
+
+let vocabularyTask: Promise<VehicleVocabulary | null> | null = null
+
+/** Distinct values the vehicle filters offer, most seen first. Null when the file is absent. */
+export function getVehicleVocabulary(): Promise<VehicleVocabulary | null> {
+  if (!vocabularyTask) {
+    vocabularyTask = (async () => {
+      const { conn } = await getDuckDB()
+      const url = await vehicleUrl()
+      if (!url) return null
+      const source = url.startsWith('omc_cache_') ? `'${url}'` : `'${sqlLiteral(url)}'`
+      const read = async (column: string) => {
+        const res = await conn.query(
+          `SELECT b AS value, count(*)::INTEGER AS n FROM (SELECT unnest(${column}) AS b FROM ${source}) GROUP BY 1 ORDER BY n DESC, value ASC`
+        )
+        const rows = res.toArray().map((row: any) => ({
+          value: String(row.value),
+          label: String(row.value),
+          count: Number(row.n)
+        }))
+        return rows
+      }
+      return {
+        makes: await read('makes'),
+        models: await read('models'),
+        trailerBodies: await read('trailer_bodies')
+      }
+    })().catch((err) => {
+      vocabularyTask = null
+      console.warn('Could not read the vehicle vocabulary:', err)
+      return null
+    })
+  }
+  return vocabularyTask
 }
 
 // Run counting needs a reproducible row order. The five keys the browser always
@@ -3919,11 +4006,12 @@ async function carriersForDots(
   const predicates = filters.predicates ?? []
   assertPredicateColumns(predicates, dcols, scols)
   const extra = censusClauses(predicates, 'c.').join(' AND ')
+  const vehicle = await vehicleClause(conn, predicates, 'c.dot')
   const { db } = await getDuckDB()
   const preset = await snapshotPresetClause(db, filters, 'c.dot', 'c.')
   const step = await boardStepClause('c.dot', filters.step)
   const safetyWhere = safetyClauses(predicates, '').join(' AND ')
-  const where = `WHERE c.dot IN (${unique.join(',')})${extra ? ` AND ${extra}` : ''}${preset ? ` AND ${preset}` : ''}${step ? ` AND ${step}` : ''}`
+  const where = `WHERE c.dot IN (${unique.join(',')})${extra ? ` AND ${extra}` : ''}${vehicle ? ` AND ${vehicle}` : ''}${preset ? ` AND ${preset}` : ''}${step ? ` AND ${step}` : ''}`
   const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, where, '', limit, offset, false, sort, safetyWhere)
   const rows = (await conn.query(sql)).toArray().map(mapCarrierRow)
   if (rows.length > 0 && totalOut) totalOut.value = unique.length
@@ -4205,6 +4293,8 @@ async function searchCarriersInner(
       const predicates = filters.predicates ?? []
       assertPredicateColumns(predicates, dcols, scols)
       keyConditions.push(...censusClauses(predicates, 'c.'))
+      const vehicle = await vehicleClause(conn, predicates, 'c.dot')
+      if (vehicle) keyConditions.push(vehicle)
       const preset = await snapshotPresetClause(db, filters, 'c.dot', 'c.')
       if (preset) keyConditions.push(preset)
       const step = await boardStepClause('c.dot', filters.step)
@@ -4380,6 +4470,8 @@ async function searchCarriersInner(
 
   const predicates = filters.predicates ?? []
   conditions.push(...censusClauses(predicates, 'c.'))
+  const vehicle = await vehicleClause(conn, predicates, 'c.dot')
+  if (vehicle) conditions.push(vehicle)
   const preset = await snapshotPresetClause(db, filters, 'c.dot', 'c.')
   if (preset) conditions.push(preset)
   const step = await boardStepClause('c.dot', filters.step)
@@ -4650,6 +4742,8 @@ export async function countMatchingCarriers(query: string, filters: SearchFilter
   const scols = await availableColumns(conn, safetyUrl)
   assertPredicateColumns(predicates, dcols, scols)
   conditions.push(...censusClauses(predicates, ''))
+  const vehicle = await vehicleClause(conn, predicates, 'dot')
+  if (vehicle) conditions.push(vehicle)
   const preset = await snapshotPresetClause(db, filters, 'dot', '')
   if (preset) conditions.push(preset)
   const step = await boardStepClause('dot', filters.step)

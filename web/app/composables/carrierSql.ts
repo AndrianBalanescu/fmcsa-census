@@ -1,5 +1,5 @@
 import type { CarrierPredicate } from './useCarrierFilters'
-import { MAX_AGE_DAYS, missingPredicateColumns, predicateUsesSafety } from './useCarrierFilters'
+import { MAX_AGE_DAYS, missingPredicateColumns, missingVehicleColumns, predicateUsesSafety, vehicleListColumn, vehicleRangeColumn } from './useCarrierFilters'
 
 // Pure SQL text builders for carrier search filters. No connection or module state:
 // each function takes its inputs and returns SQL text. useDuckDB.ts runs the text.
@@ -166,6 +166,43 @@ export function safetyClauses(predicates: CarrierPredicate[], prefix: string): s
     }
   }
   return clauses
+}
+
+// Vehicle attributes live in carrier_vehicles.parquet: one row per USDOT with list
+// columns built from the roadside VINs and the NHTSA vPIC decode. A predicate becomes
+// a USDOT membership test, never a join. The source is the resolved file URL, already
+// escaped by the caller, or a registered cache name.
+export function vehicleClauses(predicates: CarrierPredicate[], dotExpr: string, vehicleSource: string): string[] {
+  const clauses: string[] = []
+  for (const predicate of predicates) {
+    if (predicate.kind === 'vehicleList') {
+      const column = vehicleListColumn(predicate.field)
+      const values = predicate.values.map(value => `'${sqlLiteral(value)}'`)
+      if (!values.length) continue
+      const list = values.length === 1 ? `[${values[0]}]` : `[${values.join(', ')}]`
+      clauses.push(`${dotExpr} IN (SELECT dot FROM ${vehicleSource} WHERE list_has_any(${column}, ${list}))`)
+    } else if (predicate.kind === 'vehicleRange') {
+      const column = vehicleRangeColumn(predicate.field)
+      const min = predicate.min
+      const max = predicate.max
+      const bounds: string[] = []
+      if (typeof min === 'number' && Number.isFinite(min)) bounds.push(`list_max(${column}) >= ${Math.trunc(min)}`)
+      if (typeof max === 'number' && Number.isFinite(max)) {
+        const edge = Math.trunc(max) + 1
+        if (edge >= 1 && edge <= 4000) bounds.push(`list_min(${column}) < ${edge}`)
+      }
+      if (!bounds.length) continue
+      clauses.push(`${dotExpr} IN (SELECT dot FROM ${vehicleSource} WHERE ${column} IS NOT NULL AND ${bounds.join(' AND ')})`)
+    }
+  }
+  return clauses
+}
+
+export function assertVehicleColumns(predicates: CarrierPredicate[], vehicles: Set<string>) {
+  const missing = missingVehicleColumns(predicates, vehicles)
+  if (missing.length) {
+    throw new Error(`This snapshot has no ${missing.join(', ')} column, so that filter cannot run.`)
+  }
 }
 
 export function assertPredicateColumns(predicates: CarrierPredicate[], census: Set<string>, safety: Set<string>) {
