@@ -1,5 +1,7 @@
 # Changelog
 
+- On `/stats` → Tractors, the tractor-model, trailer, and undecoded-VIN boards are now paged, sortable on every column, and searchable by any field in the table (make, model, year, engine, decode key, rates, tier). The tractor board no longer repeats the model year ("2020 2020 VNL D13" is now "2020 VNL D13"). Phones get the same search and page controls over compact cards, plus a sort field and a direction button. Sorting stays unchanged in meaning: counts and rates sort by value, text sorts alphabetically.
+
 ## 2026-12-26
 
 - A shared link with a very large last-inspection or last-crash day count no longer breaks the search with a date-range error. The count is capped at 100 years and the filter still runs.

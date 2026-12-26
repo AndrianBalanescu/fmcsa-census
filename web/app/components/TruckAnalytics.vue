@@ -150,94 +150,69 @@
             <small>Roadside sightings grouped by NHTSA vPIC decode of VIN positions 1–8 plus the year character. A blank NHTSA field stays blank.</small>
             <small v-if="groupCaption(analyticsData?.dimension_scope?.nhtsa)" class="group-cap">{{ groupCaption(analyticsData?.dimension_scope?.nhtsa) }}</small>
           </div>
-          <label class="model-search">
-            <input v-model="modelSearchQuery" type="search" placeholder="Search model" />
-          </label>
         </div>
 
-        <div class="model-phone-sort" role="group" aria-label="Sort tractor models">
-          <button type="button" :class="{ on: modelSortKey === 'total_inspections' }" @click="sortModels('total_inspections')">Units</button>
-          <button type="button" :class="{ on: modelSortKey === 'vehicle_oos_rate' }" @click="sortModels('vehicle_oos_rate')">Mech OOS</button>
-          <button type="button" :class="{ on: modelSortKey === 'driver_oos_rate' }" @click="sortModels('driver_oos_rate')">Driver OOS</button>
-        </div>
-        <ol class="model-phone-list">
-          <li v-for="model in filteredModels" :key="`phone-${model.final_make}-${model.final_model}-${model.model_year || ''}`">
+        <PagedTable
+          :rows="analyticsData?.model_analytics || []"
+          :columns="modelColumns"
+          :row-key="modelRowKey"
+          :search-extra="modelSearchExtra"
+          search-placeholder="Search make, model, year, engine, key, or rate"
+          :initial-sort="{ key: 'total_inspections', asc: false }"
+          empty-text="No tractor model matches that search."
+        >
+          <template #mobile-card="{ row }">
             <div class="model-phone-top">
-              <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(model.final_make), color: getBrandColor(model.final_make) }">
-                {{ model.final_make }}
+              <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(row.final_make), color: getBrandColor(row.final_make) }">
+                {{ row.final_make }}
               </span>
-              <span class="tier-pill" :class="getTierClass(model.vehicle_oos_rate)">
-                {{ getTierLabel(model.vehicle_oos_rate) }}
+              <span class="tier-pill" :class="getTierClass(row.vehicle_oos_rate)">
+                {{ getTierLabel(row.vehicle_oos_rate) }}
               </span>
             </div>
-            <strong class="model-name">{{ model.model_year ? `${model.model_year} ` : '' }}{{ model.final_model || 'Undecoded' }}</strong>
+            <strong class="model-name">{{ row.final_model || 'Undecoded' }}</strong>
             <div class="model-phone-meta">
-              <span>{{ number(model.total_inspections) }} insp</span>
-              <strong :class="getRateColorClass(model.vehicle_oos_rate)">{{ model.vehicle_oos_rate.toFixed(1) }}% mech</strong>
-              <span>{{ model.driver_oos_rate.toFixed(1) }}% drv</span>
+              <span>{{ number(row.total_inspections) }} insp</span>
+              <strong :class="getRateColorClass(row.vehicle_oos_rate)">{{ row.vehicle_oos_rate.toFixed(1) }}% mech</strong>
+              <span>{{ row.driver_oos_rate.toFixed(1) }}% drv</span>
             </div>
-          </li>
-        </ol>
+          </template>
 
-        <div class="table-responsive model-scroll">
-          <table class="tractor-table">
-            <thead>
-              <tr>
-                <th>Make</th>
-                <th>Year, model, engine</th>
-                <th>Decode key</th>
-                <th class="num" @click="sortModels('total_inspections')">
-                  Inspected Units <span class="sort-icon">{{ modelSortKey === 'total_inspections' ? (modelSortAsc ? '▲' : '▼') : '↕' }}</span>
-                </th>
-                <th class="num" @click="sortModels('vehicle_oos_rate')">
-                  Mechanical OOS % <span class="sort-icon">{{ modelSortKey === 'vehicle_oos_rate' ? (modelSortAsc ? '▲' : '▼') : '↕' }}</span>
-                </th>
-                <th class="num" @click="sortModels('driver_oos_rate')">
-                  Driver OOS % <span class="sort-icon">{{ modelSortKey === 'driver_oos_rate' ? (modelSortAsc ? '▲' : '▼') : '↕' }}</span>
-                </th>
-                <th>Reliability Tier</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="model in filteredModels" :key="`${model.final_make}-${model.final_model}-${model.model_year || ''}`">
-                <td>
-                  <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(model.final_make), color: getBrandColor(model.final_make) }">
-                    {{ model.final_make }}
-                  </span>
-                </td>
-                <td>
-                  <strong class="model-name">{{ model.model_year ? `${model.model_year} ` : '' }}{{ model.final_model || 'Undecoded' }}</strong>
-                </td>
-                <td>
-                  <code class="vds-code">{{ (model.vds_codes || []).slice(0, 2).join(', ') }}</code>
-                </td>
-                <td class="num font-mono">
-                  <strong>{{ number(model.total_inspections) }}</strong>
-                </td>
-                <td class="num">
-                  <div class="rate-indicator">
-                    <strong :class="getRateColorClass(model.vehicle_oos_rate)">{{ model.vehicle_oos_rate.toFixed(2) }}%</strong>
-                    <div class="mini-bar">
-                      <div
-                        class="mini-fill"
-                        :style="{ width: `${Math.min(100, (model.vehicle_oos_rate / 25) * 100)}%` }"
-                        :class="getRateFillClass(model.vehicle_oos_rate)"
-                      ></div>
-                    </div>
-                  </div>
-                </td>
-                <td class="num font-mono text-slate">
-                  {{ model.driver_oos_rate.toFixed(2) }}%
-                </td>
-                <td>
-                  <span class="tier-pill" :class="getTierClass(model.vehicle_oos_rate)">
-                    {{ getTierLabel(model.vehicle_oos_rate) }}
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <template #cell-final_make="{ row }">
+            <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(row.final_make), color: getBrandColor(row.final_make) }">
+              {{ row.final_make }}
+            </span>
+          </template>
+          <template #cell-final_model="{ row }">
+            <strong class="model-name">{{ row.final_model || 'Undecoded' }}</strong>
+          </template>
+          <template #cell-vds_codes="{ row }">
+            <code class="vds-code">{{ (row.vds_codes || []).slice(0, 2).join(', ') }}</code>
+          </template>
+          <template #cell-total_inspections="{ row }">
+            <strong>{{ number(row.total_inspections) }}</strong>
+          </template>
+          <template #cell-vehicle_oos_rate="{ row }">
+            <div class="rate-indicator">
+              <strong :class="getRateColorClass(row.vehicle_oos_rate)">{{ row.vehicle_oos_rate.toFixed(2) }}%</strong>
+              <div class="mini-bar">
+                <div
+                  class="mini-fill"
+                  :style="{ width: `${Math.min(100, (row.vehicle_oos_rate / 25) * 100)}%` }"
+                  :class="getRateFillClass(row.vehicle_oos_rate)"
+                ></div>
+              </div>
+            </div>
+          </template>
+          <template #cell-driver_oos_rate="{ row }">
+            <span class="font-mono text-slate">{{ row.driver_oos_rate.toFixed(2) }}%</span>
+          </template>
+          <template #cell-tier="{ row }">
+            <span class="tier-pill" :class="getTierClass(row.vehicle_oos_rate)">
+              {{ getTierLabel(row.vehicle_oos_rate) }}
+            </span>
+          </template>
+        </PagedTable>
       </div>
     </section>
 
@@ -249,35 +224,42 @@
             <small>Second-unit and trailer sightings decoded by NHTSA vPIC. Counts are roadside rows, not owned trailers.</small>
             <small v-if="groupCaption(analyticsData?.dimension_scope?.nhtsa?.trailer)" class="group-cap">{{ groupCaption(analyticsData?.dimension_scope?.nhtsa?.trailer) }}</small>
           </div>
-          <label class="model-search">
-            <input v-model="trailerSearchQuery" type="search" placeholder="Search trailer" />
-          </label>
         </div>
         <p v-if="!(analyticsData?.trailer_analytics || []).length" class="module-desc">This snapshot has no trailer decode rows.</p>
-        <div v-else class="table-responsive model-scroll">
-          <table class="tractor-table">
-            <thead>
-              <tr>
-                <th>Make</th>
-                <th>Year, model, body</th>
-                <th>Type</th>
-                <th class="num">Sightings</th>
-                <th class="num">Mechanical OOS %</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in filteredTrailers" :key="`${row.final_make}-${row.final_model}-${row.model_year || ''}`">
-                <td>{{ row.final_make || '—' }}</td>
-                <td>
-                  <strong class="model-name">{{ row.model_year ? `${row.model_year} ` : '' }}{{ row.final_model || 'Undecoded' }}</strong>
-                </td>
-                <td>{{ row.trailer_body || row.trailer_type || '—' }}</td>
-                <td class="num font-mono">{{ number(row.total_inspections) }}</td>
-                <td class="num">{{ row.vehicle_oos_rate.toFixed(2) }}%</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <PagedTable
+          v-else
+          :rows="analyticsData?.trailer_analytics || []"
+          :columns="trailerColumns"
+          :row-key="trailerRowKey"
+          :search-extra="trailerSearchExtra"
+          search-placeholder="Search make, model, year, body, or rate"
+          :initial-sort="{ key: 'total_inspections', asc: false }"
+          empty-text="No trailer row matches that search."
+        >
+          <template #mobile-card="{ row }">
+            <div class="model-phone-top">
+              <span class="make-pill" :style="{ backgroundColor: getBrandLightBg(row.final_make), color: getBrandColor(row.final_make) }">
+                {{ row.final_make || '—' }}
+              </span>
+              <span class="model-phone-meta">{{ row.trailer_body || row.trailer_type || '—' }}</span>
+            </div>
+            <strong class="model-name">{{ row.final_model || 'Undecoded' }}</strong>
+            <div class="model-phone-meta">
+              <span>{{ number(row.total_inspections) }} sightings</span>
+              <strong :class="getRateColorClass(row.vehicle_oos_rate)">{{ row.vehicle_oos_rate.toFixed(1) }}% mech</strong>
+            </div>
+          </template>
+
+          <template #cell-final_make="{ row }">{{ row.final_make || '—' }}</template>
+          <template #cell-final_model="{ row }">
+            <strong class="model-name">{{ row.final_model || 'Undecoded' }}</strong>
+          </template>
+          <template #cell-trailer_body="{ row }">{{ row.trailer_body || row.trailer_type || '—' }}</template>
+          <template #cell-total_inspections="{ row }">
+            <strong>{{ number(row.total_inspections) }}</strong>
+          </template>
+          <template #cell-vehicle_oos_rate="{ row }">{{ row.vehicle_oos_rate.toFixed(2) }}%</template>
+        </PagedTable>
       </div>
     </section>
 
@@ -469,9 +451,6 @@
             <h5>Undecoded VINs</h5>
             <small>Distinct roadside VINs that are not 17 valid characters, or whose NHTSA row has no make. Counts are from vin_undecoded.json for this snapshot.</small>
           </div>
-          <label class="model-search">
-            <input v-model="undecodedSearch" type="search" placeholder="Search VIN" />
-          </label>
         </div>
         <p v-if="undecodedCounts" class="module-desc">
           {{ number(undecodedCounts.undecoded_keys) }} decode keys with no NHTSA make ·
@@ -485,27 +464,25 @@
         <p v-else-if="undecodedError" role="status">{{ undecodedError }}</p>
         <p v-else-if="undecodedLoading" role="status">Loading the undecoded VIN list.</p>
         <template v-else-if="undecodedData">
-          <div class="table-responsive model-scroll">
-            <table class="tractor-table">
-              <thead>
-                <tr>
-                  <th>VIN</th>
-                  <th>Reason</th>
-                  <th class="num">Sightings</th>
-                  <th>NHTSA error</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in filteredUndecoded" :key="`${row.reason}-${row.vin}`">
-                  <td><code class="vds-code">{{ row.vin }}</code></td>
-                  <td>{{ row.reason }}</td>
-                  <td class="num font-mono">{{ number(row.sightings) }}</td>
-                  <td>{{ row.error_text || '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p v-if="!filteredUndecoded.length" class="module-desc">No undecoded VIN matches that search.</p>
+          <PagedTable
+            :rows="undecodedRows"
+            :columns="undecodedColumns"
+            :row-key="undecodedRowKey"
+            search-placeholder="Search VIN, reason, sightings, or NHTSA error"
+            :initial-sort="{ key: 'sightings', asc: false }"
+            empty-text="No undecoded VIN matches that search."
+          >
+            <template #mobile-card="{ row }">
+              <strong class="model-name"><code class="vds-code">{{ row.vin }}</code></strong>
+              <div class="model-phone-meta">
+                <span>{{ row.reason }}</span>
+                <strong>{{ number(row.sightings) }} sightings</strong>
+              </div>
+            </template>
+            <template #cell-vin="{ row }"><code class="vds-code">{{ row.vin }}</code></template>
+            <template #cell-sightings="{ row }">{{ number(row.sightings) }}</template>
+            <template #cell-error_text="{ row }">{{ row.error_text || '—' }}</template>
+          </PagedTable>
         </template>
         <p v-else class="module-desc">This snapshot has no vin_undecoded.json file.</p>
       </div>
@@ -523,17 +500,44 @@ const analyticsData = ref<any>(null)
 const analyticsError = ref('')
 const nationalVOOS = computed(() => Number(analyticsData.value?.national_vehicle_oos_rate || 0))
 
-const modelSortKey = ref<string>('total_inspections')
-const modelSortAsc = ref<boolean>(false)
-const modelSearchQuery = ref<string>('')
-const trailerSearchQuery = ref<string>('')
-const undecodedSearch = ref<string>('')
 const undecodedData = ref<any>(null)
 const undecodedError = ref('')
 const undecodedLoading = ref(false)
 const undecodedRequested = ref(false)
 const undecodedSizeMb = ref<string>('')
 const undecodedCounts = computed(() => undecodedData.value?.counts || analyticsData.value?.undecoded_counts || null)
+
+type BoardColumn = { key: string; label: string; sortable?: boolean; numeric?: boolean; sortKey?: string }
+
+const modelColumns: BoardColumn[] = [
+  { key: 'final_make', label: 'Make', sortable: true },
+  { key: 'final_model', label: 'Year, model, engine', sortable: true },
+  { key: 'vds_codes', label: 'Decode key', sortable: true },
+  { key: 'total_inspections', label: 'Inspected units', sortable: true, numeric: true },
+  { key: 'vehicle_oos_rate', label: 'Mechanical OOS %', sortable: true, numeric: true },
+  { key: 'driver_oos_rate', label: 'Driver OOS %', sortable: true, numeric: true },
+  { key: 'tier', label: 'Reliability tier', sortable: true, sortKey: 'vehicle_oos_rate' },
+]
+
+const trailerColumns: BoardColumn[] = [
+  { key: 'final_make', label: 'Make', sortable: true },
+  { key: 'final_model', label: 'Year, model, body', sortable: true },
+  { key: 'trailer_body', label: 'Type', sortable: true },
+  { key: 'total_inspections', label: 'Sightings', sortable: true, numeric: true },
+  { key: 'vehicle_oos_rate', label: 'Mechanical OOS %', sortable: true, numeric: true },
+]
+
+const modelRowKey = (row: any): string =>
+  [row.final_make, row.final_model, row.model_year || '', (row.vds_codes || []).join(',')].join('|')
+
+const trailerRowKey = (row: any): string =>
+  [row.final_make, row.final_model, row.model_year || '', row.trailer_body || row.trailer_type || ''].join('|')
+
+const modelSearchExtra = (row: any): string =>
+  `${getTierLabel(row.vehicle_oos_rate)} ${number(row.total_inspections)} ${row.vehicle_oos_rate?.toFixed?.(2)}% ${row.driver_oos_rate?.toFixed?.(2)}%`
+
+const trailerSearchExtra = (row: any): string =>
+  `${number(row.total_inspections)} ${row.vehicle_oos_rate?.toFixed?.(2)}%`
 
 const vinInput = ref<string>('1FUJHHDRXPLNV1381')
 const decodedResult = ref<any>(null)
@@ -672,40 +676,6 @@ function getTierLabel(rate: number): string {
   return 'Elevated OOS (>16%)'
 }
 
-const filteredModels = computed(() => {
-  let list = analyticsData.value?.model_analytics || []
-  if (modelSearchQuery.value.trim()) {
-    const q = modelSearchQuery.value.toLowerCase()
-    list = list.filter((m: any) =>
-      String(m.final_make || '').toLowerCase().includes(q) ||
-      String(m.final_model || '').toLowerCase().includes(q) ||
-      String(m.model_year || '').includes(q) ||
-      String(m.engine_model || '').toLowerCase().includes(q) ||
-      (m.vds_codes && m.vds_codes.some((c: string) => c.toLowerCase().includes(q)))
-    )
-  }
-
-  const key = modelSortKey.value
-  const asc = modelSortAsc.value
-  return [...list].sort((a: any, b: any) => {
-    const va = a[key]
-    const vb = b[key]
-    if (typeof va === 'string') {
-      return asc ? va.localeCompare(vb) : vb.localeCompare(va)
-    }
-    return asc ? va - vb : vb - va
-  })
-})
-
-function sortModels(key: string) {
-  if (modelSortKey.value === key) {
-    modelSortAsc.value = !modelSortAsc.value
-  } else {
-    modelSortKey.value = key
-    modelSortAsc.value = false
-  }
-}
-
 function testVin(v: string) {
   vinInput.value = v
   decodeCurrentVin()
@@ -729,31 +699,23 @@ function groupCaption(scope: any): string {
   return `Largest ${n(scope.groups_published)} of ${n(scope.groups_total)} groups, covering ${n(scope.published_sightings)} of ${n(scope.sightings)} sightings (${share}%). Search reads only the published groups.`
 }
 
-const filteredTrailers = computed(() => {
-  let list = analyticsData.value?.trailer_analytics || []
-  if (trailerSearchQuery.value.trim()) {
-    const q = trailerSearchQuery.value.toLowerCase()
-    list = list.filter((row: any) =>
-      String(row.final_make || '').toLowerCase().includes(q) ||
-      String(row.final_model || '').toLowerCase().includes(q) ||
-      String(row.trailer_body || '').toLowerCase().includes(q) ||
-      String(row.model_year || '').includes(q)
-    )
-  }
-  return list
-})
+const undecodedColumns: BoardColumn[] = [
+  { key: 'vin', label: 'VIN', sortable: true },
+  { key: 'reason', label: 'Reason', sortable: true },
+  { key: 'sightings', label: 'Sightings', sortable: true, numeric: true },
+  { key: 'error_text', label: 'NHTSA error', sortable: true },
+]
 
-const filteredUndecoded = computed(() => {
+const undecodedRowKey = (row: any): string => `${row.reason}-${row.vin}`
+
+const undecodedRows = computed(() => {
   if (!undecodedData.value) return []
-  const rows = [
+  return [
     ...(undecodedData.value.undecoded || []).map((row: any) => ({ ...row, reason: row.reason || 'nhtsa_no_make' })),
     ...(undecodedData.value.partial || []).map((row: any) => ({ ...row, reason: row.reason || 'nhtsa_make_without_model' })),
     ...(undecodedData.value.invalid_chars || []).map((row: any) => ({ ...row, reason: 'invalid_chars' })),
     ...(undecodedData.value.invalid_length || []).map((row: any) => ({ ...row, reason: 'invalid_length' })),
   ]
-  const q = undecodedSearch.value.trim().toUpperCase()
-  const matched = q ? rows.filter((row: any) => String(row.vin || '').toUpperCase().includes(q) || String(row.reason || '').includes(q.toLowerCase())) : rows
-  return matched.slice(0, 200)
 })
 
 async function decodeCurrentVin() {
@@ -1328,45 +1290,6 @@ async function decodeCurrentVin() {
   margin-top: 2px;
 }
 
-.model-search input {
-  border: 1px solid #d5e2e8;
-  border-radius: 8px;
-  padding: 7px 12px;
-  font-size: 13px;
-  min-width: 260px;
-  background: var(--omc-slate-50);
-}
-
-.tractor-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13.5px;
-}
-
-.model-scroll { max-height: 520px; overflow: auto; overscroll-behavior: auto; border-radius: 10px; }
-.tractor-table th {
-  text-align: left;
-  padding: 9px 12px;
-  font-size: 11.5px;
-  font-weight: 750;
-  text-transform: uppercase;
-  color: #557181;
-  background: #f5f8fa;
-  border-bottom: 1px solid #dfe9ef;
-  user-select: none;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-
-.tractor-table th.num { text-align: right; }
-.tractor-table td.num { text-align: right; }
-
-.tractor-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #e9f0f4;
-  vertical-align: middle;
-}
 
 .make-pill {
   font-size: 11px;
@@ -1792,11 +1715,8 @@ async function decodeCurrentVin() {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
 }
-.oem-phone-list,
-.model-phone-list,
-.model-phone-sort { display: none; }
+.oem-phone-list { display: none; }
 .oem-table { min-width: 640px; }
-.tractor-table { min-width: 680px; }
 .module-header h3 { font-size: clamp(15px, 4vw, 20px); }
 .kpi-mini .val { font-size: clamp(15px, 4.2vw, 20px); }
 .brand-avatar { font-size: clamp(18px, 5vw, 28px); }
@@ -1826,8 +1746,6 @@ async function decodeCurrentVin() {
   .pane-head { margin-bottom: 10px; gap: 8px; }
   .pane-head h5 { font-size: 13px; }
   .pane-head small { font-size: 11px; }
-  .model-search { width: 100%; }
-  .model-search input { min-width: 0; width: 100%; font-size: 16px; }
   .stacked-bar-legend { gap: 6px 10px; }
   .vintage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
   .year-bar-card { padding: 7px 4px; border-radius: 8px; }
@@ -1842,11 +1760,8 @@ async function decodeCurrentVin() {
   .verdict-header { flex-direction: column; align-items: flex-start; gap: 8px; }
   .verdict-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-box strong { font-size: 13px; }
-  .model-scroll { max-height: 360px; }
-  .oem-scroll,
-  .model-scroll { display: none; }
-  .oem-phone-list,
-  .model-phone-list {
+  .oem-scroll { display: none; }
+  .oem-phone-list {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1854,27 +1769,7 @@ async function decodeCurrentVin() {
     margin: 10px 0 0;
     padding: 0;
   }
-  .model-phone-sort {
-    display: flex;
-    gap: 6px;
-    margin-top: 8px;
-  }
-  .model-phone-sort button {
-    border: 1px solid #d5e2ea;
-    background: var(--omc-surface);
-    color: var(--omc-muted);
-    border-radius: 999px;
-    padding: 4px 9px;
-    font-size: 11px;
-    font-weight: 700;
-  }
-  .model-phone-sort button.on {
-    background: var(--omc-ink);
-    border-color: var(--omc-ink);
-    color: var(--omc-surface);
-  }
-  .oem-phone-list li,
-  .model-phone-list li {
+  .oem-phone-list li {
     background: var(--omc-surface);
     border: 1px solid #e1e9ef;
     border-radius: 10px;
@@ -1907,14 +1802,6 @@ async function decodeCurrentVin() {
     font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
-  .model-phone-list .model-name {
-    display: block;
-    margin: 5px 0 4px;
-    font-size: 13px;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-  .model-phone-list { max-height: 420px; overflow: auto; }
   .slice-label { display: none; }
   .dist-header { flex-direction: column; align-items: flex-start; gap: 4px; }
   .dist-header h5,
