@@ -2,7 +2,8 @@
 
 ## 2026-12-26
 
-- Embedded carrier cards (`/embed/<USDOT>`) now load directly instead of returning a 404 on Cloudflare Pages, read the published snapshot metadata through the shared artifact reader, ignore non-positive USDOTs cleanly, and stay within 320–390px frames.
+- The expanded carrier record now opens as a clean fullscreen modal with a single `X` close button, removing the edge stripes, floating side rail, minimize/maximize controls, and bottom resize handle. Pressing Escape or clicking `X` closes it; all carrier data and tools stay the same.
+- Embedded carrier cards (`/embed/<USDOT>`) now load directly instead of returning a 404 on Cloudflare Pages, allow third-party iframe embedding, read the published snapshot metadata through the shared artifact reader, ignore non-positive USDOTs cleanly, and stay within 320–390px frames.
 - The 404 and error recovery screen no longer overflows horizontally on 320–390px viewports, marks error pages `noindex`, and uses base-path-aware links back to search and dataset status.
 - On the stats page, clicking outside the jurisdiction picker closes the dropdown just like pressing Escape. All published carrier data and field rules stay the same.
 
