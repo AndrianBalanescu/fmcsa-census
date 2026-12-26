@@ -1471,12 +1471,17 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
                     </div>
                   </td>
                   <td class="col-carrier">
+                    <!-- Name only: the DOT/MC chips made this cell read as an
+                         identity card, not a "top carrier at this site" figure.
+                         The dot prop still drives the link and hover title;
+                         show-badges keeps the chips off the row. ×N is that
+                         carrier's inspection count at this station. -->
                     <CarrierIdentity
-                      v-if="loc.top_dot"
-                      :name="loc.top_carrier_name || `USDOT ${loc.top_dot}`"
+                      v-if="loc.top_carrier_name || loc.top_dot"
+                      :name="loc.top_carrier_name || ''"
                       :dot="loc.top_dot"
-                      :mc="loc.top_mc"
                       :extra-count="number(loc.top_carrier_count)"
+                      :show-badges="false"
                       :show-location="false"
                       compact
                     />
@@ -2159,8 +2164,17 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-agencies .obs-table-wrap { max-height: 520px; overflow: auto; }
 .obs-stations .obs-table { table-layout: fixed; width: 100%; }
 .obs-stations .obs-table th,
-.obs-stations .obs-table td { padding: 7px 6px; }
-.obs-stations .obs-table thead th { white-space: normal; letter-spacing: 0.02em; line-height: 1.25; }
+.obs-stations .obs-table td { padding: 5px 6px; }
+.obs-stations .obs-table { font-size: 12px; }
+.obs-stations .obs-table thead th { white-space: nowrap; letter-spacing: 0.03em; line-height: 1.2; font-size: 10px; padding: 6px 6px; overflow: hidden; text-overflow: ellipsis; }
+.obs-stations .obs-th-content { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.obs-stations .obs-table tbody td { font-size: 12px; line-height: 1.25; }
+.obs-stations .obs-table tbody td strong { font-size: 12px; }
+.obs-stations .obs-rate-val strong { font-size: 11.5px; }
+.obs-stations .obs-sub-stats { font-size: 10px; }
+.obs-stations .obs-code-tag { font-size: 9.5px; }
+.obs-stations .obs-table td.col-carrier .carrier-name { font-size: 11.5px; line-height: 1.2; }
+.obs-stations .obs-table td.col-carrier .carrier-extra-count { font-size: 9.5px; }
 .obs-stations .obs-table th.col-rank,
 .obs-stations .obs-table td.col-rank { width: 28px; min-width: 0; max-width: 28px; }
 .obs-stations .obs-table th.col-state,
