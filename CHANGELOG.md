@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-26
+
+- Embedded carrier cards (`/embed/<USDOT>`) now load directly instead of returning a 404 on Cloudflare Pages, read the published snapshot metadata through the shared artifact reader, ignore non-positive USDOTs cleanly, and stay within 320–390px frames.
+- The 404 and error recovery screen no longer overflows horizontally on 320–390px viewports, marks error pages `noindex`, and uses base-path-aware links back to search and dataset status.
+- On the stats page, clicking outside the jurisdiction picker closes the dropdown just like pressing Escape. All published carrier data and field rules stay the same.
+
 ## 2026-12-25
 
 - Importing saved desk settings from a JSON file no longer fails with an internal error; the settings import and export actions now stay bound to the shared store.

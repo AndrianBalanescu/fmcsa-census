@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { request as httpsRequest } from 'node:https'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { defineNuxtConfig } from 'nuxt/config'
 
 // GitHub Pages serves this repo as a project site. The deploy workflow passes
@@ -195,6 +195,13 @@ export default defineNuxtConfig({
     '@unocss/nuxt',
     '@pinia/nuxt'
   ],
+  hooks: {
+    'nitro:build:public-assets'(nitro) {
+      const dir = resolve(nitro.options.output.publicDir)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(resolve(dir, '_redirects'), `${baseURL}embed/*  ${baseURL}embed/0  200\n`)
+    }
+  },
   nitro: {
     preset: 'static',
     routeRules: {
@@ -206,6 +213,7 @@ export default defineNuxtConfig({
       '/sources': { ssr: true },
       '/verify': { ssr: true },
       '/license': { ssr: true },
+      '/404.html': { ssr: true },
       '/status': { ssr: false },
       '/stats': { ssr: false },
       '/teststats': { ssr: false }
@@ -216,12 +224,14 @@ export default defineNuxtConfig({
         '/status',
         '/stats',
         '/teststats',
+        '/embed/0',
         '/about',
         '/faq',
         '/practice',
         '/sources',
         '/license',
-        '/verify'
+        '/verify',
+        '/404.html'
       ]
     }
   }

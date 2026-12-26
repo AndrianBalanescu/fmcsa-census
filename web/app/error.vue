@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { NuxtError } from '#app'
+import { siteUrl } from '~/composables/useSiteUrl'
 
 const props = defineProps<{
   error: NuxtError
@@ -13,8 +14,18 @@ const detail = computed(() => {
   return msg || 'The page failed to load. Published carrier data is still available from the home page.'
 })
 
+const homeHref = siteUrl('')
+const statusHref = siteUrl('status')
+
+useHead(() => ({
+  title: `${heading.value} — OhMyCarrier`,
+  meta: [
+    { name: 'robots', content: 'noindex' }
+  ]
+}))
+
 function goHome() {
-  clearError({ redirect: '/' })
+  clearError({ redirect: homeHref })
 }
 </script>
 
@@ -28,9 +39,9 @@ function goHome() {
         <button type="button" class="omc-error-btn omc-error-btn--primary" @click="goHome">
           Back to carrier search
         </button>
-        <NuxtLink to="/status" class="omc-error-btn omc-error-btn--secondary">
+        <a :href="statusHref" class="omc-error-btn omc-error-btn--secondary">
           Dataset status
-        </NuxtLink>
+        </a>
       </div>
     </section>
   </main>
@@ -38,6 +49,10 @@ function goHome() {
 
 <style scoped>
 .omc-error-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   min-height: 70vh;
   display: flex;
   align-items: center;
@@ -47,12 +62,14 @@ function goHome() {
   color: var(--omc-slate-900, #102c36);
 }
 .omc-error-card {
+  box-sizing: border-box;
   max-width: 480px;
   width: 100%;
   padding: 28px 24px;
   border: 1px solid var(--omc-line, #d7e0e4);
   border-radius: 12px;
   background: var(--omc-surface, #ffffff);
+  overflow-wrap: anywhere;
 }
 .omc-error-code {
   margin: 0 0 6px;

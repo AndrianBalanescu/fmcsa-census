@@ -24,16 +24,19 @@ import { fetchTopTractorModels, type FleetModelBreakdown } from '~/composables/u
 import { formatInsurance, formatDate, formatRate, formatCityState } from '~/composables/useCarrierPresentation'
 import { safetyRatingLabel, authorityLabel, flagLabel } from '~/composables/useFieldLabels'
 import { siteUrl } from '~/composables/useSiteUrl'
+import { readDatasetMeta } from '~/composables/usePublishedArtifact'
 import StatCell from '~/components/dash/StatCell.vue'
 import MeterBar from '~/components/dash/MeterBar.vue'
 import MakeIcon from '~/components/dash/MakeIcon.vue'
 import { ShieldCheck, Phone, Mail, ExternalLink } from 'lucide-vue-next'
 import MapsMark from '~/components/MapsMark.vue'
+import { watch } from 'vue'
 
 definePageMeta({ layout: false })
 
 const route = useRoute()
-const dot = Number(route.params.dot)
+const dot = computed(() => Number(route.params.dot))
+const validDot = computed(() => (Number.isFinite(dot.value) && dot.value > 0 ? dot.value : null))
 const dark = computed(() => route.query.theme === 'dark')
 
 const carrier = ref<CarrierSearchResult | null>(null)
@@ -42,15 +45,24 @@ const models = ref<FleetModelBreakdown[]>([])
 const generatedAt = ref('')
 const loading = ref(true)
 
-const verifyHref = siteUrl(`/?dot=${Number.isFinite(dot) ? dot : ''}`)
+const verifyHref = computed(() => siteUrl(`/?dot=${validDot.value ?? ''}`))
 
-onMounted(async () => {
+async function loadEmbed() {
+  loading.value = true
+  carrier.value = null
+  shippers.value = []
+  models.value = []
+  const targetDot = validDot.value
+  if (targetDot == null) {
+    loading.value = false
+    return
+  }
   try {
     const [rows, ship, mod, meta] = await Promise.all([
-      batchLookupCarriers([dot]),
-      getCarrierShippers(dot, 6),
-      fetchTopTractorModels(dot, 3),
-      $fetch<Record<string, unknown>>(siteUrl('data/meta.json')).catch(() => null)
+      batchLookupCarriers([targetDot]),
+      getCarrierShippers(targetDot, 6),
+      fetchTopTractorModels(targetDot, 3),
+      readDatasetMeta().catch(() => null)
     ])
     carrier.value = rows[0] ?? null
     shippers.value = ship
@@ -61,7 +73,12 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+}
+
+onMounted(() => {
+  void loadEmbed()
 })
+watch(dot, () => { void loadEmbed() })
 
 function oosCountText(oos: number, insp: number, rate: number): string {
   if (!insp || insp <= 0) return `${oos || 0} OOS · 0 insp`
@@ -74,8 +91,8 @@ const subTone = computed(() => (dark.value ? 'text-slate-400' : 'text-slate-500'
 </script>
 
 <template>
-  <div class="min-h-screen w-full p-2" :class="dark ? 'bg-slate-950' : 'bg-slate-100'">
-    <div class="rounded-xl border shadow-sm p-2.5 max-w-3xl mx-auto" :class="[cardBg, dark ? 'border-slate-700' : 'border-slate-200']">
+  <div class="min-h-screen w-full max-w-full overflow-x-hidden p-2" :class="dark ? 'bg-slate-950' : 'bg-slate-100'">
+    <div class="rounded-xl border shadow-sm p-2.5 max-w-3xl w-full box-border mx-auto" :class="[cardBg, dark ? 'border-slate-700' : 'border-slate-200']">
       <!-- loading -->
       <div v-if="loading" class="text-[11px] font-mono animate-pulse py-6 text-center" :class="subTone">querying federal records…</div>
 

@@ -960,7 +960,16 @@ function jumpToCategory() {
 }
 const workspaceEl = ref<HTMLElement | null>(null)
 const masterNavEl = ref<HTMLElement | null>(null)
+const pickerEl = ref<HTMLElement | null>(null)
 let stickyRo: ResizeObserver | null = null
+
+function onDocPointerDown(event: MouseEvent | PointerEvent) {
+  if (!showStateMenu.value) return
+  const target = event.target as Node | null
+  if (pickerEl.value && target && !pickerEl.value.contains(target)) {
+    showStateMenu.value = false
+  }
+}
 
 function measureStickyOffsets() {
   const root = workspaceEl.value
@@ -984,6 +993,7 @@ onMounted(async () => {
   if (road) stickyRo.observe(road)
   if (masterNavEl.value) stickyRo.observe(masterNavEl.value)
   window.addEventListener('resize', measureStickyOffsets)
+  document.addEventListener('pointerdown', onDocPointerDown)
   void loadLevelMonths()
   await refresh()
   const state = params.get('state')
@@ -1009,6 +1019,7 @@ onUnmounted(() => {
   stickyRo?.disconnect()
   stickyRo = null
   window.removeEventListener('resize', measureStickyOffsets)
+  document.removeEventListener('pointerdown', onDocPointerDown)
 })
 useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'description', content: 'National and state counts from this FMCSA snapshot: filings, inspections, crashes, and gaps versus the pool.' }] })
 </script>
@@ -1036,7 +1047,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
           <h1>Carrier &amp; Inspection Intelligence</h1>
         </div>
         <div class="insights-controls">
-          <div class="insights-picker" @keydown.esc="showStateMenu = false">
+          <div ref="pickerEl" class="insights-picker" @keydown.esc="showStateMenu = false">
             <button class="insights-control" :aria-expanded="showStateMenu" aria-controls="insight-scopes" @click="showStateMenu = !showStateMenu">
               {{ selectedState === 'ALL' ? 'All jurisdictions (National)' : `Jurisdiction: ${selectedState}` }}<ChevronDown :size="14" />
             </button>
