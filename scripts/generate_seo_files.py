@@ -23,7 +23,7 @@ PAGES = [
 ]
 
 # Prerendered HTML that the page itself marks noindex. Keep it off the sitemap.
-SITEMAP_SKIP = {"/teststats/"}
+SITEMAP_SKIP = {"/404.html/", "/teststats/"}
 
 NUXT_CONFIG = Path(__file__).resolve().parent.parent / "web" / "nuxt.config.ts"
 
