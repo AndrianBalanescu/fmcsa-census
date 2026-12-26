@@ -3047,6 +3047,9 @@ export interface SortSpec {
 function filePointSql(oos: string, insp: string, rate: string, pooled: string): string {
   return `CASE
     WHEN ${insp} IS NULL OR ${insp} < 1 OR ${pooled} IS NULL THEN NULL
+    -- Below the floor the gap is filled toward the pool, so a numerator must
+    -- exist. coalesce(oos, 0) would invent a perfect record from missing inputs.
+    WHEN ${insp} < ${FILE_POINTS_FLOOR} AND ${oos} IS NULL AND ${rate} IS NULL THEN NULL
     WHEN ${insp} < ${FILE_POINTS_FLOOR} THEN round(${pooled} - (100.0 * (coalesce(${oos}, 0) + (${FILE_POINTS_FLOOR}.0 - ${insp}) * (${pooled} / 100.0)) / ${FILE_POINTS_FLOOR}.0), 1)
     ELSE round(${pooled} - ${rate}, 1)
   END`

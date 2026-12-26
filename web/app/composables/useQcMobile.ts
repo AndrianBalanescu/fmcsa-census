@@ -85,10 +85,12 @@ export function useQcMobile() {
   function forgetQcKey() {
     qcKey.value = null
     qcPersistent.value = false
-    try {
-      sessionStorage.removeItem(STORE_SESSION)
-      localStorage.removeItem(STORE_PERSIST)
-    } catch { /* ignore */ }
+    // Remove each store on its own. One blocked store must not skip the other,
+    // and the caller needs to know whether the credential is really gone.
+    let failed = false
+    try { sessionStorage.removeItem(STORE_SESSION) } catch { failed = true }
+    try { localStorage.removeItem(STORE_PERSIST) } catch { failed = true }
+    return !failed
   }
 
   return { qcKey, qcPersistent, hasKey, saveQcKey, forgetQcKey, verifiedCarriers, recordVerification, getVerification }
@@ -255,4 +257,3 @@ export function diffAgainstOfficial(ours: CarrierSearchResult, official: any): Q
     officialAllowedToOperate: officialAllowed != null ? String(officialAllowed).trim().toUpperCase() : null,
   }
 }
-

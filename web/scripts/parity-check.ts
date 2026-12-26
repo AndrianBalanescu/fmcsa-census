@@ -8,6 +8,7 @@ const vectors: Array<[number | null, number | null, number | null, number | null
   [5, 1, 20, 20],
   [7, 2, 28.5714, 20],
   [5, 1, null, 20],
+  [2, null, null, 50],
   [0, 0, 0, 10],
   [null, 0, 0, 10],
   [6, 1, 10.16, 10.1],

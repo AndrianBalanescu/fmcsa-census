@@ -57,6 +57,10 @@ const shippers = ref<CarrierShipperRecord[]>([])
 const models = ref<FleetModelBreakdown[]>([])
 const generatedAt = ref('')
 const loading = ref(true)
+// Distinguish a real "no record" from a failed read. A rejected request is not
+// evidence that the USDOT is absent, and the optional panels must not hide a
+// carrier that the core lookup did find.
+const loadError = ref('')
 
 const verifyHref = computed(() => siteUrl(`/?dot=${validDot.value ?? ''}`))
 
@@ -65,28 +69,42 @@ async function loadEmbed() {
   carrier.value = null
   shippers.value = []
   models.value = []
+  loadError.value = ''
   const targetDot = validDot.value
   if (targetDot == null) {
     loading.value = false
     return
   }
   try {
-    const [rows, ship, mod, meta] = await Promise.all([
+    // The core lookup decides absence. Optional panels run beside it and keep
+    // their own failure inside their own block.
+    const [rows, metaResult] = await Promise.all([
       batchLookupCarriers([targetDot]),
-      getCarrierShippers(targetDot, 6),
-      fetchTopTractorModels(targetDot, 3),
       readDatasetMeta().catch(() => null)
     ])
     carrier.value = rows[0] ?? null
-    shippers.value = ship
-    models.value = mod
-    generatedAt.value = String(meta?.generated_at ?? meta?.generatedAt ?? 'dataset snapshot')
+    // readDatasetMeta resolves an ArtifactResult, not the payload itself; the
+    // snapshot date lives under `.data` on a successful read.
+    const meta = metaResult && (metaResult.status === 'ok' || metaResult.status === 'empty') ? metaResult.data : null
+    generatedAt.value = String(meta?.generated_at ?? '')
+    if (carrier.value) {
+      const [ship, mod] = await Promise.all([
+        getCarrierShippers(targetDot, 6).catch(() => [] as CarrierShipperRecord[]),
+        fetchTopTractorModels(targetDot, 3).catch(() => [] as FleetModelBreakdown[])
+      ])
+      shippers.value = ship
+      models.value = mod
+    }
   } catch (err) {
     console.warn('embed load failed:', err)
+    loadError.value = err instanceof Error ? err.message : String(err)
   } finally {
     loading.value = false
   }
 }
+
+/** The stored national averages are a fixed historical constant, not today's figure. */
+const benchmarkVintage = computed(() => carrier.value?.nat_avg_year ? String(carrier.value.nat_avg_year) : '')
 
 onMounted(() => {
   void loadEmbed()
@@ -111,7 +129,9 @@ const subTone = computed(() => (dark.value ? 'text-slate-300' : 'text-slate-600'
 
       <!-- missing -->
       <div v-else-if="!carrier" class="text-[11px] py-6 text-center" :class="subTone">
-        {{ validDot ? `No federal census record for USDOT ${validDot} in the published dataset.` : 'Provide a valid USDOT number in the embed URL (for example, /embed/53467).' }}
+        <template v-if="!validDot">Provide a valid USDOT number in the embed URL (for example, /embed/53467).</template>
+        <template v-else-if="loadError">Could not read the published dataset for USDOT {{ validDot }} ({{ loadError }}). This is a read error, not a finding that the carrier is absent. <a :href="verifyHref" target="_blank" rel="noopener noreferrer" class="text-emerald-600 hover:underline font-semibold">Try the full record ↗</a></template>
+        <template v-else>No federal census record for USDOT {{ validDot }} in the published dataset.</template>
       </div>
 
       <template v-else>
@@ -174,7 +194,7 @@ const subTone = computed(() => (dark.value ? 'text-slate-300' : 'text-slate-600'
         <!-- pulse + fleet + shippers -->
         <div class="mt-1.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 min-w-0">
           <div class="p-1.5 rounded-lg border min-w-0 overflow-hidden" :class="softBg">
-            <span class="text-[8.5px] uppercase tracking-wider font-semibold" :class="dark ? 'text-slate-300' : 'text-slate-600'">Safety pulse · 24M <span class="font-mono normal-case">vs nat.avg</span></span>
+            <span class="text-[8.5px] uppercase tracking-wider font-semibold" :class="dark ? 'text-slate-300' : 'text-slate-600'">Safety pulse · 24M <span class="font-mono normal-case">vs nat.avg<template v-if="benchmarkVintage"> {{ benchmarkVintage }}</template></span></span>
             <div class="mt-0.5 space-y-0.5 min-w-0">
               <MeterBar label="Drv OOS" :value="carrier.driver_insp > 0 ? carrier.driver_oos_rate ?? null : null" :benchmark="carrier.nat_driver_oos_avg ?? null" :caption="oosCountText(carrier.driver_oos, carrier.driver_insp, carrier.driver_oos_rate)" />
               <MeterBar label="Veh OOS" :value="carrier.vehicle_insp > 0 ? carrier.vehicle_oos_rate ?? null : null" :benchmark="carrier.nat_vehicle_oos_avg ?? null" :caption="oosCountText(carrier.vehicle_oos, carrier.vehicle_insp, carrier.vehicle_oos_rate)" />
@@ -211,7 +231,8 @@ const subTone = computed(() => (dark.value ? 'text-slate-300' : 'text-slate-600'
         <!-- honesty footer -->
         <div class="mt-2 pt-1.5 border-t flex items-center gap-x-2 gap-y-0.5 flex-wrap min-w-0 text-[8.5px]" :class="dark ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600'">
           <span class="inline-flex items-center gap-1"><ShieldCheck class="w-3 h-3 text-emerald-500" /> Facts from public FMCSA datasets on this snapshot.</span>
-          <span>Dataset as of <span class="font-mono">{{ generatedAt }}</span>.</span>
+          <span>Dataset as of <span class="font-mono">{{ generatedAt || 'date unavailable' }}</span>.</span>
+          <span v-if="benchmarkVintage">National averages are the {{ benchmarkVintage }} constant.</span>
           <a :href="verifyHref" target="_blank" rel="noopener noreferrer" class="text-emerald-600 hover:underline font-semibold">Verify this record ↗</a>
           <span>· OhMyCarrier · AGPL-3.0</span>
         </div>

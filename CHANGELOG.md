@@ -7,6 +7,14 @@
 
 ## 2026-12-26
 
+- There is now a Privacy and browser-storage page and a Report & corrections page, both linked in the footer. The privacy page lists what this browser keeps and what a page address can send to the host; the report page separates a site error, a dispute about federal data (DataQs), and a private concern. The mail address is listed, but actual inbound delivery still has to be checked by the operator. Nothing on screen changes for a normal search.
+- The FAQ now says precisely what leaves the browser: the search runs here, but opening or reloading a link that carries a search sends that address to the host and CDN. A dataset file request does not include the terms.
+- A CSV or copied JSON result now carries its snapshot: dataset generation, snapshot time, export time and a source label. Unknown values stay blank instead of becoming 0 or “None”, a leading formula character is neutralized, and the file name uses the snapshot date. The row ceiling is unchanged.
+- Clearing search history and forgetting the QCMobile key now report whether the removal actually happened, and “Keep the key…” starts unchecked so a credential is not persisted by default. A blocked storage write is described instead of being reported as success.
+- The embedded carrier card no longer shows “No federal census record” when a request failed: it shows a read error with a link to the full record. Its footer now prints the real snapshot date and labels the stored national averages with their 2009-2010 vintage.
+- The harvest forces a full source download after seven consecutive change-date deltas, so an inspection or crash that FMCSA withdraws is eventually removed instead of persisting forever. The source stamp keeps its delta count without breaking the unchanged-source check.
+- The Inspection Observatory tooltip no longer cites “federal privacy law”; it describes what that file actually contains.
+
 - A shared link with a very large last-inspection or last-crash day count no longer breaks the search with a date-range error. The count is capped at 100 years and the filter still runs.
 - The harvest now refuses to build when an out-of-service row carries a rescind date it cannot read, instead of silently dropping an order that is neither in effect nor rescinded. The current snapshot has none.
 - Violation and roadside dates with an impossible calendar day (00, beyond 31, 30-FEB, or 29-FEB outside a leap year) now stay blank instead of being published as a made-up YYYYMMDD integer.

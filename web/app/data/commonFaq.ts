@@ -46,9 +46,9 @@ export const commonFaq: CommonAnswer[] = [
     id: 'search-in-browser',
     group: 'site',
     question: 'Does search send my query to a server?',
-    answer: 'Search runs in this browser over the published files. A search reads those files as needed. It does not download the whole publication first. There is no account on the query path. Settings can store six files in this browser for later searches on the same browser.',
-    href: '/settings',
-    hrefLabel: 'Browser files'
+    answer: 'The search itself runs in this browser: the database engine reads the published files here and no query text is sent to run it. There is no account. What can leave the browser is the address of the page: opening or reloading a link that carries a search (?q=…, ?dot=…, a shared list) sends that address to the host and CDN as part of the page request. A dataset file request does not include your search term. Settings can store six files in this browser for later searches on the same browser.',
+    href: '/privacy',
+    hrefLabel: 'Privacy and browser storage'
   },
   {
     id: 'inactive-lookup',

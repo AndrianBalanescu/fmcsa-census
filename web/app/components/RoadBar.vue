@@ -33,6 +33,8 @@ withDefaults(defineProps<{
         <NuxtLink to="/settings">Settings</NuxtLink>
         <span class="tdot-road-gap" aria-hidden="true" />
         <NuxtLink to="/faq">FAQ</NuxtLink>
+        <NuxtLink to="/privacy">Privacy</NuxtLink>
+        <NuxtLink to="/report">Report</NuxtLink>
         <NuxtLink to="/license">License</NuxtLink>
         <a
           href="https://github.com/AndrianBalanescu/fmcsa-census"

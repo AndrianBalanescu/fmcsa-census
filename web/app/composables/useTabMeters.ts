@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, readonly, ref } from 'vue'
 
 interface HeapMemory {
   usedJSHeapSize: number
@@ -8,6 +8,10 @@ interface HeapMemory {
 
 const netBytes = ref(0)
 const netResponses = ref(0)
+const searchCount = ref(0)
+const searchTotalMs = ref(0)
+const searchLastMs = ref<number | null>(null)
+const searchAverageMs = computed(() => searchCount.value ? searchTotalMs.value / searchCount.value : null)
 const seen = new Set<string>()
 let netStarted = false
 
@@ -40,7 +44,24 @@ export function startTabMeters() {
 }
 
 export function useTabMeters() {
-  return { netBytes, netResponses }
+  return {
+    netBytes, netResponses,
+    searchCount: readonly(searchCount), searchTotalMs: readonly(searchTotalMs),
+    searchLastMs: readonly(searchLastMs), searchAverageMs
+  }
+}
+
+/** Successful, current main-search completions only; one scoped retry is one search. */
+export function recordSearchDuration(elapsedMs: number) {
+  if (!import.meta.client || !Number.isFinite(elapsedMs) || elapsedMs < 0) return
+  searchCount.value += 1
+  searchTotalMs.value += elapsedMs
+  searchLastMs.value = elapsedMs
+}
+
+export function formatSearchDuration(ms: number | null): string {
+  if (ms === null) return '—'
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`
 }
 
 export function formatBytes(bytes: number): string {

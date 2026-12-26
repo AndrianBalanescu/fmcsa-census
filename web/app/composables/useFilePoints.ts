@@ -27,6 +27,9 @@ export function filePoints(
   if (pooledRate == null || !Number.isFinite(pooledRate)) return null
   const n = inspections ?? 0
   if (n < 1) return null
+  // Below the floor the gap is filled in toward the pool, so a numerator must
+  // exist. `Number(null)` is 0, which would invent a perfect record; refuse instead.
+  if (n < FILE_POINTS_FLOOR && oosCount == null && rate == null) return null
   const oos = oosCount == null ? (Number(rate) / 100) * n : Number(oosCount)
   if (!Number.isFinite(oos)) return null
   if (n >= FILE_POINTS_FLOOR && (rate == null || !Number.isFinite(Number(rate)))) return null

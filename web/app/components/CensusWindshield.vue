@@ -20,6 +20,7 @@ defineProps<{
       <span v-if="censusRows">{{ censusRows.toLocaleString() }} census rows</span>
       <span v-if="inspectionRows">{{ inspectionRows.toLocaleString() }} inspection rows</span>
     </p>
+    <SearchMeters />
   </div>
 </template>
 

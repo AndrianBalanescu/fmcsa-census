@@ -24,6 +24,9 @@ VECTORS = [
     (5, 1, 20, 20),
     (7, 2, 28.5714, 20),
     (5, 1, None, 20),
+    # Below the floor with no numerator and no rate: the gap must be NULL, not
+    # a clean record invented by coalesce(oos, 0). All three implementations agree.
+    (2, None, None, 50),
     (0, 0, 0, 10),
     (None, 0, 0, 10),
     (6, 1, 10.16, 10.1),

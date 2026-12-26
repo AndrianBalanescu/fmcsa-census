@@ -1246,7 +1246,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
               <EntityChip :kind="'state'" :value="selectedState === 'ALL' ? 'ALL US' : selectedState" :interactive="selectedState !== 'ALL'" compact @select-state="selectState('ALL')" />
               <InfoTooltip
                 title="Official MCMIS Inspection Dataset"
-                text="36 months of real inspection records from weigh stations and highway patrol stops nationwide. Personal driver names and truck VINs are excluded by federal privacy law."
+                text="36 months of inspection records from weigh stations and highway patrol stops nationwide, as published in this snapshot. This file lists inspection-level facts only; it carries no driver-identity or VIN field. VIN and plate readings live in a separate roadside file."
                 :meta="`${number(inspObs.window.total_records)} total inspections in this snapshot`"
                 align="left"
                 position="bottom"

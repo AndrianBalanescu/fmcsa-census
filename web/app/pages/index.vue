@@ -33,7 +33,7 @@ import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult 
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { useDeskSettings } from '~/composables/useDeskSettings'
-import { downloadDatasetForOffline, formatDatasetBytes, getOfflineDownloadPlan } from '~/composables/useDatasetCache'
+import { recordSearchDuration } from '~/composables/useTabMeters'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
 import { CENSUS_COMPANY_FIELDS } from '~/composables/useCensusCompanyFields'
 import CarrierFilterBar from '~/components/CarrierFilterBar.vue'
@@ -467,19 +467,6 @@ function openFiling(carrier: CarrierSearchResult) {
   filingCarrier.value = carrier
 }
 const changeClose = ref<HTMLButtonElement | null>(null)
-const searchSlow = ref(false)
-const offlineNote = ref('')
-const offlineBusy = ref(false)
-let searchSlowTimer: ReturnType<typeof setTimeout> | undefined
-
-watch(loading, (busy) => {
-  clearTimeout(searchSlowTimer)
-  if (!busy) {
-    searchSlow.value = false
-    return
-  }
-  searchSlowTimer = setTimeout(() => { searchSlow.value = true }, 9000)
-})
 const changeFrame = ref({ left: 0, width: 0 })
 let changePaneObserver: ResizeObserver | undefined
 function placeChangePane() {
@@ -541,25 +528,6 @@ function applyTabFromUrl() {
 
 function openCarrierChanges(carrier: CarrierSearchResult) {
   changeCarrier.value = { dot: carrier.dot, name: carrier.name }
-}
-
-async function keepDatasetLocal() {
-  if (offlineBusy.value) return
-  offlineBusy.value = true
-  offlineNote.value = 'Checking which files this browser still needs…'
-  try {
-    const plan = await getOfflineDownloadPlan()
-    if (!plan.downloadBytes) {
-      offlineNote.value = 'This browser already has the current dataset. The next search reads it here.'
-      return
-    }
-    offlineNote.value = `Downloading ${formatDatasetBytes(plan.downloadBytes)} so later searches stay on this machine.`
-    await downloadDatasetForOffline((progress) => { offlineNote.value = progress.message })
-  } catch (err) {
-    offlineNote.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    offlineBusy.value = false
-  }
 }
 
 const activeViewId = ref<string | null>(null)
@@ -783,7 +751,6 @@ onUnmounted(() => {
   listObserver?.disconnect()
   workspaceListeners?.abort()
   clearTimeout(freshnessTimer)
-  clearTimeout(searchSlowTimer)
   currentSearchSeq++
 })
 
@@ -1018,7 +985,7 @@ const searchStatusTitle = computed(() => {
   const meta = datasetMeta.value
   if (meta?.dataset_version) bits.push(`Dataset version ${meta.dataset_version}.`)
   if (meta?.generated_at) bits.push(`Generated ${meta.generated_at} UTC.`)
-  if (searchTimeMs.value !== null) bits.push('The time is the in-browser query.')
+  if (searchTimeMs.value !== null) bits.push('Elapsed time in this tab includes initialization, queueing and any scoped retry, but not rendering.')
   return bits.join(' ')
 })
 
@@ -1200,7 +1167,9 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
     if (thisSeq === currentSearchSeq) {
       totalMatchCount.value = outcome.total
       results.value = outcome.rows
-      searchTimeMs.value = Math.round(performance.now() - startTime)
+      const elapsedMs = performance.now() - startTime
+      searchTimeMs.value = Math.round(elapsedMs)
+      recordSearchDuration(elapsedMs)
       hasMoreResults.value = outcome.rows.length === PAGE_SIZE
     }
   } catch (err: any) {
@@ -1311,6 +1280,17 @@ async function exportAllMatchesToCsv() {
 }
 
 // Export Table as CSV
+/**
+ * One spreadsheet cell. Wrapped in quotes, embedded quotes doubled, and a
+ * leading =, +, -, @, tab or CR prefixed with an apostrophe. Quoting alone does
+ * not stop a spreadsheet from evaluating a fetched value as a formula.
+ */
+function csvCell(value: string | number): string {
+  const text = String(value ?? '')
+  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+  return `"${guarded.replace(/"/g, '""')}"`
+}
+
 function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
   if (dataset.length === 0) return
   const headers = [
@@ -1354,14 +1334,22 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     // federal value in the published dataset.
     'Driver OOS %', 'Vehicle OOS %', 'Hazmat OOS %',
     'Crashes (24M)', 'Fatal Crashes', 'Injury Crashes', 'Towaway Crashes', 'Crashes Older Than 24M',
-    'Last Inspection Date', 'Last Crash Date'
+    'Last Inspection Date', 'Last Crash Date',
+    // Receipt travels with the file: a detached CSV must say which snapshot and
+    // when it was taken, or its numbers cannot be reproduced.
+    'Dataset Generation', 'Snapshot Generated (UTC)', 'Exported (UTC)', 'Source'
   ]
+
+  const generation = datasetMeta.value?.dataset_version || ''
+  const snapshotAt = datasetMeta.value?.generated_at || ''
+  const exportedAt = new Date().toISOString()
+  const receipt = [csvCell(generation), csvCell(snapshotAt), csvCell(exportedAt), csvCell('public FMCSA snapshot via OhMyCarrier')]
 
   const rows = dataset.map(c => [
     c.dot,
     c.mc || '',
-    `"${(c.name || '').replace(/"/g, '""')}"`,
-    `"${(c.dba || '').replace(/"/g, '""')}"`,
+    csvCell(c.name || ''),
+    csvCell(c.dba || ''),
     c.status || '',
     (() => {
       const v = getVerification(c.dot)
@@ -1370,33 +1358,33 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
       return ''
     })(),
     flagRaw(c.mcs150_outdated),
-    `"${(c.op_type || '').replace(/"/g, '""')}"`,
+    csvCell(c.op_type || ''),
     c.oos_date || '',
-    `"${(c.oos_reason || '').replace(/"/g, '""')}"`,
+    csvCell(c.oos_reason || ''),
     c.oos_rescinded_date || '',
     c.auth_revocations ?? 0,
-    `"${(c.street || '').replace(/"/g, '""')}"`,
-    `"${(c.city || '').replace(/"/g, '""')}"`,
+    csvCell(c.street || ''),
+    csvCell(c.city || ''),
     c.st || '',
     c.zip || '',
-    `"${(c.country || '').replace(/"/g, '""')}"`,
-    `"${(c.mail_street || '').replace(/"/g, '""')}"`,
-    `"${(c.mail_city || '').replace(/"/g, '""')}"`,
+    csvCell(c.country || ''),
+    csvCell(c.mail_street || ''),
+    csvCell(c.mail_city || ''),
     c.mail_st || '',
     c.mail_zip || '',
-    `"${(c.mail_country || '').replace(/"/g, '""')}"`,
+    csvCell(c.mail_country || ''),
     c.phone || '',
     c.fax || '',
     c.cell_phone || '',
-    `"${(c.email || '').replace(/"/g, '""')}"`,
+    csvCell(c.email || ''),
     c.phone_carrier_count ?? '',
     c.phone_inactive_count ?? '',
     c.email_carrier_count ?? '',
     c.email_inactive_count ?? '',
     c.address_carrier_count ?? '',
     c.address_inactive_count ?? '',
-    `"${(c.officer_1 || '').replace(/"/g, '""')}"`,
-    `"${(c.officer_2 || '').replace(/"/g, '""')}"`,
+    csvCell(c.officer_1 || ''),
+    csvCell(c.officer_2 || ''),
     c.power_units || 0,
     c.truck_units || 0,
     c.bus_units ?? '',
@@ -1405,14 +1393,14 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     c.drivers || 0,
     c.total_cdl || 0,
     c.intrastate_drivers ?? '',
-    `"${(c.carship || '').replace(/"/g, '""')}"`,
-    `"${(c.business_org_desc || '').replace(/"/g, '""')}"`,
+    csvCell(c.carship || ''),
+    csvCell(c.business_org_desc || ''),
     c.mcs150_date || '',
     c.add_date || '',
     c.safety_rating || '',
     c.safety_rating_date || '',
     c.review_date || '',
-    `"${(c.review_type || '').replace(/"/g, '""')}"`,
+    csvCell(c.review_type || ''),
     // Raw federal values. A truthiness test here wrote 'Y' for the 2,093,355
     // carriers whose HM_IND is 'N' (the string 'N' is truthy in JS), and turned
     // the 1,100,776 absent CRGO_GENFREIGHT values into a negative 'N'. See
@@ -1424,7 +1412,7 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
       const value = c[field.key]
       if (field.kind !== 'text') return value == null ? '' : value
       if (field.key.startsWith('crgo_') && field.key !== 'crgo_cargoothr_desc') return flagRaw(value == null ? null : String(value))
-      return `"${String(value ?? '').replace(/"/g, '""')}"`
+      return csvCell(value == null ? '' : String(value))
     }),
     c.common_auth || '',
     c.contract_auth || '',
@@ -1435,7 +1423,8 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     flagRaw(c.private_auth_chk),
     flagRaw(c.enterprise_chk),
     flagRaw(c.bipd_on_file),
-    c.bipd_required_amount ? `$${c.bipd_required_amount}k` : 'None',
+    // A blank required amount is "not on this filing", not a $0 requirement.
+    c.bipd_required_amount == null ? '' : `$${c.bipd_required_amount}k`,
     c.insurance_filings ?? '',
     flagRaw(c.bond_on_file),
     c.bond_required || '',
@@ -1466,7 +1455,8 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
     c.crash_tow || 0,
     c.crash_older ?? '',
     c.last_insp_date || '',
-    c.last_crash_date || ''
+    c.last_crash_date || '',
+    ...receipt
   ])
 
   const csvContent = [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
@@ -1474,7 +1464,8 @@ function exportTableToCsv(dataset: CarrierSearchResult[], filename: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.setAttribute('href', url)
-  link.setAttribute('download', `${filename}-${new Date().toISOString().slice(0, 10)}.csv`)
+  const stamp = (snapshotAt ? snapshotAt.slice(0, 10) : exportedAt.slice(0, 10))
+  link.setAttribute('download', `${filename}-${stamp}.csv`)
   link.click()
   URL.revokeObjectURL(url)
 }
@@ -1647,7 +1638,15 @@ function showTab(tab: 'results' | 'favorites') {
 async function copyResultsJson() {
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard access requires a secure browser context.')
-    await navigator.clipboard.writeText(JSON.stringify(results.value.length === 1 ? results.value[0] : results.value, null, 2))
+    // Carry the receipt with the rows: a pasted copy must name its snapshot.
+    const payload = {
+      dataset_generation: datasetMeta.value?.dataset_version || null,
+      snapshot_generated_at: datasetMeta.value?.generated_at || null,
+      exported_at: new Date().toISOString(),
+      source: 'public FMCSA snapshot via OhMyCarrier',
+      rows: results.value.length === 1 ? results.value[0] : results.value
+    }
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2))
   } catch (error) {
     errorMessage.value = `Could not copy results: ${error instanceof Error ? error.message : String(error)}`
   }
@@ -2431,7 +2430,6 @@ async function loadMoreCarriers() {
           </div>
         </form>
 
-        <p v-if="offlineNote" class="search-offline" role="status">{{ offlineNote }}</p>
 
         <CarrierFilterBar
           :predicates="predicates"
@@ -2684,11 +2682,6 @@ async function loadMoreCarriers() {
             :census-rows="datasetMeta?.row_counts?.carriers_details"
             :inspection-rows="datasetMeta?.row_counts?.inspections_history"
           />
-          <div v-if="searchSlow && activeTab === 'results'" class="search-slow">
-            <p>Still reading the census in this tab. The same six files, and what this browser already stored, stay on Settings.</p>
-            <button type="button" :disabled="offlineBusy" @click="keepDatasetLocal">{{ offlineBusy ? 'Downloading…' : 'Download for faster searches' }}</button>
-            <NuxtLink to="/settings#browser-files">Files on this browser</NuxtLink>
-          </div>
         </div>
 
         <div v-else-if="displayedCarriers.length === 0" :class="activeTab === 'favorites' || searched ? 'p-12 text-center text-slate-500' : 'empty-desk-wrap'">
@@ -2881,17 +2874,7 @@ async function loadMoreCarriers() {
 .stats-key :deep(.omc-counts .omc-n-dinsp) { color: var(--omc-num-drivers); }
 .stats-key :deep(.omc-counts .omc-n-cdl) { color: var(--omc-num-cdl); }
 .stats-key :deep(.omc-counts .omc-n-crash) { color: var(--omc-num-crash); }
-.search-offline, .search-slow {
-  margin: 8px auto 0;
-  max-width: 460px;
-  text-align: center;
-  color: var(--omc-muted);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.search-slow p { margin: 0; }
-.search-slow a { display: inline-block; margin-top: 8px; margin-left: 8px; color: var(--omc-accent); font-size: 12px; font-weight: 700; }
-.search-slow button, .change-sheet-bar button {
+.change-sheet-bar button {
   margin-top: 8px;
   border: 1px solid var(--omc-accent);
   background: var(--omc-accent);
@@ -2902,7 +2885,6 @@ async function loadMoreCarriers() {
   font-weight: 700;
   cursor: pointer;
 }
-.search-slow button:disabled { opacity: 0.6; cursor: wait; }
 .change-modal {
   position: fixed;
   z-index: 61;

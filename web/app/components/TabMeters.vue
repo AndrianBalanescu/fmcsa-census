@@ -99,6 +99,7 @@ onUnmounted(() => {
     <span :title="heapTitle">Heap <b>{{ heapLabel }}</b></span>
     <span :title="threadTitle">CPU <b>{{ threadLabel }}</b></span>
     <span :title="netTitle">Net <b>{{ netLabel }}</b></span>
+    <SearchMeters footer class="search-summary" />
   </div>
 </template>
 
@@ -133,4 +134,5 @@ onUnmounted(() => {
   letter-spacing: 0;
   text-transform: none;
 }
+.search-summary { flex-basis: 100%; }
 </style>

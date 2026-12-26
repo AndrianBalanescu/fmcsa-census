@@ -104,6 +104,7 @@ def _file_points(oos: str, insp: str, rate: str, pooled: str) -> str:
     floor = FILE_POINTS_FLOOR
     return f"""CASE
         WHEN {insp} IS NULL OR {insp} < 1 OR {pooled} IS NULL THEN NULL
+        WHEN {insp} < {floor} AND {oos} IS NULL AND {rate} IS NULL THEN NULL
         WHEN {insp} < {floor} THEN round({pooled} - (100.0 * (coalesce({oos}, 0) + ({floor}.0 - {insp}) * ({pooled} / 100.0)) / {floor}.0), 1)
         ELSE round({pooled} - {rate}, 1)
     END"""

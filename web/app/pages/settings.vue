@@ -33,7 +33,8 @@ const {
 
 const { hasKey, qcPersistent, saveQcKey, forgetQcKey } = useQcMobile()
 const keyDraft = ref('')
-const rememberKey = ref(true)
+// Persisting a credential survives the tab, so it is an explicit choice.
+const rememberKey = ref(false)
 const keyError = ref<string | null>(null)
 const importError = ref<string | null>(null)
 const historyNote = ref<string | null>(null)
@@ -51,14 +52,26 @@ function saveKey() {
 }
 
 function forgetKey() {
-  forgetQcKey()
+  const stored = forgetQcKey()
   keyDraft.value = ''
-  keyError.value = null
+  keyError.value = stored
+    ? null
+    : 'The key is cleared from this tab, but this browser blocked removal of the stored copy. Clear site data for this site in your browser settings.'
 }
 
 function clearSearchHistory() {
-  try { localStorage.removeItem('omc_history') } catch { /* storage blocked */ }
-  historyNote.value = 'Search history on this browser was cleared.'
+  historyNote.value = ''
+  try {
+    localStorage.removeItem('omc_history')
+  } catch {
+    historyNote.value = 'This browser blocked access to stored data, so search history could not be cleared here.'
+    return
+  }
+  if (localStorage.getItem('omc_history') !== null) {
+    historyNote.value = 'Search history is still present after the clear attempt. Clear site data for this site in your browser settings.'
+    return
+  }
+  historyNote.value = 'Saved search terms were cleared. Cached pages and any downloaded files are separate; clear site data or your browser downloads to remove those.'
 }
 
 async function onFile(event: Event) {

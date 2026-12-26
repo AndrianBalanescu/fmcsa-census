@@ -515,6 +515,10 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
 # the roadside file, and the monthly SMS violation extract do not use this
 # path. A row that leaves the federal extract is not in the delta; the next
 # full download is what removes it.
+# A change_date delta cannot see a row the federal extract stopped publishing,
+# so a run of deltas would keep a withdrawn inspection or crash forever. Force
+# a full download after this many consecutive deltas to reconcile deletions.
+MAX_DELTA_MERGES = 7
 _CHANGE_DATE_SOURCES = {
     "inspections": ("INSPECTION_ID", "CHANGE_DATE", "change_date"),
     "crashes": ("CRASH_ID", "CHANGE_DATE", "change_date"),
@@ -670,13 +674,22 @@ def _merge_inspection_violation_delta(base_path, delta_path):
     os.replace(temporary, base_path)
 
 
-def _refresh_change_date(name, dataset_id, target, spec):
+def _refresh_change_date(name, dataset_id, target, spec, version):
     """True when the file on disk was brought forward by CHANGE_DATE.
 
     False means the caller downloads the whole CSV, which is also the path
-    that removes rows the federal extract no longer publishes.
+    that removes rows the federal extract no longer publishes. A full download
+    runs after MAX_DELTA_MERGES consecutive deltas for the same reason.
     """
     id_column, csv_column, soda_field = spec
+    previous = _source_stamp(target) or {}
+    try:
+        merges = int(previous.get("delta_merges") or 0)
+    except (TypeError, ValueError):
+        merges = 0
+    if merges >= MAX_DELTA_MERGES:
+        print(f"  [source] {name}: {merges} deltas since the last full download; downloading the whole file to drop withdrawn rows")
+        return False
     watermark = _max_change_date(target, csv_column)
     if not watermark:
         print(f"  [source] {name} has no {csv_column}; downloading the whole file")
@@ -690,6 +703,7 @@ def _refresh_change_date(name, dataset_id, target, spec):
             delta_rows = _count_csv_file(handle)[0]
         if delta_rows == 0:
             os.remove(delta_path)
+            _write_source_stamp(target, name, version, delta_merges=merges + 1)
             print(f"  [source] {name}: no rows at or after {watermark}")
             return True
         if name == "inspection_violations":
@@ -697,6 +711,7 @@ def _refresh_change_date(name, dataset_id, target, spec):
         else:
             _merge_change_delta(target, delta_path, id_column)
         os.remove(delta_path)
+        _write_source_stamp(target, name, version, delta_merges=merges + 1)
         print(f"  [source] {name}: merged {delta_rows:,} rows touched since {watermark}")
         return True
     except Exception as error:
@@ -791,8 +806,8 @@ def refresh_sources(force=False):
             continue
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         spec = None if force else _CHANGE_DATE_SOURCES.get(name)
-        if spec and os.path.exists(target) and _refresh_change_date(name, dataset_id, target, spec):
-            _write_source_stamp(target, name, current[name])
+        # _refresh_change_date writes its own stamp, including the delta count.
+        if spec and os.path.exists(target) and _refresh_change_date(name, dataset_id, target, spec, current[name]):
             continue
         print(f"  [source] Downloading {name} ({current[name]}) ...")
         _download_soda(name, dataset_id, target)
@@ -818,7 +833,8 @@ def _source_is_current(target_path, name, version):
     epoch is at least that version: a download that finished before a later
     failure is still the current body, so the next run must not fetch it again.
     """
-    if _source_stamp(target_path) == {"dataset": name, "version": version}:
+    stamp = _source_stamp(target_path)
+    if stamp and stamp.get("dataset") == name and stamp.get("version") == version:
         return True
     try:
         return os.path.getmtime(target_path) >= float(version)
@@ -826,10 +842,10 @@ def _source_is_current(target_path, name, version):
         return False
 
 
-def _write_source_stamp(target_path, name, version):
+def _write_source_stamp(target_path, name, version, delta_merges=0):
     temporary = target_path + ".source.tmp"
     with open(temporary, "w", encoding="utf-8") as f:
-        json.dump({"dataset": name, "version": version}, f)
+        json.dump({"dataset": name, "version": version, "delta_merges": delta_merges}, f)
         f.flush()
         os.fsync(f.fileno())
     os.replace(temporary, target_path + ".source")

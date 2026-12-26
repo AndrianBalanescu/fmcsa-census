@@ -33,6 +33,11 @@ On generation `20261222T180846Z-9c457c6b4842`, measured 2026-12-22 from that gen
 | VIN (17 characters) or plate | experimental | `/` | `vin_plate_index.parquet` |
 | Scoped field miss widens to All fields; filters stay | live | `/` | same query |
 | Search runs on Enter or the Search button, not as you type | live | `/` | typing edits the box only; a stray key does not replace results or the URL until submit |
+| Privacy & browser storage page | live | `/privacy`, footer | what stays in this browser, what the page address discloses, how to clear it; no advertising tracking claim taken beyond the source inventory |
+| Report & corrections route | live | `/report`, footer | splits app errors, federal-source disputes (DataQs), and private concerns; names `hi@ohmycarrier.com`; delivery is an operational check, not proved by the link |
+| Export snapshot receipt | live | `/` CSV, copied JSON | dataset generation, snapshot time, export time, source label; NULL stays blank; cell-formula guard |
+| Shared tab-lifetime search meters | live | main search `CensusWindshield` loading component and global footer below Heap/CPU/Net | completed main-search count, last duration, average, and summed elapsed time; both surfaces share the same in-memory meters. Reload resets them; route navigation preserves them. No storage or network telemetry. |
+| Delayed offline-download offer during main search | retired | removed from `/` | The nine-second offer is removed entirely; Settings downloads remain available. |
 | Inactive registration lookup for an exact DOT or MC | live | `/`, Settings toggle | `inactive_census.parquet` |
 | Paste two or more USDOTs in the search box, max 100 | live | `/` | `?dots=` |
 | Bulk paste of USDOT or MC numbers, max 100 | live | bulk modal | `batchLookupCarriers` |
