@@ -108,12 +108,13 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 
 | Feature | Status | Where | Artifact |
 |---|---|---|---|
-| `/stats` census and roadside coverage boards | live | `/stats` | `snapshot_stats.json` |
-| `/stats` Charts | live | `/stats?tab=charts` | compiled stats, fuel, safety |
-| `/stats` Highway / weigh stations | live | `/stats` | inspection analytics |
-| `/stats` tractors, trailers, VIN decoder, and undecoded VINs | live | `/stats` | `truck_analytics.json`, `vin_decode.parquet`, `vin_undecoded.json`, roadside. Make, model, year, engine, and trailer body come from NHTSA vPIC. Each board is paged (10/25/50/100 rows) with a count line, search over every shown field, and column sorting; on a phone each row becomes a compact card with the same search, a sort field and direction button, and the same page controls. |
-| `/stats` Top 100 boards | live | `/stats` | compiled insights, `snapshot_stats.json`. One board modal for every Top 100 list, with Full Search in Main. |
-| `/stats` filing-change feed, opens on 24 hours | live | `/stats?tab=changes` under Recent | `changes.parquet` |
+| `/stats` census and roadside coverage boards | live | `/stats` | `snapshot_stats.json`. Clamped to 350px of content by default; the "Show all counts" arrow expands both boards and "Collapse counts" clamps them again. |
+| `/stats` tabs as sidebar sub-items | live | sidebar under Analytics & Stats, and the mobile drawer | `AppShell.vue`. Charts, Weigh stations, Tractors, Leaderboards, and Recent link to `/stats?tab=`; the ?tab= value selects the same tab the in-page control selects, so a deep link to Tractors opens Tractors. The parent marks active only when no tab sub-item is. |
+| `/stats` Charts | live | `/stats?tab=charts`, menu sub-item | compiled stats, fuel, safety |
+| `/stats` Highway / weigh stations | live | `/stats?tab=observatory`, menu sub-item | inspection analytics |
+| `/stats` tractors, trailers, VIN decoder, and undecoded VINs | live | `/stats?tab=tractors`, menu sub-item | `truck_analytics.json`, `vin_decode.parquet`, `vin_undecoded.json`, roadside. Make, model, year, engine, and trailer body come from NHTSA vPIC. Each board is paged (10/25/50/100 rows) with a count line, search over every shown field, and column sorting; on a phone each row becomes a compact card with the same search, a sort field and direction button, and the same page controls. |
+| `/stats` Top 100 boards | live | `/stats?tab=leaderboards`, menu sub-item | compiled insights, `snapshot_stats.json`. One board modal for every Top 100 list, with Full Search in Main. |
+| `/stats` filing-change feed, opens on 24 hours | live | `/stats?tab=changes` under Recent, menu sub-item Recent | `changes.parquet` |
 | `/stats` company OOS orders and rescinds, 2 or 7 UTC days | live | `/stats?tab=oos` under Recent | `oos_recent.json` from `p2mt-9ige`. Inspection OOS rates stay on Charts. Generation `20261222T180846Z-9c457c6b4842` does not have this file. |
 | `/stats` company OOS rescind share and days to rescind | live | `/stats?tab=oos` under Recent | `oos_recent.json` `rescind_pace`. Horizons count only orders old enough to observe. |
 | `/violations` SMS code census | experimental | `/violations`, off the main menu; docket and Status still link | `violation_codes.json`, `violation_code_tops.json` |

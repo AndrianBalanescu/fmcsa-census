@@ -54,6 +54,7 @@ import {
   Building2,
   Calendar,
   ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Clock,
   Download,
@@ -563,6 +564,25 @@ const triggerBars = computed(() => {
   const max = Math.max(1, ...rows.map(r => r.value))
   return rows.map(r => ({ ...r, width: (r.value / max) * 100 }))
 })
+// The two coverage boards sit above every perspective tab, so they start
+// clamped to 350px of content. The arrow opens them fully; the clamp only
+// shows when the content is taller than 350px.
+const PULSE_ZONE_MAX_PX = 350
+const pulseOpen = ref(false)
+const pulseBodyEl = ref<HTMLElement | null>(null)
+const pulseContentHeight = ref(0)
+let pulseRo: ResizeObserver | null = null
+const pulseOverflow = computed(() => pulseContentHeight.value > PULSE_ZONE_MAX_PX)
+onMounted(() => {
+  const body = pulseBodyEl.value
+  if (!body) return
+  const measure = () => { pulseContentHeight.value = body.scrollHeight }
+  measure()
+  pulseRo = new ResizeObserver(measure)
+  pulseRo.observe(body)
+})
+onUnmounted(() => { pulseRo?.disconnect(); pulseRo = null })
+
 const stamp = computed(() => report.value?.generated_at ? new Date(report.value.generated_at).toLocaleString() : 'Not available')
 
 function monthlyTotals<T extends { month: string; state: string; total: number }>(rows: T[]): T[] {
@@ -916,6 +936,15 @@ function applyOpenedTab(tab: string | null | undefined) {
   }
   if (tab === 'recent') {
     primaryTab.value = 'recent'
+    return
+  }
+  if (tab === 'tractors' || tab === 'leaderboards' || tab === 'observatory') {
+    primaryTab.value = tab
+    if (tab === 'leaderboards') {
+      void loadStreakBoards()
+      void loadFilePointsBoard()
+      void loadGapBoards()
+    }
   }
 }
 function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderboards' | 'recent') {
@@ -929,9 +958,8 @@ function selectPerspective(tab: 'charts' | 'observatory' | 'tractors' | 'leaderb
   for (const [name, value] of Object.entries(route.query)) {
     if (typeof value === 'string' || Array.isArray(value)) query[name] = value
   }
-  if (tab === 'charts') query.tab = 'charts'
-  else if (tab === 'recent') query.tab = recentPane.value
-  else delete query.tab
+  if (tab === 'recent') query.tab = recentPane.value
+  else query.tab = tab
   void router.replace({ query })
 }
 function selectRecentPane(pane: 'changes' | 'oos') {
@@ -1060,28 +1088,44 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
           <button class="insights-control insights-refresh" aria-label="Reload compiled insights" :disabled="loading" @click="refresh(true)"><RefreshCw :size="15" :class="{ spinning: loading }" /></button>
         </div>
       </section>
-      <PulseBoard
-        title="This snapshot"
-        title-id="census-pulse-title"
-        :meta="censusMeta?.dataset_version ? `Census ${censusMeta.dataset_version} · ${censusMeta.generated_at}` : ''"
-        :loading="censusPulseLoading"
-        :error="censusPulseError"
-        loading-text="Reading census coverage…"
-        :rows="censusPulseRows"
-        :note="censusPulseNote"
-        kpi-group="Census"
-      />
-      <PulseBoard
-        title="Roadside fleet"
-        title-id="vehicle-pulse-title"
-        :meta="vehiclePulseMeta"
-        :loading="vehiclePulseLoading"
-        :error="vehiclePulseError"
-        loading-text="Reading roadside fleet…"
-        :rows="vehiclePulseRows"
-        :note="vehiclePulseNote"
-        kpi-group="Roadside file"
-      />
+      <section class="pulse-zone" :class="{ 'is-open': pulseOpen }">
+        <div id="pulse-zone-body" ref="pulseBodyEl" class="pulse-zone-body">
+          <PulseBoard
+            title="This snapshot"
+            title-id="census-pulse-title"
+            :meta="censusMeta?.dataset_version ? `Census ${censusMeta.dataset_version} · ${censusMeta.generated_at}` : ''"
+            :loading="censusPulseLoading"
+            :error="censusPulseError"
+            loading-text="Reading census coverage…"
+            :rows="censusPulseRows"
+            :note="censusPulseNote"
+            kpi-group="Census"
+          />
+          <PulseBoard
+            title="Roadside fleet"
+            title-id="vehicle-pulse-title"
+            :meta="vehiclePulseMeta"
+            :loading="vehiclePulseLoading"
+            :error="vehiclePulseError"
+            loading-text="Reading roadside fleet…"
+            :rows="vehiclePulseRows"
+            :note="vehiclePulseNote"
+            kpi-group="Roadside file"
+          />
+        </div>
+        <button
+          v-if="pulseOverflow"
+          type="button"
+          class="pulse-zone-toggle"
+          :aria-expanded="pulseOpen"
+          aria-controls="pulse-zone-body"
+          @click="pulseOpen = !pulseOpen"
+        >
+          <span>{{ pulseOpen ? 'Collapse counts' : 'Show all counts' }}</span>
+          <ChevronUp v-if="pulseOpen" :size="14" aria-hidden="true" />
+          <ChevronDown v-else :size="14" aria-hidden="true" />
+        </button>
+      </section>
       <div v-if="error" class="insights-notice" role="alert">{{ error }} <button @click="refresh(true)">Try again</button></div>
       <div v-else-if="loading && !report" class="insights-notice" role="status">Loading compiled insights…</div>
       <!-- UNIFIED PERSPECTIVE SELECTOR -->
@@ -1875,6 +1919,48 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 
 <style scoped>
 .insights-workspace{background:var(--omc-bg);color:var(--omc-ink);font:14px/1.45 var(--omc-font,ui-sans-serif,system-ui,sans-serif)}.insights-workspace *{box-sizing:border-box}.insights-workspace a,.insights-workspace a:hover{text-decoration:none;color:inherit}.insights-workspace a:hover{color:var(--omc-accent)}.insights-workspace button{font:inherit;cursor:pointer}.insights-workspace :is(a,button,input):focus-visible{outline:2px solid var(--omc-accent);outline-offset:3px}.insights-topbar{background:var(--omc-surface);color:var(--omc-ink);border-bottom:1px solid var(--omc-line);display:flex;align-items:center;justify-content:space-between;padding:12px 15px;gap:16px}.insights-brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.4px}.insights-brand span{font-weight:450;color:#b3d3ce}.insights-subtle-link{display:flex;align-items:center;gap:8px;font-size:12px}.insights-main{max-width:none;margin:0;padding:12px 15px}.insights-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.insights-eyebrow{display:flex;align-items:center;gap:7px;color:var(--omc-accent);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 12px}h1{font-size:26px;line-height:1.2;letter-spacing:-.7px;margin:0 0 8px}h1 span{font-weight:450;color:var(--omc-muted)}.insights-hero p{max-width:650px;margin:0;color:var(--omc-muted);font-size:14px}.insights-controls{display:flex;gap:8px;flex:none}.insights-control{border:1px solid #cddde1;background:white;border-radius:10px;padding:10px 13px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:40px;color:#24434d}.insights-control:hover{background:#f8fcfa}.insights-control:disabled{opacity:.5;cursor:wait}.insights-picker{position:relative}.insights-popover{position:absolute;right:0;top:calc(100% + 8px);width:280px;border:1px solid var(--omc-line);border-radius:14px;background:white;box-shadow:0 18px 50px #102c3622;z-index:5;padding:12px}.insights-find{display:flex;align-items:center;gap:8px;border:1px solid var(--omc-line);border-radius:8px;padding:8px}.insights-find input{border:0;min-width:0;width:100%;font:inherit;outline:none}.insights-state-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-height:220px;overflow:auto;margin-top:10px}.insights-state-grid button{border:0;border-radius:6px;background:#f0f5f6;padding:8px 0;color:#24434d}.insights-state-grid .selected{background:var(--omc-accent);color:white}.insights-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:var(--omc-muted);font-size:11px;margin:24px 0 18px}.insights-dot{width:6px;height:6px;border-radius:50%;background:var(--omc-accent)}.insights-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:28px 0 14px}.insights-section-head h2{margin:0;color:#173b44;font-size:21px;letter-spacing:-.5px}.insights-section-head p:not(.insights-eyebrow){color:var(--omc-muted);margin:5px 0 0;font-size:12px}.insights-window{display:flex;padding:3px;border:1px solid var(--omc-line);border-radius:10px;background:white}.insights-window button{border:0;border-radius:7px;padding:6px 10px;color:var(--omc-muted);background:transparent;font-size:11px;font-weight:700}.insights-window .selected{background:var(--omc-accent);color:white}.insights-card .miles-window,.insights-dialog-heading .miles-window{margin:10px 16px 0}.insights-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.insights-kpis>div{background:white;border:1px solid var(--omc-line);border-radius:12px;padding:14px;box-shadow:0 2px 8px #17313b05}.insights-kpis span,.insights-kpis small{display:block;color:#617680;font-size:10px}.insights-kpis strong{display:block;font:750 23px ui-monospace,monospace;color:#173b44;margin:5px 0}.insights-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}.insights-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.insights-card{min-width:0;background:white;border:1px solid var(--omc-line);border-radius:14px;overflow:hidden;box-shadow:0 3px 12px #17313b05}.insights-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 16px 14px;border-bottom:1px solid #edf2f3}.insights-card header p{text-transform:uppercase;font-size:10px;letter-spacing:.09em;color:var(--omc-muted);margin:0 0 5px}.insights-card h2{font-size:14px;font-weight:700;letter-spacing:-.2px;line-height:1.3;margin:0}.insights-card header button{display:flex;align-items:center;gap:4px;border:1px solid #cfe3dd;border-radius:7px;background:#edf7f2;color:#06685e;white-space:nowrap;font-size:11px;padding:6px 7px;min-height:32px}.insights-list{list-style:none;margin:0;padding:4px 0}.insights-list li{display:flex;align-items:center;gap:10px;padding:9px 15px;border-bottom:1px solid #f1f5f6}.insights-list li:last-child{border:0}.insights-list li:hover{background:#f5faf8}.insights-position{font:11px ui-monospace,monospace;color:#6c808a;min-width:19px}.insights-position.podium{color:var(--omc-accent);font-weight:750}.insights-identity{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.insights-carrier-block{display:flex;flex-direction:column;gap:1px;min-width:0}.insights-carrier-headline{display:flex;align-items:center;min-width:0}.insights-carrier-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:700;color:#142d3b;line-height:1.25}.insights-carrier-subline{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}.insights-dot-badge-wrap{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}.insights-shared-block{display:flex;flex-direction:column;gap:2px;min-width:0}.insights-value{font:650 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#183d44;text-align:right}.insights-card>footer{display:flex;justify-content:space-between;background:#f8fafb;padding:10px 15px;color:#617680;font-size:10px;border-top:1px solid #edf2f3}.insights-bars{padding:14px 16px}.insights-bar-row{display:grid;grid-template-columns:55px 1fr 56px;gap:9px;align-items:center;margin:10px 0;font-size:10px;color:var(--omc-muted)}.insights-bar-row>div{height:8px;background:#e9f0f1;border-radius:999px;overflow:hidden}.insights-bar-row i{display:block;height:100%;background:var(--omc-accent);border-radius:inherit}.insights-bar-row i.crash-bar{background:#be5061}.insights-bar-row strong{text-align:right;font:650 10px ui-monospace,monospace;color:#24434d}.insights-category-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 16px}.insights-category-tabs button{border:1px solid var(--omc-line);border-radius:999px;background:white;padding:7px 11px;color:var(--omc-muted);font-size:11px;font-weight:650}.insights-category-tabs .selected{background:var(--omc-sidebar);border-color:var(--omc-sidebar);color:white}.insights-notice{border:1px solid #d7e4df;border-radius:10px;padding:15px 18px;color:#4b656b;background:#eaf4ef;font-size:12px;margin:22px 0}.insights-empty{padding:28px 16px;color:var(--omc-muted);font-size:12px}.insights-dialog{padding:0;border:1px solid var(--omc-line);border-radius:16px;width:min(900px,94vw);max-height:88dvh;background:white;color:var(--omc-ink);box-shadow:0 24px 80px #102c3644}.insights-dialog[open]{display:flex;flex-direction:column}.insights-dialog::backdrop{background:#102c3688;backdrop-filter:blur(4px)}.insights-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 22px;border-bottom:1px solid var(--omc-line)}.insights-dialog-heading h2{margin:0;font-size:20px;letter-spacing:-.5px}.insights-dialog-heading p{margin-bottom:6px}.insights-dialog-body{overflow:auto;flex:1;min-height:0}.insights-dialog table{border-collapse:collapse;width:100%}.insights-dialog th{position:sticky;top:0;background:#f2f6f7;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--omc-muted);text-align:left}.insights-dialog :is(th,td){padding:12px 20px;border-bottom:1px solid #edf2f3}.insights-dialog td{font-size:12px}.insights-dialog td a{font-weight:650}.insights-dialog td small{display:block;color:#617680;margin-top:4px;font-size:11px}.insights-dialog>footer{padding:10px 18px;color:var(--omc-muted);background:#f8fafb;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:12px}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:1100px){.insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insights-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.insights-main{padding:12px 15px}.insights-grid,.insights-trend-grid{grid-template-columns:minmax(0,1fr)}.insights-topbar{padding:16px}.insights-subtle-link{display:none}.insights-hero{flex-direction:column;align-items:stretch}.insights-controls{align-self:flex-start}.insights-dialog :is(th,td){padding:10px}.insights-dialog-heading{padding:16px}.insights-dialog-heading h2{font-size:16px}.insights-dialog td small{max-width:50vw;overflow-wrap:anywhere}.insights-kpis{grid-template-columns:minmax(0,1fr)}.insights-section-head{align-items:flex-start;flex-direction:column}.insights-dialog>footer{align-items:flex-start;flex-direction:column}}
+/* Coverage boards: clamped to 350px until the reader opens them. */
+.pulse-zone { position: relative; }
+.pulse-zone-body {
+  position: relative;
+  max-height: 350px;
+  overflow: hidden;
+  transition: max-height 0.2s ease;
+}
+.pulse-zone-body::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 54px;
+  pointer-events: none;
+  background: linear-gradient(180deg, #ffffff00, var(--omc-bg, #f4f7f8) 92%);
+}
+.pulse-zone.is-open .pulse-zone-body { max-height: none; overflow: visible; }
+.pulse-zone.is-open .pulse-zone-body::after { display: none; }
+.pulse-zone-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  margin: -10px 0 6px;
+  border: 1px solid var(--omc-line);
+  border-radius: 8px;
+  background: var(--omc-surface);
+  color: var(--omc-accent);
+  font-size: 12px;
+  font-weight: 700;
+  position: relative;
+  z-index: 1;
+}
+.pulse-zone-toggle:hover { background: #f1faf6; }
+@media (prefers-reduced-motion: reduce) {
+  .pulse-zone-body { transition: none; }
+}
+
 /* High-Density Entity Clusters & Micro Tooltips */
 .insights-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .insights-dialog-actions .insights-control { text-decoration: none; white-space: nowrap; }

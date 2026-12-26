@@ -1,5 +1,8 @@
 # Changelog
 
+- The sidebar now lists the `/stats` tabs under Analytics & Stats: Charts, Weigh stations, Tractors, Leaderboards, and Recent. The same five entries appear in the phone drawer. Each link carries `?tab=`, and the page now honours `?tab=tractors` and `?tab=leaderboards` too, so a link opens the tab it names instead of the default. The parent row marks active only when no tab is selected.
+- The two coverage boards at the top of `/stats` (This snapshot and Roadside fleet) start clamped to 350px with a fade and a "Show all counts" arrow; the arrow opens both boards fully and "Collapse counts" clamps them again. Nothing in the counts changed.
+- On `/stats` → Tractors the tractor-model table and the trailer table each use the full content width, stacked one below the other, instead of sharing two columns.
 - On `/stats` → Tractors, the tractor-model, trailer, and undecoded-VIN boards are now paged, sortable on every column, and searchable by any field in the table (make, model, year, engine, decode key, rates, tier). The tractor board no longer repeats the model year ("2020 2020 VNL D13" is now "2020 VNL D13"). Phones get the same search and page controls over compact cards, plus a sort field and a direction button. Sorting stays unchanged in meaning: counts and rates sort by value, text sorts alphabetically.
 
 ## 2026-12-26

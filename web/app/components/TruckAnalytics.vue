@@ -921,7 +921,7 @@ async function decodeCurrentVin() {
 
 .tractor-board {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
   margin-top: 14px;
@@ -945,7 +945,7 @@ async function decodeCurrentVin() {
 .share-cell i { display: block; height: 8px; border-radius: 99px; background: var(--omc-accent); }
 .share-cell b { font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 @media (max-width: 1100px) {
-  .tractor-board { grid-template-columns: 1fr; }
+  .tractor-board { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Nav Tabs */

@@ -5,6 +5,7 @@ import { useNationalDesk } from '~/composables/useNationalDesk'
 import {
   Search,
   BarChart3,
+  ChevronDown,
   ShieldCheck,
   Settings,
   CircleHelp,
@@ -167,7 +168,17 @@ interface NavItem {
   exact?: boolean
   external?: boolean
   description: string
+  /** The /stats entry that carries the tab sub-list. */
+  statsGroup?: boolean
 }
+
+const statsTabItems: { label: string; tab: string; description: string }[] = [
+  { label: 'Charts', tab: 'charts', description: 'Compiled charts: fuel, safety, and the 24-month inspection window' },
+  { label: 'Weigh stations', tab: 'observatory', description: 'Highway enforcement and weigh station activity by state and facility' },
+  { label: 'Tractors', tab: 'tractors', description: 'Class-8 tractor models, trailers, and the VIN decoder' },
+  { label: 'Leaderboards', tab: 'leaderboards', description: 'Top 100 fleet, carrier, and registration boards' },
+  { label: 'Recent', tab: 'recent', description: 'Recent filing changes and company out-of-service orders' }
+]
 
 interface NavSection {
   title: string
@@ -190,7 +201,8 @@ const navSections = computed<NavSection[]>(() => [
         label: 'Analytics & Stats',
         to: '/stats',
         icon: BarChart3,
-        description: 'National counts, charts, weigh stations, tractors, and Top 100 boards'
+        description: 'National counts, charts, weigh stations, tractors, and Top 100 boards',
+        statsGroup: true
       },
       {
         label: 'Settings',
@@ -231,7 +243,27 @@ function isActive(item: NavItem): boolean {
   if (item.exact || item.to === '/') {
     return route.path === '/'
   }
+  const onStats = route.path === '/stats' || route.path.startsWith('/stats/')
+  if (item.statsGroup) {
+    if (!onStats) return false
+    // A tab sub-item owns the active mark for its own tab; the parent owns the default.
+    const current = typeof route.query.tab === 'string' ? route.query.tab : ''
+    const pane = current === 'changes' || current === 'oos' ? 'recent' : current
+    return !statsTabItems.some(entry => entry.tab === pane)
+  }
   return route.path === item.to || route.path.startsWith(item.to + '/')
+}
+
+function statsTabLink(tab: string) {
+  return { path: '/stats', query: { tab } }
+}
+
+function isTabActive(tab: string): boolean {
+  const onStats = route.path === '/stats' || route.path.startsWith('/stats/')
+  if (!onStats) return false
+  const current = typeof route.query.tab === 'string' ? route.query.tab : ''
+  const pane = current === 'changes' || current === 'oos' ? 'recent' : current
+  return pane === tab
 }
 </script>
 
@@ -306,7 +338,20 @@ function isActive(item: NavItem): boolean {
                   <component :is="item.icon" class="tdot-nav-icon" aria-hidden="true" />
                   <span class="tdot-nav-label">{{ item.label }}</span>
                   <span v-if="item.badge" class="tdot-nav-pill">{{ item.badge }}</span>
+                  <ChevronDown v-if="item.statsGroup" class="tdot-nav-chevron" aria-hidden="true" />
                 </NuxtLink>
+                <ul v-if="item.statsGroup" class="tdot-nav-sub" aria-label="Analytics tabs">
+                  <li v-for="entry in statsTabItems" :key="entry.tab">
+                    <NuxtLink
+                      :to="statsTabLink(entry.tab)"
+                      class="tdot-nav-sublink"
+                      :class="{ 'is-active': isTabActive(entry.tab) }"
+                      :aria-current="isTabActive(entry.tab) ? 'page' : undefined"
+                      :title="entry.description"
+                      @click="closeMobile(false)"
+                    >{{ entry.label }}</NuxtLink>
+                  </li>
+                </ul>
 
                 <!-- Static anchor for public HTML docs / GitHub -->
                 <a
@@ -387,7 +432,19 @@ function isActive(item: NavItem): boolean {
                   <component :is="item.icon" class="tdot-nav-icon" aria-hidden="true" />
                   <span class="tdot-nav-label">{{ item.label }}</span>
                   <span v-if="item.badge" class="tdot-nav-pill">{{ item.badge }}</span>
+                  <ChevronDown v-if="item.statsGroup && !isCollapsed" class="tdot-nav-chevron" aria-hidden="true" />
                 </NuxtLink>
+                <ul v-if="item.statsGroup && !isCollapsed" class="tdot-nav-sub" aria-label="Analytics tabs">
+                  <li v-for="entry in statsTabItems" :key="entry.tab">
+                    <NuxtLink
+                      :to="statsTabLink(entry.tab)"
+                      class="tdot-nav-sublink"
+                      :class="{ 'is-active': isTabActive(entry.tab) }"
+                      :aria-current="isTabActive(entry.tab) ? 'page' : undefined"
+                      :title="entry.description"
+                    >{{ entry.label }}</NuxtLink>
+                  </li>
+                </ul>
 
                 <!-- Static Anchor for external links (e.g. GitHub) -->
                 <a
