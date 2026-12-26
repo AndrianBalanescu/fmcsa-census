@@ -94,7 +94,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
 | Inspection pulse and last inspection / crash | live | list row, opened record | `inspections_history.parquet` |
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
-| Opened card scrolls as one page | live | opened record | The name, counts, pulse, and docket share one scroll. The identity row is not pinned while the lower half moves. |
+| Opened card scrolls as one page in a fullscreen modal | live | opened record | The name, counts, pulse, and docket share one scroll inside a fullscreen modal with a pinned top bar and `X` close button. The identity row is not pinned while the lower half moves. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
 | Roadside units, VIN, make, trailers seen | live | opened record | `roadside_units.parquet`, `trailer_seen.parquet` |
 | Shared VIN on another USDOT | live | opened record | `vin_plate_index.parquet` |
