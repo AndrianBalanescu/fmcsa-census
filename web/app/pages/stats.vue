@@ -1206,36 +1206,6 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 
       <!-- PERSPECTIVE 1: HIGHWAY ENFORCEMENT & WEIGH STATIONS -->
       <div v-show="primaryTab === 'observatory'">
-        <MarketWeeks :crashes="nationalCrashMonths" />
-        <!-- Compact Monthly Trend Activity Strip -->
-        <div v-if="report?.time_series" class="insights-trends">
-          <div class="insights-section-head">
-            <div class="insights-head-inline">
-              <span class="insights-eyebrow-pill"><BarChart3 :size="12" /> Event Activity</span>
-              <h2>Monthly Inspections &amp; Crashes</h2>
-              <InfoTooltip
-                title="Reporting Jurisdiction vs. Home State"
-                text="Filtered by the state where the inspection or crash occurred (REPORT_STATE), not the carrier's home registration state. Current month is partial due to state upload lag."
-                meta="Distinct INSPECTION_ID & CRASH_ID"
-                align="left"
-              />
-            </div>
-            <div class="insights-window"><button v-for="months in [6, 12, 24] as const" :key="months" :class="{ selected: timeWindow === months }" @click="timeWindow = months">{{ months }}M</button></div>
-          </div>
-          <div class="insights-trend-grid">
-            <article class="insights-card"><header><div><p>Distinct inspection IDs</p><h2>Monthly inspection activity</h2></div><ClipboardCheck :size="16" /></header><div class="insights-bars"><div v-for="row in inspectionRows" :key="row.month" class="insights-bar-row" :title="`${row.month}: ${number(row.total)} inspections; ${number(row.with_violations)} with violations; ${number(row.with_oos)} with OOS; ${number(row.unknown_outcome)} unknown outcome`"><span>{{ row.month }}</span><div><i :style="{ width: `${row.total / maxInspection * 100}%` }" /></div><strong>{{ number(row.total) }}</strong></div><p v-if="!inspectionRows.length" class="insights-empty">No inspection time series for this jurisdiction.</p></div></article>
-            <article class="insights-card"><header><div><p>Distinct crash IDs</p><h2>Monthly reported crash activity</h2></div><BarChart3 :size="16" /></header><div class="insights-bars"><div v-for="row in crashRows" :key="row.month" class="insights-bar-row" :title="`${row.month}: ${number(row.total)} crashes; ${number(row.fatal_crashes)} fatal crashes; ${number(row.injury_crashes)} injury crashes; ${number(row.tow_away)} tow-away`"><span>{{ row.month }}</span><div><i class="crash-bar" :style="{ width: `${row.total / maxCrash * 100}%` }" /></div><strong>{{ number(row.total) }}</strong></div><p v-if="!crashRows.length" class="insights-empty">No crash time series for this jurisdiction.</p></div></article>
-          </div>
-        </div>
-
-        <CategoryMonthChart
-          title="Inspection levels"
-          note="Inspection rows in the published history, counted by level and by month. A level is the inspection type written on the row. It is not the 24-month safety rollup."
-          unit="inspections"
-          :loading="levelLoading"
-          :error="levelError"
-          :rows="levelRows"
-        />
 
         <!-- INSPECTION INTELLIGENCE & WEIGH STATION OBSERVATORY (fx4q-ay7w) -->
         <section v-if="inspObs && obsSummary" class="obs-section" aria-labelledby="obs-heading">
@@ -1383,6 +1353,53 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 
         <div class="obs-board">
         <!-- Stations span two columns; clock, days, levels, heatmap, offices, shippers sit beside them. -->
+        <div class="obs-panel obs-span-3 obs-heat">
+          <div class="obs-toolbar">
+            <div class="obs-clock-highlights">
+              <span v-if="hoveredCell" class="obs-chip">
+                <strong>{{ hoveredCell.day }} {{ formatHourLabel(hoveredCell.hour) }}:</strong>
+                {{ number(hoveredCell.total) }} inspections · {{ pct(hoveredCell.with_oos, hoveredCell.total) }}% OOS ({{ number(hoveredCell.with_oos) }}) · Avg {{ hoveredCell.avg_duration_min }} min
+              </span>
+              <span v-else class="obs-chip">
+                Hover or focus any cell in the 7×24 matrix (168 hour-of-week slots across {{ number(inspObs.window.total_records) }} national records) to inspect exact volume, OOS %, and average duration.
+              </span>
+            </div>
+            <div class="obs-filter-group" role="group" aria-label="Heatmap metric selector">
+              <button :class="{ selected: heatmapMetric === 'volume' }" @click="heatmapMetric = 'volume'">Color by Volume</button>
+              <button :class="{ selected: heatmapMetric === 'oos_rate' }" @click="heatmapMetric = 'oos_rate'">Color by OOS %</button>
+              <button :class="{ selected: heatmapMetric === 'duration' }" @click="heatmapMetric = 'duration'">Color by Duration (min)</button>
+            </div>
+          </div>
+
+          <div class="obs-heatmap-scroll obs-scroll-gate">
+            <table class="obs-heatmap-table" aria-label="7 by 24 Day and Hour Inspection Matrix">
+              <thead>
+                <tr>
+                  <th>Day \ Hour</th>
+                  <th v-for="h in 24" :key="h - 1">{{ String(h - 1).padStart(2, '0') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in heatmapRows" :key="row.dow">
+                  <th scope="row">{{ row.day }}</th>
+                  <td
+                    v-for="cell in row.cells"
+                    :key="`${row.dow}-${cell.hour}`"
+                    :style="cellStyle(cell)"
+                    tabindex="0"
+                    :title="`${row.day} ${formatHourLabel(cell.hour)}: ${number(cell.total)} inspections · OOS ${pct(cell.with_oos, cell.total)}% · Avg ${cell.avg_duration_min}m`"
+                    @mouseenter="hoveredCell = cell"
+                    @focus="hoveredCell = cell"
+                  >
+                    <template v-if="heatmapMetric === 'volume'">{{ cell.total >= 1000 ? `${Math.round(cell.total / 1000)}k` : cell.total }}</template>
+                    <template v-else-if="heatmapMetric === 'oos_rate'">{{ pct(cell.with_oos, cell.total) }}%</template>
+                    <template v-else>{{ Math.round(cell.avg_duration_min) }}m</template>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
         <div class="obs-panel obs-span-2 obs-stations">
           <div class="obs-toolbar">
             <label class="obs-search">
@@ -1493,7 +1510,6 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
             <p v-if="!obsLocations.length" class="insights-empty">No inspection locations match the current filter in this scope.</p>
           </div>
         </div>
-
         <div class="obs-panel obs-span-3 obs-clock">
           <div class="obs-toolbar">
             <div class="obs-clock-highlights">
@@ -1579,54 +1595,6 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
                 Tuesday and Wednesday record over 6× the inspection volume of Sunday. Reported OOS percentages also vary by day of week and hour because Level 1/2 scale staffing concentrates during weekday morning shifts.
               </div>
             </article>
-          </div>
-        </div>
-
-        <div class="obs-panel obs-span-3 obs-heat">
-          <div class="obs-toolbar">
-            <div class="obs-clock-highlights">
-              <span v-if="hoveredCell" class="obs-chip">
-                <strong>{{ hoveredCell.day }} {{ formatHourLabel(hoveredCell.hour) }}:</strong>
-                {{ number(hoveredCell.total) }} inspections · {{ pct(hoveredCell.with_oos, hoveredCell.total) }}% OOS ({{ number(hoveredCell.with_oos) }}) · Avg {{ hoveredCell.avg_duration_min }} min
-              </span>
-              <span v-else class="obs-chip">
-                Hover or focus any cell in the 7×24 matrix (168 hour-of-week slots across {{ number(inspObs.window.total_records) }} national records) to inspect exact volume, OOS %, and average duration.
-              </span>
-            </div>
-            <div class="obs-filter-group" role="group" aria-label="Heatmap metric selector">
-              <button :class="{ selected: heatmapMetric === 'volume' }" @click="heatmapMetric = 'volume'">Color by Volume</button>
-              <button :class="{ selected: heatmapMetric === 'oos_rate' }" @click="heatmapMetric = 'oos_rate'">Color by OOS %</button>
-              <button :class="{ selected: heatmapMetric === 'duration' }" @click="heatmapMetric = 'duration'">Color by Duration (min)</button>
-            </div>
-          </div>
-
-          <div class="obs-heatmap-scroll obs-scroll-gate">
-            <table class="obs-heatmap-table" aria-label="7 by 24 Day and Hour Inspection Matrix">
-              <thead>
-                <tr>
-                  <th>Day \ Hour</th>
-                  <th v-for="h in 24" :key="h - 1">{{ String(h - 1).padStart(2, '0') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in heatmapRows" :key="row.dow">
-                  <th scope="row">{{ row.day }}</th>
-                  <td
-                    v-for="cell in row.cells"
-                    :key="`${row.dow}-${cell.hour}`"
-                    :style="cellStyle(cell)"
-                    tabindex="0"
-                    :title="`${row.day} ${formatHourLabel(cell.hour)}: ${number(cell.total)} inspections · OOS ${pct(cell.with_oos, cell.total)}% · Avg ${cell.avg_duration_min}m`"
-                    @mouseenter="hoveredCell = cell"
-                    @focus="hoveredCell = cell"
-                  >
-                    <template v-if="heatmapMetric === 'volume'">{{ cell.total >= 1000 ? `${Math.round(cell.total / 1000)}k` : cell.total }}</template>
-                    <template v-else-if="heatmapMetric === 'oos_rate'">{{ pct(cell.with_oos, cell.total) }}%</template>
-                    <template v-else>{{ Math.round(cell.avg_duration_min) }}m</template>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </div>
 
@@ -1777,6 +1745,37 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
         </div>
         </div>
       </section>
+        <!-- Compact Monthly Trend Activity Strip -->
+        <div v-if="report?.time_series" class="insights-trends">
+          <div class="insights-section-head">
+            <div class="insights-head-inline">
+              <span class="insights-eyebrow-pill"><BarChart3 :size="12" /> Event Activity</span>
+              <h2>Monthly Inspections &amp; Crashes</h2>
+              <InfoTooltip
+                title="Reporting Jurisdiction vs. Home State"
+                text="Filtered by the state where the inspection or crash occurred (REPORT_STATE), not the carrier's home registration state. Current month is partial due to state upload lag."
+                meta="Distinct INSPECTION_ID & CRASH_ID"
+                align="left"
+              />
+            </div>
+            <div class="insights-window"><button v-for="months in [6, 12, 24] as const" :key="months" :class="{ selected: timeWindow === months }" @click="timeWindow = months">{{ months }}M</button></div>
+          </div>
+          <div class="insights-trend-grid">
+            <article class="insights-card"><header><div><p>Distinct inspection IDs</p><h2>Monthly inspection activity</h2></div><ClipboardCheck :size="16" /></header><div class="insights-bars"><div v-for="row in inspectionRows" :key="row.month" class="insights-bar-row" :title="`${row.month}: ${number(row.total)} inspections; ${number(row.with_violations)} with violations; ${number(row.with_oos)} with OOS; ${number(row.unknown_outcome)} unknown outcome`"><span>{{ row.month }}</span><div><i :style="{ width: `${row.total / maxInspection * 100}%` }" /></div><strong>{{ number(row.total) }}</strong></div><p v-if="!inspectionRows.length" class="insights-empty">No inspection time series for this jurisdiction.</p></div></article>
+            <article class="insights-card"><header><div><p>Distinct crash IDs</p><h2>Monthly reported crash activity</h2></div><BarChart3 :size="16" /></header><div class="insights-bars"><div v-for="row in crashRows" :key="row.month" class="insights-bar-row" :title="`${row.month}: ${number(row.total)} crashes; ${number(row.fatal_crashes)} fatal crashes; ${number(row.injury_crashes)} injury crashes; ${number(row.tow_away)} tow-away`"><span>{{ row.month }}</span><div><i class="crash-bar" :style="{ width: `${row.total / maxCrash * 100}%` }" /></div><strong>{{ number(row.total) }}</strong></div><p v-if="!crashRows.length" class="insights-empty">No crash time series for this jurisdiction.</p></div></article>
+          </div>
+        </div>
+
+        <CategoryMonthChart
+          title="Inspection levels"
+          note="Inspection rows in the published history, counted by level and by month. A level is the inspection type written on the row. It is not the 24-month safety rollup."
+          unit="inspections"
+          :loading="levelLoading"
+          :error="levelError"
+          :rows="levelRows"
+        />
+
+        <MarketWeeks :crashes="nationalCrashMonths" />
       </div>
 
       <!-- PERSPECTIVE 2: CLASS-8 TRACTORS & VIN DECODER -->
@@ -2149,13 +2148,6 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 12px; }
 .obs-span-2 { grid-column: span 2; }
 .obs-span-3 { grid-column: span 3; }
-.obs-clock { order: 1; }
-.obs-levels { order: 2; }
-.obs-heat { order: 3; }
-.obs-stations { order: 4; }
-.obs-weights { order: 5; }
-.obs-agencies { order: 6; }
-.obs-shippers { order: 7; }
 .obs-stations { min-width: 0; }
 .obs-weights { min-width: 0; }
 .obs-scroll-gate { overscroll-behavior: auto; }

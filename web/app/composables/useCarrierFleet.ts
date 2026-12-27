@@ -371,8 +371,12 @@ export async function fetchInspectionReports(dotNumber: number, ymdDates: string
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'inspections_history.parquet')
   const source = url.replace(/'/g, "''")
+  // Older history generations do not carry report_no/shipper columns.
+  const cols = await availableColumns(conn, url)
+  if (!cols.has('report_no')) return []
+  const shipperExpr = cols.has('shipper') ? 'shipper' : 'NULL AS shipper'
   const res = await conn.query(`
-    SELECT report_no, st, date, loc, lvl, gcvw, viol, shipper
+    SELECT report_no, st, date, loc, lvl, gcvw, viol, ${shipperExpr}
     FROM '${source}'
     WHERE dot = ${cleanDot} AND date IN (${dates.join(',')})
   `)

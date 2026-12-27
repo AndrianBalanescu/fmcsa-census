@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, defineAsyncComponent } from 'vue'
+import { useHead, useRequestURL } from '#imports'
 import {
   searchCarriers, searchCarriersWithTotal, batchLookupCarriers, getSnapshotOosMarket, getMeanFilePointTop, getHeavyCountGreens, type SortSpec,
   type MeanFilePointPlace, type SnapshotOosMarket, type HeavyCountGreens,
@@ -55,6 +56,36 @@ import {
 
 // Dataset freshness badge (reads the data/meta.json manifest)
 const { meta: datasetMeta, startDatasetWatch } = useDatasetSync()
+const carrierCountLabel = computed(() => {
+  const count = datasetMeta.value?.row_counts?.carriers_details ?? datasetMeta.value?.email_coverage?.total_carriers
+  return Number.isSafeInteger(count) && count! > 0 ? count!.toLocaleString() : null
+})
+
+// Carrier records come from the browser's Parquet query, never from SSR. The
+// static head below describes search; this reactive head names a returned row.
+const requestUrl = useRequestURL()
+const headCarrier = ref<CarrierSearchResult | null>(null)
+const headCanonical = computed(() => {
+  // Prerendering has no public request origin. Emit this link in the browser,
+  // where the origin is real, rather than baking a localhost URL into HTML.
+  if (import.meta.server) return undefined
+  const url = new URL(requestUrl.href)
+  url.search = ''
+  url.hash = ''
+  if (headCarrier.value) url.searchParams.set('dot', String(headCarrier.value.dot))
+  return url.href
+})
+useHead({
+  title: computed(() => headCarrier.value
+    ? `${headCarrier.value.name} · USDOT ${headCarrier.value.dot} — OhMyCarrier`
+    : 'FMCSA carrier search — OhMyCarrier'),
+  meta: [
+    { name: 'description', content: computed(() => headCarrier.value
+      ? `USDOT ${headCarrier.value.dot}, ${headCarrier.value.name}. Filing details from the dated FMCSA snapshot, loaded by this browser.`
+      : 'Search the dated FMCSA carrier snapshot by DOT, MC, name, phone, email, VIN, or plate. Carrier details load in your browser.') }
+  ],
+  link: [{ rel: 'canonical', href: headCanonical }]
+})
 const oosMarket = ref<SnapshotOosMarket | null>(null)
 const heavyGreens = ref<HeavyCountGreens | null>(null)
 const filePointTop = ref<Map<number, MeanFilePointPlace> | null>(null)
@@ -691,6 +722,8 @@ function applyUrlState() {
   const formatParam = queryParam('format')
   isJsonMode.value = formatParam === 'json' || params.get('json') === 'true' || route.query.json === 'true'
   const viewParam = currentViewId()
+  const invalidDot = dotParam !== null && !/^\d+$/.test(dotParam)
+  const invalidMc = mcParam !== null && !/^\d+$/.test(mcParam)
   const hasSearch = Boolean(qParam || dotsParam || (dotParam && /^\d+$/.test(dotParam)) || (mcParam && /^\d+$/.test(mcParam)))
 
   const key = lookupKey({ group: groupParam, key: keyParam, dots: dotsParam, dot: dotParam, mc: mcParam, q: qParam, view: hasSearch ? '' : viewParam })
@@ -699,6 +732,16 @@ function applyUrlState() {
     return
   }
   lastLookup = key
+
+  if (invalidDot || invalidMc) {
+    clearSearch(true)
+    query.value = invalidDot ? dotParam! : mcParam!
+    searchField.value = invalidDot ? 'dot' : 'mc'
+    errorMessage.value = `Invalid ${invalidDot ? 'USDOT' : 'MC'} number in this link: “${query.value}”. Use digits only.`
+    applyTabFromUrl()
+    return
+  }
+
   // A search and a shared-group deep link are different screens. group/key left
   // over from the address modal were winning and reopening it on every search.
   if (hasSearch && viewParam) updateUrlParams({ hash: null })
@@ -720,7 +763,6 @@ function applyUrlState() {
     applyTabFromUrl()
     return
   }
-
   if (dotsParam) {
     const items = dotsParam.split(/[\s,]+/).map(s => s.trim()).filter(s => /^\d+$/.test(s)).slice(0, 100)
     if (items.length) {
@@ -877,6 +919,7 @@ function clearSearch(skipUrl = false) {
   searchWidenedFrom.value = null
   searched.value = false
   results.value = []
+  headCarrier.value = null
   errorMessage.value = null
   activeViewId.value = null
   pagedDots.value = null
@@ -1179,6 +1222,7 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
     if (thisSeq === currentSearchSeq) {
       totalMatchCount.value = outcome.total
       results.value = outcome.rows
+      headCarrier.value = outcome.rows.length === 1 && ['dot', 'mc'].includes(scopedField) ? outcome.rows[0]! : null
       const elapsedMs = performance.now() - startTime
       searchTimeMs.value = Math.round(elapsedMs)
       recordSearchDuration(elapsedMs)
@@ -1857,13 +1901,14 @@ async function loadMoreCarriers() {
           </div>
         </div>
         <div v-if="loading" class="text-xs text-slate-400 animate-pulse py-8 text-center font-sans">
-          Querying 2.25M records in browser WebAssembly...
+          Querying {{ carrierCountLabel || 'the snapshot’s' }} carrier records in browser WebAssembly...
         </div>
         <pre v-else class="text-xs leading-relaxed overflow-x-auto text-emerald-400 max-h-[80vh] p-2 bg-slate-950/60 rounded-xl select-all">{{ JSON.stringify(results.length === 1 ? results[0] : results, null, 2) }}</pre>
       </div>
     </div>
 
     <main v-else class="omc-page w-full space-y-2">
+      <h1 class="sr-only">{{ headCarrier ? `${headCarrier.name} · USDOT ${headCarrier.dot}` : 'FMCSA carrier search' }}</h1>
       <!-- Error Message Banner -->
       <div v-if="errorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
         <AlertCircle class="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />

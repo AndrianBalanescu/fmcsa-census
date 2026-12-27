@@ -100,7 +100,11 @@ function devDataPlugin(config: { selector: string; base: string }) {
           res.end('{"error":"Dev data generation base is invalid"}')
           return
         }
-        const target = new URL(proxy.prefix + url, proxy.origin)
+        // data/harvest-status.json is a mutable pointer at the data host root,
+        // beside data/generation.json, not a file under generations/<id>.
+        const target = url.split('?')[0] === '/data/harvest-status.json'
+          ? new URL('/data/harvest-status.json', proxy.origin)
+          : new URL(proxy.prefix + url, proxy.origin)
         const headers: Record<string, string> = {}
         for (const name of ['range', 'accept', 'if-none-match', 'if-modified-since']) {
           const value = req.headers[name]
@@ -113,7 +117,7 @@ function devDataPlugin(config: { selector: string; base: string }) {
             if (value === undefined || key === 'transfer-encoding' || key === 'connection') continue
             res.setHeader(key, value)
           }
-          if (url.split('?')[0] === '/data/generation.json') res.setHeader('Cache-Control', 'no-store')
+          if (url.split('?')[0] === '/data/generation.json' || url.split('?')[0] === '/data/harvest-status.json') res.setHeader('Cache-Control', 'no-store')
           response.pipe(res)
         })
         upstream.on('error', (error: Error) => {
@@ -156,6 +160,11 @@ export default defineNuxtConfig({
     ...(dataProxy ? { plugins: [devDataPlugin(dataProxy)] } : {})
   },
   ssr: true,
+  experimental: {
+    // Static hosts resolve /_payload.json as a directory. Keep the small Nuxt
+    // payload in the HTML instead of requesting a path that redirects to HTML.
+    payloadExtraction: false
+  },
   css: [
     '~/assets/css/system.css',
     '~/assets/css/dashboard.css'
@@ -199,7 +208,9 @@ export default defineNuxtConfig({
     'nitro:build:public-assets'(nitro) {
       const dir = resolve(nitro.options.output.publicDir)
       mkdirSync(dir, { recursive: true })
-      writeFileSync(resolve(dir, '_redirects'), `${baseURL}embed/*  ${baseURL}embed/0/  200\n`)
+      const redirectsPath = resolve(dir, '_redirects')
+      const existingRedirects = existsSync(redirectsPath) ? readFileSync(redirectsPath, 'utf8').trimEnd() : ''
+      writeFileSync(redirectsPath, `${existingRedirects}${existingRedirects ? '\n' : ''}${baseURL}embed/*  ${baseURL}embed/0/  200\n`)
       const headersPath = resolve(dir, '_headers')
       const embedHeaderBlock = [
         `${baseURL}embed/*`,
@@ -235,13 +246,9 @@ export default defineNuxtConfig({
     routeRules: {
       '/': { ssr: true },
       '/**': { ssr: false },
-      '/about': { ssr: true },
       '/faq': { ssr: true },
       '/privacy': { ssr: true },
       '/report': { ssr: true },
-      '/practice': { ssr: true },
-      '/sources': { ssr: true },
-      '/verify': { ssr: true },
       '/license': { ssr: true },
       '/status': { ssr: false },
       '/stats': { ssr: false },
@@ -254,14 +261,10 @@ export default defineNuxtConfig({
         '/stats',
         '/teststats',
         '/embed/0',
-        '/about',
         '/faq',
         '/privacy',
         '/report',
-        '/practice',
-        '/sources',
-        '/license',
-        '/verify'
+        '/license'
       ]
     }
   }

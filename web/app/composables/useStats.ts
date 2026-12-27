@@ -117,6 +117,36 @@ export interface InspectionLocationItem {
   top_carrier_name?: string | null
   top_carrier_count?: number | null
 }
+/**
+ * One scale (F) in `station_lookup`, keyed `STATE|NORMALIZED LOCATION_DESC`.
+ * Positional to keep the published payload compact:
+ * [location_code, total, with_violations, with_oos, median_duration_min,
+ *  top_dot, top_carrier_name, top_carrier_count].
+ * Scale-only: road rows are not in this map.
+ */
+export type StationLookupRow = [
+  string, number, number, number, number,
+  number | null, string | null, number | null
+]
+/**
+ * The key both sides must agree on — a byte-exact mirror of the producer's
+ * `regexp_replace(upper(trim(loc_desc)), '\s+', ' ', 'g')`:
+ * 1. trim edges like DuckDB `trim()`: space and nbsp only — NOT tab/newline
+ *    (JS `.trim()` strips those and would drop edge tabs the producer keeps),
+ * 2. collapse `[ \t\n\f\r]+` runs to one space — DuckDB's `\s` class, which
+ *    does NOT match VT or nbsp (JS `\s` does and would rewrite them),
+ * 3. uppercase last (whitespace is unaffected, order is equivalent).
+ * Probed against DuckDB 2.0.0: all nine edge/collapse cases match; the old
+ * `.trim().replace(/\s+/g, ' ')` failed 4 of 9 (edge tabs, nbsp, VT).
+ * 113,999 raw rows differ from trim alone, all whitespace-only — this is the
+ * function that merges them onto one station key.
+ */
+export function normalizeStationText(text: string | null | undefined): string {
+  return String(text ?? '')
+    .replace(/^[ \u00a0]+|[ \u00a0]+$/g, '')
+    .replace(/[ \t\n\f\r]+/g, ' ')
+    .toUpperCase()
+}
 export interface InspectionOfficeItem {
   state: string
   office: string
@@ -155,6 +185,12 @@ export interface InspectionAnalytics {
   locations_by_scope: Record<string, InspectionLocationItem[]>
   offices_by_scope: Record<string, InspectionOfficeItem[]>
   weights_by_scope: Record<string, InspectionWeightBracket[]>
+  /**
+   * Scale (F) stations with 25+ recorded inspections, keyed
+   * `STATE|NORMALIZED LOCATION_DESC`. Optional so an older generation that
+   * predates it still passes validation; a docket row then shows no detail.
+   */
+  station_lookup?: Record<string, StationLookupRow>
   dot_mc_map?: Record<string, number>
 }
 export interface CompiledStats {

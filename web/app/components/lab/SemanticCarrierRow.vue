@@ -13,7 +13,7 @@
  * - No dead buttons: every control is a real local details toggle or a real
  *   external federal link.
  */
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onUnmounted, watch, nextTick } from 'vue'
 import CategoryGapChips from '~/components/CategoryGapChips.vue'
 import type { SnapshotOosMarket } from '~/composables/useDuckDB'
 import { useDeskSettings } from '~/composables/useDeskSettings'
@@ -67,6 +67,8 @@ const props = withDefaults(defineProps<{
   headless?: boolean
   /** One column, for the record side panel. */
   panel?: boolean
+  /** The parent has queued the visible inspection page; secondary work may follow. */
+  loadSecondary?: boolean
   /** Opens this record on one published date. Inspection scrolls the docket row. Crash scrolls the events block. */
   jump?: { kind: 'inspection' | 'crash'; date: string; token: number } | null
 }>(), {
@@ -85,6 +87,7 @@ const props = withDefaults(defineProps<{
   cleanStreak: null,
   headless: false,
   panel: false,
+  loadSecondary: false,
   jump: null
 })
 
@@ -213,6 +216,9 @@ const shipperQuery = ref('')
 const shipperHits = ref<CarrierShipperRecord[] | null>(null)
 const shipperSearchError = ref<string | null>(null)
 let shipperSearchTimer = 0
+let secondaryController: AbortController | undefined
+let secondaryTimer: ReturnType<typeof setTimeout> | undefined
+let equipmentController: AbortController | undefined
 
 function inspectionDate(value: number): string {
   const text = String(value)
@@ -238,32 +244,55 @@ const shipperSharePct = computed(() => {
   if (!row || row.namedLoads < 1) return null
   return Math.round((row.loads / row.namedLoads) * 1000) / 10
 })
-function loadRecordFacts(dot: number) {
+async function loadRecordFacts(dot: number, signal: AbortSignal) {
   historyMix.value = null
   ratePlaces.value = null
   shipperShare.value = null
   citedSection.value = null
-  void getHistoryMix(dot).then(v => { if (props.carrier.dot === dot) historyMix.value = v })
-  void getOosRatePlaces(dot).then(v => { if (props.carrier.dot === dot) ratePlaces.value = v })
-  void getTopShipperShare(dot).then(v => { if (props.carrier.dot === dot) shipperShare.value = v })
-  void fetchTopCitedSection(dot).then(v => { if (props.carrier.dot === dot) citedSection.value = v })
+  void getHistoryMix(dot, signal).then(v => { if (props.carrier.dot === dot) historyMix.value = v }).catch(() => {})
+  void getOosRatePlaces(dot, signal).then(v => { if (props.carrier.dot === dot) ratePlaces.value = v }).catch(() => {})
+  void getTopShipperShare(dot, signal).then(v => { if (props.carrier.dot === dot) shipperShare.value = v }).catch(() => {})
+  void fetchTopCitedSection(dot).then(v => { if (props.carrier.dot === dot) citedSection.value = v }).catch(() => {})
 }
-onMounted(async () => {
-  void loadFilingDiffs(props.carrier.dot)
-  void loadRecordFacts(props.carrier.dot)
-  try { shippers.value = await getCarrierShippers(props.carrier.dot, 80) }
-  catch (error) { shippersError.value = error instanceof Error ? error.message : String(error) }
-  finally { shippersLoading.value = false }
-})
-watch(() => props.carrier.dot, (dot) => {
-  void loadFilingDiffs(dot)
-  void loadRecordFacts(dot)
+watch(() => [props.carrier.dot, props.loadSecondary] as const, ([dot, ready]) => {
+  secondaryController?.abort()
+  if (secondaryTimer) clearTimeout(secondaryTimer)
+  secondaryController = undefined
+  if (!ready) return
+  const controller = new AbortController()
+  secondaryController = controller
+  // Yield once so the docket can render before analytics enter the worker.
+  secondaryTimer = setTimeout(() => {
+    if (controller.signal.aborted || props.carrier.dot !== dot || !props.loadSecondary) return
+    void loadFilingDiffs(dot)
+    void loadRecordFacts(dot, controller.signal)
+    void getCarrierShippers(dot, 80).then(rows => {
+      if (props.carrier.dot === dot) shippers.value = rows
+    }).catch(error => {
+      if (props.carrier.dot === dot) shippersError.value = error instanceof Error ? error.message : String(error)
+    }).finally(() => {
+      if (props.carrier.dot === dot) shippersLoading.value = false
+    })
+  }, 0)
+}, { immediate: true })
+onUnmounted(() => {
+  secondaryController?.abort()
+  equipmentController?.abort()
+  if (secondaryTimer) clearTimeout(secondaryTimer)
 })
 watch(() => props.fleet, (fleet) => {
   sharedHits.value = []
   if (!fleet) return
   const vins = [...fleet.units, ...fleet.seconds].map(unit => unit.vin).filter(vin => vin && vin !== '—')
-  void getSharedEquipment(props.carrier.dot, vins).then(hits => { sharedHits.value = hits }).catch(() => { sharedHits.value = [] })
+  const dot = props.carrier.dot
+  const controller = new AbortController()
+  equipmentController?.abort()
+  equipmentController = controller
+  void getSharedEquipment(dot, vins, controller.signal).then(hits => {
+    if (props.carrier.dot === dot) sharedHits.value = hits
+  }).catch(() => {
+    if (props.carrier.dot === dot) sharedHits.value = []
+  })
 })
 const fullAddress = computed(() => [props.carrier.street, props.carrier.city, props.carrier.st, props.carrier.zip, props.carrier.country].map(v => v || '').join('|'))
 const rawJson = computed(() => JSON.stringify(props.carrier, null, 2))
@@ -1634,7 +1663,7 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-diffs .delta.down{color:#be123c}
 .scr-diffs .seen{display:none}
 .scr-footer{padding:3px 10px}.scr-footer-vintage,.scr-footer-src{font-size:10px;color:#778592}.scr-crash-cats{display:flex;flex-direction:row;gap:10px;flex-wrap:wrap}.scr-crash-cat{gap:4px}.scr-crash-last{flex-basis:100%}
-.scr-recent{border-top:1px solid var(--scr-border);background:var(--omc-surface);padding:2px 0 4px}
+.scr-recent{border-top:1px solid var(--scr-border);background:var(--omc-surface);padding:4px 10px 6px}
 .scr-recent header{display:flex;justify-content:space-between;align-items:baseline;gap:4px 8px;flex-wrap:wrap;margin-bottom:4px}.scr-recent header>span{display:flex;align-items:center;gap:5px;color:#536371;font-size:11px;font-weight:600}.scr-recent header small{font-size:10px;color:#7a8793}.scr-recent p{font-size:11px;color:#697987;margin:4px 0}
 @media(max-width:720px){.scr-header{flex-wrap:wrap}.scr-region{border-bottom:1px solid var(--scr-border)}}
 .scr-shippers{display:grid;gap:5px;border-top:1px solid var(--scr-border);padding-top:7px;margin-top:3px}

@@ -25,6 +25,7 @@ import {
   type InspectionViolationRecord
 } from '~/composables/useCarrierViolations'
 import { matchInspectionUnits, type DocketInspectionReport, type RoadsideTractorRecord } from '~/composables/useCarrierFleet'
+import { normalizeStationText, type StationLookupRow } from '~/composables/useStats'
 
 const props = withDefaults(defineProps<{
   inspections: InspectionRecord[]
@@ -49,6 +50,12 @@ const props = withDefaults(defineProps<{
   filters?: DocketFilters
   states?: string[]
   statesError?: string
+  /** Published scale-station figures keyed STATE|normalized location (F-only, ≥25 insp). */
+  stationLookup?: Record<string, StationLookupRow> | null
+  /** idle | loading | ready | missing — an older generation has no station_lookup. */
+  stationLookupState?: 'idle' | 'loading' | 'ready' | 'missing'
+  /** Publication window label for provenance tooltips, e.g. "2023-01-01 → 2024-12-31". */
+  stationWindow?: string
 }>(), {
   reports: () => [],
   loading: false,
@@ -65,7 +72,10 @@ const props = withDefaults(defineProps<{
   query: '',
   filters: () => ({}),
   states: () => [],
-  statesError: ''
+  statesError: '',
+  stationLookup: null,
+  stationLookupState: 'idle',
+  stationWindow: ''
 })
 
 const emit = defineEmits<{
@@ -300,10 +310,85 @@ function placeName(insp: InspectionRecord): string {
   const st = (insp.st || '').trim()
   if (!loc) return st
   if (!st) return loc
+  // 'US' is a report-state bucket for border stations, not a place suffix —
+  // LAREDO TX must not render as "LAREDO TX US".
+  if (st.toUpperCase() === 'US') return loc
   const locU = loc.toUpperCase()
   const stU = st.toUpperCase()
   if (locU === stU || locU.endsWith(` ${stU}`)) return loc
   return `${loc} ${st}`
+}
+
+/** Labels the producer excludes from station_lookup (raw compare, uppercased here). */
+const STATION_EXCLUDED_LOCS = new Set(['ROADSIDE', 'UNKNOWN', 'NONE', 'N/A', 'NA'])
+
+/** Published row for this stop, or null: road row, no lookup, or no entry. */
+function stationDetail(insp: InspectionRecord): StationLookupRow | null {
+  if (insp.fac !== 'F' || !props.stationLookup || !insp.loc || !insp.st) return null
+  return props.stationLookup[`${insp.st}|${normalizeStationText(insp.loc)}`] ?? null
+}
+
+/** The published history row records the location text as the state only. */
+function stateOnlyPlace(insp: InspectionRecord): boolean {
+  if (insp.fac !== 'F' || !insp.loc || !insp.st) return false
+  return normalizeStationText(insp.loc) === insp.st.trim().toUpperCase()
+}
+
+/** A named F location the producer would key (length, exclusions, state-only). */
+function stationNamedLoc(insp: InspectionRecord): boolean {
+  if (insp.fac !== 'F' || !insp.loc || !insp.st) return false
+  const loc = normalizeStationText(insp.loc)
+  return loc.length > 2 && !STATION_EXCLUDED_LOCS.has(loc) && loc !== insp.st.trim().toUpperCase()
+}
+
+/** Named F location with no lookup entry while the lookup is loaded. */
+function stationBelowFloor(insp: InspectionRecord): boolean {
+  return stationNamedLoc(insp) && !stationDetail(insp) && props.stationLookupState === 'ready'
+}
+
+function stationSummary(insp: InspectionRecord): string {
+  const row = stationDetail(insp)
+  if (!row) return ''
+  const [code, total, , withOos, median] = row
+  const parts: string[] = []
+  if (code) parts.push(`Station ${code}`)
+  parts.push(`${total.toLocaleString('en-US')} scale insp`)
+  parts.push(total > 0 ? `${((withOos / total) * 100).toFixed(1)}% OOS` : '—')
+  if (median > 0) parts.push(`${median % 1 === 0 ? median : median.toFixed(1)} min median`)
+  return parts.join(' · ')
+}
+
+/** Name only — no DOT chip here, matching the /stats station table. */
+function stationTopLine(insp: InspectionRecord): string {
+  const row = stationDetail(insp)
+  if (!row || !row[6]) return ''
+  return row[7] ? `Top: ${row[6]} ×${row[7].toLocaleString('en-US')}` : `Top: ${row[6]}`
+}
+
+/** Provenance tooltip: file, window, formula, floor. */
+function stationTitle(insp: InspectionRecord): string {
+  const row = stationDetail(insp)
+  if (!row) return ''
+  const [code, total, withViol, withOos, median] = row
+  const head = `inspection_analytics.json${props.stationWindow ? ` · window ${props.stationWindow}` : ''}`
+  const figures = `${total.toLocaleString('en-US')} recorded scale (F) inspections${code ? ` · station ${code}` : ''}`
+    + ` · OOS rate = ${withOos}/${total} = ${total > 0 ? ((withOos / total) * 100).toFixed(1) : '0.0'}%`
+    + ` · median = ${median} min over rows with duration 1–360 min · ${withViol} with violations`
+  return `${head}\n${figures}\nF-only lookup; stations under 25 recorded scale inspections are not included.`
+}
+
+function placeTitle(insp: InspectionRecord): string {
+  const parts: string[] = [placeName(insp), insp.fac === 'F' ? 'Scale' : 'Road'].filter(Boolean)
+  const summary = stationSummary(insp)
+  if (summary) parts.push(`station detail: ${summary}`)
+  else if (stateOnlyPlace(insp)) parts.push('location recorded as state only')
+  else if (stationBelowFloor(insp)) parts.push('no matching station detail in the published lookup')
+  else if (insp.fac === 'F' && props.stationLookupState === 'missing' && stationNamedLoc(insp)) {
+    parts.push('weigh-station detail unavailable on this generation')
+  }
+  const shipper = insp.shipper || unitMatch(insp).shippers[0] || ''
+  if (shipper) parts.push(shipper)
+  return parts.join(' · ')
 }
 
 function inPulseWindow(date: number): boolean {
@@ -931,7 +1016,7 @@ defineExpose({ resetLocal })
               </template>
               <span v-else class="docket-unit-sub">Unit not on the roadside file for this stop</span>
             </div>
-            <div class="docket-place" :title="[placeName(insp), insp.fac === 'F' ? 'Scale' : 'Road', insp.shipper || unitMatch(insp).shippers[0] || ''].filter(Boolean).join(' · ')">
+            <div class="docket-place" :title="placeTitle(insp)">
               <NuxtLink
                 v-if="placeName(insp)"
                 :to="`/stats?state=${insp.st}&q=${encodeURIComponent(insp.loc || '')}`"
@@ -939,6 +1024,11 @@ defineExpose({ resetLocal })
                 :title="`Weigh station stats for ${placeName(insp)}`"
               >{{ placeName(insp) }}</NuxtLink>
               <span>{{ insp.fac === 'F' ? 'Scale' : 'Road' }}</span>
+              <template v-if="stationSummary(insp)">
+                <span class="docket-station" :title="stationTitle(insp)">{{ stationSummary(insp) }}</span>
+                <span v-if="stationTopLine(insp)" class="docket-station docket-station-top" :title="stationTitle(insp)">{{ stationTopLine(insp) }}</span>
+              </template>
+              <span v-else-if="stateOnlyPlace(insp)" class="docket-station docket-station-none" title="This history row records the location text as the state only. The published station lookup matches location text, so it cannot identify a station from this row.">State only — no station name</span>
               <span v-if="insp.shipper || unitMatch(insp).shippers[0]" class="docket-unit-sub">{{ insp.shipper || unitMatch(insp).shippers[0] }}</span>
             </div>
           </div>
@@ -1098,6 +1188,8 @@ defineExpose({ resetLocal })
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   margin-bottom: 8px;
 }
@@ -1105,7 +1197,7 @@ defineExpose({ resetLocal })
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 240px;
+  flex: 1 1 180px;
   min-width: 0;
   height: 32px;
   padding: 0 8px;
@@ -1129,6 +1221,13 @@ defineExpose({ resetLocal })
   outline: none;
 }
 .docket-search input::placeholder { color: var(--omc-slate-400); }
+/* Hide the browser's native search cancel button; this toolbar draws its own. */
+.docket-search input::-webkit-search-cancel-button,
+.docket-search input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
 .docket-search-clear {
   display: inline-flex;
   border: 0;
@@ -1136,6 +1235,7 @@ defineExpose({ resetLocal })
   color: var(--omc-slate-500);
   padding: 0;
   cursor: pointer;
+  flex: 0 0 auto;
 }
 .docket-cal {
   display: inline-flex;
@@ -1228,6 +1328,7 @@ defineExpose({ resetLocal })
   line-height: 1.35;
 }
 .docket-count {
+  flex: 0 0 auto;
   color: var(--omc-slate-500);
   font-size: 11px;
   white-space: nowrap;
@@ -1423,6 +1524,14 @@ defineExpose({ resetLocal })
   text-decoration: none;
 }
 .docket-loc-link:hover { color: #047857; text-decoration: underline; }
+.docket-station {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--omc-slate-500);
+}
+.docket-station-top { color: var(--omc-slate-600); font-weight: 600; }
+.docket-station-none { color: var(--omc-slate-400); font-style: italic; }
 .docket-stop {
   color: var(--omc-slate-600);
   font-size: 11px;

@@ -37,15 +37,23 @@ export interface DuckQueryOptions {
 export interface SerializedDuckDBConnection extends DuckDB.AsyncDuckDBConnection {
   queryBackground(sql: string, signal?: AbortSignal): Promise<DuckQueryTable>
 }
-interface QueueMeasurement { priority: DuckQueryPriority; queuedMs: number; queryMs: number }
+interface QueueMeasurement { priority: DuckQueryPriority; queuedMs: number; queryMs: number; sql: string }
+export interface DuckQueryReceipt { priority: DuckQueryPriority; queuedMs: number; queryMs: number; source: string; operation: string }
 const queryMeasurements: QueueMeasurement[] = []
 let queriesQueued = 0
 let queriesRunning = 0
-export function duckQueryQueueStats() {
+export function duckQueryQueueStats(): { queued: number; running: number; recent: DuckQueryReceipt[] } {
   return {
     queued: queriesQueued,
     running: queriesRunning,
-    recent: queryMeasurements.slice()
+    recent: queryMeasurements.map(({ priority, queuedMs, queryMs, sql }) => {
+      const source = /FROM\s+(?:read_parquet\()?'(?:https?:\/\/[^']*\/|omc_cache_[^']*_)?([^'/]+\.parquet)'/i.exec(sql)?.[1]
+        || (/\bDESCRIBE\b/i.test(sql) ? 'schema' : 'query')
+      const operation = /count\(\*\)\s+OVER\s*\(\)/i.test(sql) ? 'search+count'
+        : /\bDESCRIBE\b/i.test(sql) ? 'describe'
+        : /^\s*SELECT\b/i.test(sql) ? 'select' : 'other'
+      return { priority, queuedMs, queryMs, source, operation }
+    })
   }
 }
 
@@ -146,7 +154,7 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
               task.reject(error)
             } finally {
               queriesRunning = 0
-              queryMeasurements.push({ priority: task.priority, queuedMs, queryMs: performance.now() - started })
+              queryMeasurements.push({ priority: task.priority, queuedMs, queryMs: performance.now() - started, sql: task.sql })
               if (queryMeasurements.length > 200) queryMeasurements.shift()
             }
           }
@@ -473,7 +481,7 @@ export async function getCensusPulse(): Promise<CensusPulse | null> {
   const profile = `'${sqlLiteral(profileUrl)}'`
   const safety = `'${sqlLiteral(safetyUrl)}'`
   try {
-    const row = (await conn.query(`
+    const row = (await queryDuckDB(`
       WITH profile AS (
         SELECT dot, status, op_type, power_units, truck_units, carship, safety_rating
         FROM ${profile}
@@ -535,7 +543,7 @@ export async function getCensusPulse(): Promise<CensusPulse | null> {
     const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
     if (await remoteParquetAvailable(historyUrl)) {
       const history = `'${sqlLiteral(historyUrl)}'`
-      const hist = (await conn.query(`
+      const hist = (await queryDuckDB(`
         WITH profile AS (
           SELECT dot FROM ${profile} WHERE status IN ('A', 'P')
         ),
@@ -559,7 +567,7 @@ export async function getCensusPulse(): Promise<CensusPulse | null> {
         pulse.history_min = hist.history_min == null ? null : String(hist.history_min)
         pulse.history_max = hist.history_max == null ? null : String(hist.history_max)
       }
-      const levels = (await conn.query(`
+      const levels = (await queryDuckDB(`
         WITH profile AS (
           SELECT dot FROM ${profile} WHERE status IN ('A', 'P')
         ),
@@ -941,7 +949,7 @@ export async function getInsuranceFilings(dot: number): Promise<InsuranceFilingR
   if (state === 'absent') throw new Error('This snapshot does not include the insurance filing file.')
   if (state === 'unreadable') throw new Error('The insurance filing file could not be read from this snapshot\'s host. Check the connection and try again.')
   const source = sqlLiteral(url)
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     SELECT docket, form_code, type_code, class_code, company, policy_no, effective_date, max_cov_amount, underl_lim_amount, trans_date
     FROM '${source}'
     WHERE dot = ${clean}
@@ -1323,7 +1331,7 @@ export async function countCarrierInspections(dotNumber: number, extraWhere = ''
         const url = await resolveDataSource(db, 'carrier_signals.parquet')
         const cols = await availableColumns(conn, url)
         if (cols.has('history_total')) {
-          const res = await conn.query(`SELECT history_total FROM ${signals} WHERE dot = ${cleanDot}`)
+          const res = await queryDuckDB(`SELECT history_total FROM ${signals} WHERE dot = ${cleanDot}`)
           const row = res.toArray()[0] as { history_total?: number | null } | undefined
           if (row?.history_total != null) {
             return Number(row.history_total)
@@ -1337,7 +1345,7 @@ export async function countCarrierInspections(dotNumber: number, extraWhere = ''
 
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const from = historyUrl.startsWith('omc_cache_') ? `'${historyUrl}'` : `'${historyUrl}'`
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     SELECT count(*)::INTEGER AS n
     FROM ${from}
     WHERE dot = ${cleanDot} ${extraWhere}
@@ -1393,7 +1401,7 @@ async function readInspectionLevelMonths(): Promise<InspectionLevelMonth[] | nul
     const cols = await availableColumns(conn, historyUrl)
     if (!cols.has('date') || !cols.has('lvl')) return null
     const from = historyUrl.startsWith('omc_cache_') ? `'${historyUrl}'` : `'${sqlLiteral(historyUrl)}'`
-    const res = await conn.query(`
+    const res = await queryDuckDB(`
       SELECT (date / 100)::INTEGER AS month,
              CAST(lvl AS VARCHAR) AS lvl,
              count(*)::INTEGER AS n
@@ -1432,7 +1440,8 @@ async function queryCarrierInspections(dotNumber: number, limit: number, extraWh
   try {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
     const safeOffset = Math.max(0, Math.floor(offset))
-    const sql = await inspectionHistorySql(conn, historyUrl, `WHERE dot = ${cleanDot} ${extraWhere}`, 'ORDER BY date DESC', safeLimit, safeOffset)
+    const order = await runOrderNewestFirst(conn, historyUrl)
+    const sql = await inspectionHistorySql(conn, historyUrl, `WHERE dot = ${cleanDot} ${extraWhere}`, `ORDER BY ${order}`, safeLimit, safeOffset)
     const res = await conn.query(sql)
     return res.toArray().map(mapInspectionRow)
   } catch (err) {
@@ -1612,7 +1621,7 @@ async function readHistoryRunLengths(dots: number[]): Promise<Map<number, Histor
     GROUP BY dot
   `
   const bestRows = (await conn.query(sql)).toArray() as Array<Record<string, unknown>>
-  const nowRes = await conn.query(`
+  const nowRes = await queryDuckDB(`
     WITH ordered AS (
       SELECT dot::INTEGER AS dot,
         row_number() OVER (PARTITION BY dot ORDER BY ${orderNewest}) AS n,
@@ -1708,7 +1717,7 @@ export async function getCurrentCleanStreak(dotNumber: number): Promise<number |
       const url = await resolveDataSource(db, 'carrier_signals.parquet')
       const cols = await availableColumns(conn, url)
       if (cols.has('current_clean_streak')) {
-        const res = await conn.query(`SELECT current_clean_streak FROM ${signals} WHERE dot = ${cleanDot}`)
+        const res = await queryDuckDB(`SELECT current_clean_streak FROM ${signals} WHERE dot = ${cleanDot}`)
         const row = res.toArray()[0] as { current_clean_streak?: number | null } | undefined
         if (row && row.current_clean_streak !== undefined) {
           return row.current_clean_streak != null ? Number(row.current_clean_streak) : 0
@@ -1805,7 +1814,7 @@ async function loadHeavyCountGreens(): Promise<HeavyCountGreens> {
   const source = `'${sqlLiteral(safetyUrl)}'`
   const vehicle = filePointSql('vehicle_oos', 'vehicle_insp', 'vehicle_oos_rate', 'pool.vehicle_rate')
   const driver = filePointSql('driver_oos', 'driver_insp', 'driver_oos_rate', 'pool.driver_rate')
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     WITH pool AS (
       SELECT
         100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
@@ -1983,7 +1992,7 @@ async function roadsideSource(): Promise<string | null> {
     const url = await resolveDataSource(db, 'roadside_units.parquet')
     if (!(await remoteParquetAvailable(url))) return null
     const source = `'${sqlLiteral(url)}'`
-    const described = await conn.query(`DESCRIBE SELECT * FROM ${source}`)
+    const described = await queryDuckDB(`DESCRIBE SELECT * FROM ${source}`)
     const names = new Set(described.toArray().map((row: { column_name?: string }) => String(row.column_name)))
     if (!names.has('unsafe_viol') || !names.has('report_number')) return null
     return source
@@ -2027,7 +2036,7 @@ export async function getCategoryHits(dots: number[]): Promise<Map<number, Categ
   const signals = await signalsSource()
   if (signals) {
     const { conn } = await getDuckDB()
-    const res = await conn.query(`
+    const res = await queryDuckDB(`
       SELECT dot, cat_stops, cat_unsafe, cat_hos, cat_maint, cat_drugs, cat_hazmat, cat_fitness
       FROM ${signals}
       WHERE dot IN (${ids.join(',')})
@@ -2069,7 +2078,7 @@ export async function getVinSeenCounts(dots: number[]): Promise<Map<number, numb
   const out = new Map<number, number>()
   if (!ids.length) return out
   const { conn } = await getDuckDB()
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     SELECT dot, vin_seen FROM ${signals} WHERE dot IN (${ids.join(',')})
   `)
   for (const row of res.toArray() as Array<Record<string, unknown>>) {
@@ -2134,7 +2143,7 @@ async function buildRunTable(): Promise<boolean> {
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const history = `'${sqlLiteral(historyUrl)}'`
   const order = await runOrder(conn, historyUrl)
-  await conn.query(`
+  await queryDuckDB(`
     CREATE OR REPLACE TEMP TABLE run_best AS
     WITH ordered AS (
       SELECT dot,
@@ -2225,7 +2234,7 @@ async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunP
   if (signals) {
     const { conn } = await getDuckDB()
     const values = dots.map(dot => `(${dot})`).join(', ')
-    const res = await conn.query(`
+    const res = await queryDuckDB(`
       WITH v AS (
         SELECT dot, rank() OVER (ORDER BY run_vclear DESC)::INTEGER AS place,
           count(*) OVER ()::INTEGER AS carriers
@@ -2252,7 +2261,7 @@ async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunP
   }
   const { conn } = await getDuckDB()
   const values = dots.map(dot => `(${dot})`).join(', ')
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     WITH v AS (
       SELECT dot, rank() OVER (ORDER BY streak DESC)::INTEGER AS place,
         count(*) OVER ()::INTEGER AS carriers
@@ -2306,7 +2315,7 @@ export function getClearRunPlaces(dotNumber: number): Promise<ClearRunPlaces> {
 }
 
 async function describeSource(conn: { query: (sql: string) => Promise<{ toArray: () => unknown[] }> }, source: string): Promise<Set<string>> {
-  const res = await conn.query(`DESCRIBE SELECT * FROM ${source}`)
+  const res = await queryDuckDB(`DESCRIBE SELECT * FROM ${source}`)
   return new Set<string>((res.toArray() as Array<{ column_name?: string }>).map(row => String(row.column_name)))
 }
 
@@ -2321,7 +2330,7 @@ async function standoutStreakBoards(signalsSql: string): Promise<{
   const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
   const safety = `'${sqlLiteral(safetyUrl)}'`
   const details = `'${sqlLiteral(detailsUrl)}'`
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     WITH names AS (${profileNamesSql(details)}),
     insp AS (
       SELECT dot_number AS dot, max(last_insp_date) AS last_insp
@@ -2718,7 +2727,7 @@ export async function getCategoryGapBoards(): Promise<CategoryGapBoard[] | null>
         )
       ) WHERE step <= 100`).join('\n      UNION ALL')
   try {
-    await conn.query(`
+    await queryDuckDB(`
       CREATE OR REPLACE TEMP TABLE gap_scored AS
       WITH details AS (
         SELECT dot, name, city, st, power_units FROM (
@@ -2780,7 +2789,7 @@ export async function getCategoryGapBoards(): Promise<CategoryGapBoard[] | null>
         LEFT JOIN ${signals} s ON s.dot = u.dot
       )
     `)
-    const res = await conn.query(`
+    const res = await queryDuckDB(`
       WITH heads AS (${arms})
       SELECT h.kind, h.gap, h.tied, h.dot, d.name, d.city, d.st, d.last_insp, d.run_dclear
       FROM heads h
@@ -2846,7 +2855,7 @@ export async function getMeanFilePointTop(): Promise<Map<number, MeanFilePointPl
   const vehicle = filePointSql('s.vehicle_oos', 's.vehicle_insp', 's.vehicle_oos_rate', 'pool.vehicle_rate')
   const driver = filePointSql('s.driver_oos', 's.driver_insp', 's.driver_oos_rate', 'pool.driver_rate')
   try {
-    const res = await conn.query(`
+    const res = await queryDuckDB(`
       WITH pool AS (
         SELECT
           100.0 * sum(vehicle_oos) FILTER (WHERE vehicle_insp > 0) / nullif(sum(vehicle_insp) FILTER (WHERE vehicle_insp > 0), 0) AS vehicle_rate,
@@ -2891,14 +2900,26 @@ export interface OosRatePlace {
 
 /** Place by the recorded out-of-service rate among carriers with at least five inspections of that kind.
  *  Place 1 is the lowest rate. A carrier under five inspections is omitted. Null means the query failed. */
-export async function getOosRatePlaces(dotNumber: number): Promise<{ vehicle: OosRatePlace | null; driver: OosRatePlace | null } | null> {
+export async function getOosRatePlaces(dotNumber: number, signal?: AbortSignal): Promise<{ vehicle: OosRatePlace | null; driver: OosRatePlace | null } | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
   const { db, conn } = await getDuckDB()
+  const signals = await signalsSource()
+  if (signals) {
+    const url = await resolveDataSource(db, 'carrier_signals.parquet')
+    const columns = await availableColumns(conn, url)
+    if (columns.has('vehicle_place') && columns.has('driver_place')) {
+      const row = (await queryDuckDB(`SELECT vehicle_place, vehicle_of, driver_place, driver_of FROM ${signals} WHERE dot = ${dot}`, { signal })).toArray()[0] as Record<string, number | null> | undefined
+      if (row) return {
+        vehicle: row.vehicle_place == null ? null : { place: Number(row.vehicle_place), carriers: Number(row.vehicle_of || 0) },
+        driver: row.driver_place == null ? null : { place: Number(row.driver_place), carriers: Number(row.driver_of || 0) },
+      }
+    }
+  }
   const safetyUrl = await resolveDataSource(db, 'safety.parquet')
   const safety = `'${sqlLiteral(safetyUrl)}'`
   try {
-    const row = (await conn.query(`
+    const row = (await queryDuckDB(`
       WITH mine AS (
         SELECT vehicle_insp, vehicle_oos_rate, driver_insp, driver_oos_rate
         FROM ${safety} WHERE dot_number = ${dot}
@@ -2914,7 +2935,7 @@ export async function getOosRatePlaces(dotNumber: number): Promise<{ vehicle: Oo
           (SELECT count(*)::INTEGER FROM ${safety} WHERE driver_insp >= 5 AND driver_oos_rate < (SELECT driver_oos_rate FROM mine)) + 1
         END AS driver_place,
         (SELECT count(*)::INTEGER FROM ${safety} WHERE driver_insp >= 5) AS driver_of
-    `)).toArray()[0] as Record<string, number | null> | undefined
+    `, { signal })).toArray()[0] as Record<string, number | null> | undefined
     if (!row) return { vehicle: null, driver: null }
     const place = (p: number | null | undefined, of: number | null | undefined, insp: number | null | undefined): OosRatePlace | null => {
       if (insp == null || Number(insp) < 5 || p == null) return null
@@ -2938,20 +2959,29 @@ export interface HistoryMix {
 }
 
 /** States and facility split for one USDOT in the history file. F is a scale. R is the roadside. */
-export async function getHistoryMix(dotNumber: number): Promise<HistoryMix | null> {
+export async function getHistoryMix(dotNumber: number, signal?: AbortSignal): Promise<HistoryMix | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
   const { db, conn } = await getDuckDB()
+  const signals = await signalsSource()
+  if (signals) {
+    const url = await resolveDataSource(db, 'carrier_signals.parquet')
+    const columns = await availableColumns(conn, url)
+    if (columns.has('history_scale_rows') && columns.has('history_road_rows')) {
+      const row = (await queryDuckDB(`SELECT history_total, history_states, history_scale_rows, history_road_rows FROM ${signals} WHERE dot = ${dot}`, { signal })).toArray()[0] as Record<string, number | null> | undefined
+      if (row) return { rows: Number(row.history_total || 0), states: Number(row.history_states || 0), scaleRows: Number(row.history_scale_rows || 0), roadRows: Number(row.history_road_rows || 0) }
+    }
+  }
   const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
   const history = `'${sqlLiteral(historyUrl)}'`
   try {
-    const row = (await conn.query(`
+    const row = (await queryDuckDB(`
       SELECT count(*)::INTEGER AS rows,
         count(DISTINCT st) FILTER (WHERE st IS NOT NULL AND st <> '')::INTEGER AS states,
         count(*) FILTER (WHERE fac = 'F')::INTEGER AS scale_rows,
         count(*) FILTER (WHERE fac = 'R')::INTEGER AS road_rows
       FROM ${history} WHERE dot = ${dot}
-    `)).toArray()[0] as { rows?: number; states?: number; scale_rows?: number; road_rows?: number } | undefined
+    `, { signal })).toArray()[0] as { rows?: number; states?: number; scale_rows?: number; road_rows?: number } | undefined
     if (!row) return null
     return {
       rows: Number(row.rows || 0),
@@ -2973,19 +3003,31 @@ export interface ShipperShare {
 
 /** The busiest shipper name and its share of this USDOT's named shipper rows.
  *  A blank shipper is not in the denominator. */
-export async function getTopShipperShare(dotNumber: number): Promise<ShipperShare | null> {
+export async function getTopShipperShare(dotNumber: number, signal?: AbortSignal): Promise<ShipperShare | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
   const { db, conn } = await getDuckDB()
+  const signals = await signalsSource()
+  if (signals) {
+    const url = await resolveDataSource(db, 'carrier_signals.parquet')
+    const columns = await availableColumns(conn, url)
+    if (columns.has('shipper_top') && columns.has('shipper_named_loads')) {
+      const row = (await queryDuckDB(`SELECT shipper_top, shipper_top_loads, shipper_named_loads FROM ${signals} WHERE dot = ${dot}`, { signal })).toArray()[0] as Record<string, string | number | null> | undefined
+      if (row) {
+        const shipper = String(row.shipper_top || '').trim()
+        return shipper && Number(row.shipper_top_loads) > 0 ? { shipper, loads: Number(row.shipper_top_loads), namedLoads: Number(row.shipper_named_loads || row.shipper_top_loads) } : null
+      }
+    }
+  }
   const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
   const shippers = `'${sqlLiteral(shippersUrl)}'`
   try {
-    const row = (await conn.query(`
+    const row = (await queryDuckDB(`
       SELECT shipper, loads::INTEGER AS loads, sum(loads) OVER ()::INTEGER AS named_loads
       FROM ${shippers} WHERE dot = ${dot}
       ORDER BY loads DESC, last_date DESC
       LIMIT 1
-    `)).toArray()[0] as { shipper?: string; loads?: number; named_loads?: number } | undefined
+    `, { signal })).toArray()[0] as { shipper?: string; loads?: number; named_loads?: number } | undefined
     const name = String(row?.shipper || '').trim()
     if (!row || !name || !row.loads) return null
     return { shipper: name, loads: Number(row.loads), namedLoads: Number(row.named_loads || row.loads) }
@@ -3060,14 +3102,27 @@ function parquetSource(src: string): string {
 
 const columnCache = new Map<string, Set<string>>()
 const columnTasks = new Map<string, Promise<Set<string>>>()
+// DESCRIBE types per returned column set, keyed by set identity so colExpr()
+// can tell an integer column from a text one without a second round trip.
+const columnTypes = new WeakMap<Set<string>, Map<string, string>>()
+
+/** DuckDB type family: integers carry the PlainSkip workaround, text does not. */
+function isIntegerType(type: string | undefined): boolean {
+  return !!type && /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|INT\d+|UINT\d+)/i.test(type.trim())
+}
+
 export async function availableColumns(conn: any, url: string): Promise<Set<string>> {
   const hit = columnCache.get(url)
   if (hit) return hit
   const running = columnTasks.get(url)
   if (running) return running
   const fromClause = url.startsWith('omc_cache_') ? `'${url}'` : `'${url}'`
-  const task = conn.query(`DESCRIBE SELECT * FROM ${fromClause}`).then((res: any) => {
-    const cols = new Set<string>(res.toArray().map((r: any) => String(r.column_name)))
+  const task = queryDuckDB(`DESCRIBE SELECT * FROM ${fromClause}`).then((res: any) => {
+    const rows = res.toArray() as Array<{ column_name?: string; column_type?: string }>
+    const cols = new Set<string>(rows.map(r => String(r.column_name)))
+    const types = new Map<string, string>()
+    for (const row of rows) types.set(String(row.column_name), String(row.column_type ?? ''))
+    columnTypes.set(cols, types)
     columnCache.set(url, cols)
     return cols
   }).finally(() => columnTasks.delete(url))
@@ -3078,11 +3133,14 @@ function colExpr(prefix: string, cols: Set<string>, name: string, alias?: string
   const as = alias ?? name
   if (!cols.has(name)) return `NULL AS ${as}`
   const qual = prefix ? `${prefix}.` : ''
-  // DuckDB-WASM 1.5.4 throws "PlainSkip not implemented" when a filter skips
-  // rows of bipd_insurance_required. That column is INT32 PLAIN. Adding zero
-  // makes the scan materialize the page. NULL + 0 is still NULL, and a stored
-  // integer (older generations put cargo_req here) is unchanged.
-  if (name === 'bipd_insurance_required') return `(${qual}${name} + 0) AS ${as}`
+  // DuckDB-WASM throws "PlainSkip not implemented" when a filter skips rows of a
+  // PLAIN INT32 bipd_insurance_required. Adding zero makes the scan materialize
+  // the page. NULL + 0 is still NULL, and a stored integer is unchanged. The
+  // workaround only applies to an integer column: when the artifact stores this
+  // as VARCHAR, `+ 0` is a Binder Error that kills the whole profile query.
+  if (name === 'bipd_insurance_required' && isIntegerType(columnTypes.get(cols)?.get(name))) {
+    return `(${qual}${name} + 0) AS ${as}`
+  }
   return alias ? `${qual}${name} AS ${alias}` : `${qual}${name}`
 }
 
@@ -3709,7 +3767,7 @@ async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<C
   const url = await resolveDataSource(db, 'inactive_census.parquet')
   const source = sqlLiteral(url)
   const where = mcOnly ? `mc = ${num}` : `dot = ${num}`
-  const res = await conn.query(`SELECT * FROM '${source}' WHERE ${where} LIMIT 2`)
+  const res = await queryDuckDB(`SELECT * FROM '${source}' WHERE ${where} LIMIT 2`)
   const rows = res.toArray() as Record<string, string>[]
   if (rows.length !== 1) return null
   const row = rows[0]!
@@ -3843,7 +3901,7 @@ export async function getAuthorityHistory(dot: number): Promise<AuthorityEvent[]
   if (state === 'absent') throw new Error('This snapshot does not include the authority history file.')
   if (state === 'unreadable') throw new Error('The authority history file could not be read from this snapshot\'s host. Check the connection and try again.')
   const source = sqlLiteral(url)
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     SELECT docket, authority, action, served, disposition, disposition_served
     FROM '${source}'
     WHERE dot = ${clean}
@@ -3872,7 +3930,7 @@ export interface SharedEquipmentHit {
 }
 
 /** Other USDOTs that recorded the same VIN string. Not a company link and not a risk grade. */
-export async function getSharedEquipment(dot: number, vins: string[]): Promise<SharedEquipmentHit[]> {
+export async function getSharedEquipment(dot: number, vins: string[], signal?: AbortSignal): Promise<SharedEquipmentHit[]> {
   const cleanDot = Math.floor(dot)
   const keys = [...new Set(vins.map(v => v.trim().toUpperCase().replace(/\s/g, '')).filter(v => /^[A-HJ-NPR-Z0-9]{17}$/.test(v) && !/^(.)\1{16}$/.test(v)))].slice(0, 40)
   if (!keys.length || !Number.isSafeInteger(cleanDot) || cleanDot <= 0) return []
@@ -3886,7 +3944,7 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
     ? `strftime(min(${ddMonYyToDateSql('insp_date')}), '%Y-%m-%d') AS first_date,
         strftime(max(${ddMonYyToDateSql('insp_date')}), '%Y-%m-%d') AS last_date`
     : `CAST(NULL AS VARCHAR) AS first_date, CAST(NULL AS VARCHAR) AS last_date`
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     WITH hits AS (
       SELECT vin_norm, dot, count(*)::INTEGER AS n,
         ${dateExpr}
@@ -3901,7 +3959,7 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
     WHERE w.carriers <= 30
     ORDER BY w.carriers DESC, h.n DESC
     LIMIT 40
-  `)
+  `, { signal })
   const raw = res.toArray() as Array<Record<string, unknown>>
   if (!idxCols.has('insp_date') && raw.length) {
     const roadUrl = await resolveDataSource(db, 'roadside_units.parquet').catch(() => null)
@@ -3910,7 +3968,7 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
       if (roadCols.has('ymd') && roadCols.has('vin')) {
         const dotsForDates = [...new Set(raw.map(row => Number(row.dot)).filter(n => Number.isSafeInteger(n) && n > 0))]
         if (dotsForDates.length) {
-          const dated = await conn.query(`
+          const dated = await queryDuckDB(`
             SELECT upper(regexp_replace(vin, '\\s', '', 'g')) AS vin_norm, dot,
               strftime(try_strptime(printf('%08d', min(ymd)), '%Y%m%d'), '%Y-%m-%d') AS first_date,
               strftime(try_strptime(printf('%08d', max(ymd)), '%Y%m%d'), '%Y-%m-%d') AS last_date
@@ -3919,7 +3977,7 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
               AND upper(regexp_replace(vin, '\\s', '', 'g')) IN (${list})
               AND ymd IS NOT NULL
             GROUP BY 1, 2
-          `)
+          `, { signal })
           const dates = new Map<string, { first: string; last: string }>()
           for (const row of dated.toArray() as Array<Record<string, unknown>>) {
             dates.set(`${row.vin_norm}|${row.dot}`, {
@@ -3942,7 +4000,7 @@ export async function getSharedEquipment(dot: number, vins: string[]): Promise<S
   if (dots.length) {
     const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
     const details = sqlLiteral(detailsUrl)
-    const named = await conn.query(`SELECT dot, name FROM '${details}' WHERE dot IN (${dots.join(',')})`)
+    const named = await queryDuckDB(`SELECT dot, name FROM '${details}' WHERE dot IN (${dots.join(',')})`, { signal })
     for (const row of named.toArray() as Array<Record<string, unknown>>) names.set(Number(row.dot), String(row.name || ''))
   }
   return raw.map(row => ({
@@ -4062,7 +4120,7 @@ async function lookupInspectionId(inspectionId: string): Promise<InspectionSearc
   const cols = await availableColumns(conn, historyUrl)
   if (!cols.has('inspection_id')) return null
   const source = sqlLiteral(historyUrl)
-  const res = await conn.query(`
+  const res = await queryDuckDB(`
     SELECT inspection_id, dot, report_no, st, date
     FROM '${source}'
     WHERE inspection_id = '${inspectionId}'
@@ -4115,7 +4173,7 @@ async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'
     const cols = await availableColumns(conn, historyUrl)
     if (cols.has('report_no')) {
       const source = sqlLiteral(historyUrl)
-      const res = await conn.query(`
+      const res = await queryDuckDB(`
         SELECT DISTINCT dot, report_no, st, date
         FROM '${source}'
         WHERE upper(trim(CAST(report_no AS VARCHAR))) = '${key}' AND dot IS NOT NULL
@@ -4134,7 +4192,7 @@ async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'
       const roadCols = await availableColumns(conn, roadUrl)
       if (roadCols.has('report_number')) {
         const source = sqlLiteral(roadUrl)
-        const res = await conn.query(`
+        const res = await queryDuckDB(`
           SELECT DISTINCT dot, upper(trim(CAST(report_state AS VARCHAR))) AS report_state,
             CAST(insp_date AS VARCHAR) AS insp_date,
             upper(trim(CAST(report_number AS VARCHAR))) AS report_number
@@ -4156,7 +4214,7 @@ async function lookupReportNumber(db: Awaited<ReturnType<typeof getDuckDB>>['db'
     const cols = await availableColumns(conn, idxUrl)
     if (!cols.has('report_number')) return hits
     const source = sqlLiteral(idxUrl)
-    const res = await conn.query(`
+    const res = await queryDuckDB(`
       SELECT DISTINCT dot, upper(trim(CAST(report_state AS VARCHAR))) AS report_state, CAST(insp_date AS VARCHAR) AS insp_date, upper(trim(CAST(report_number AS VARCHAR))) AS report_number
       FROM '${source}'
       WHERE upper(trim(report_number)) = '${key}' AND dot IS NOT NULL
@@ -4219,7 +4277,7 @@ async function searchCarriersInner(
     const escapedShort = sqlLiteral(withoutCountry)
     const detailsSource = `'${sqlLiteral(detailsUrl)}'`
     try {
-      const idxRes = await conn.query(`
+      const idxRes = await queryDuckDB(`
         SELECT DISTINCT dot FROM ${detailsSource}
         WHERE insight_address_key IS NOT NULL
           AND status = 'A'
@@ -4892,7 +4950,7 @@ export async function getFleetStepLeaders(limit = 8): Promise<{ trucks: FleetSte
       WHERE rn = 1
       ORDER BY delta DESC
     `
-    const fleetEvents = Number((await conn.query(`
+    const fleetEvents = Number((await queryDuckDB(`
       SELECT count(*) AS n FROM '${changesUrl}'
       WHERE change_type IN ('power_units_changed', 'cdl_drivers_changed')
         AND epoch(coalesce(source_updated_at, first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - 180 * 86400 FROM '${changesUrl}')
@@ -5043,14 +5101,14 @@ export async function getChangeTypeCarrierPage(changeTypes: string[], offset = 0
   const details = `'${sqlLiteral(detailsUrl)}'`
   const typeSql = types.map(type => `'${sqlLiteral(type)}'`).join(',')
   const where = `ch.change_type IN (${typeSql})`
-  const countRes = await conn.query(`
+  const countRes = await queryDuckDB(`
     SELECT count(DISTINCT ch.dot)::INTEGER AS total
     FROM ${src} ch
     JOIN (SELECT DISTINCT dot FROM ${details}) c ON c.dot = ch.dot
     WHERE ${where}
   `)
   const total = Number(countRes.toArray()[0]?.total ?? 0)
-  const page = await conn.query(`
+  const page = await queryDuckDB(`
     SELECT ch.dot
     FROM ${src} ch
     JOIN (SELECT DISTINCT dot FROM ${details}) c ON c.dot = ch.dot
@@ -5073,9 +5131,9 @@ export async function getFilingChangeCarrierPage(offset = 0, limit = 50, windowD
   const changesUrl = await resolveDataSource(db, 'changes.parquet')
   const src = `'${sqlLiteral(changesUrl)}'`
   const where = `category IN (${FILING_CHANGE_SQL}) AND epoch(coalesce(source_updated_at, first_observed_at)) >= (SELECT max(epoch(coalesce(source_updated_at, first_observed_at))) - ${Math.floor(windowDays) * 86400} FROM ${src})`
-  const countRes = await conn.query(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
+  const countRes = await queryDuckDB(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
   const total = Number(countRes.toArray()[0]?.total ?? 0)
-  const page = await conn.query(`
+  const page = await queryDuckDB(`
     SELECT dot
     FROM ${src}
     WHERE ${where}
@@ -5105,9 +5163,9 @@ export async function getInsightKeyCarrierPage(
   const src = `'${sqlLiteral(detailsUrl)}'`
   const list = usable.map(key => `'${sqlLiteral(key)}'`).join(',')
   const where = `${column} IN (${list})`
-  const countRes = await conn.query(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
+  const countRes = await queryDuckDB(`SELECT count(DISTINCT dot)::INTEGER AS total FROM ${src} WHERE ${where}`)
   const total = Number(countRes.toArray()[0]?.total ?? 0)
-  const page = await conn.query(`
+  const page = await queryDuckDB(`
     SELECT DISTINCT dot
     FROM ${src}
     WHERE ${where}
@@ -5134,7 +5192,7 @@ async function getCarrierChangeSummaryInner(windowDays: number | null = 1, dot?:
   }
   conditions.push(`category IN (${FILING_CHANGE_SQL})`)
   const timeCondition = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-  const result = await conn.query(`
+  const result = await queryDuckDB(`
     SELECT category, count(*)::INTEGER AS change_count
     FROM '${changesUrl}' ${timeCondition}
     GROUP BY category
@@ -5259,13 +5317,13 @@ async function inactiveFilingsOnKey(
   try {
     const url = await resolveDataSource(db, 'inactive_contacts.parquet')
     const source = `'${url}'`
-    const countRes = await conn.query(`
+    const countRes = await queryDuckDB(`
       SELECT count(DISTINCT dot)::INTEGER AS total
       FROM ${source}
       WHERE ${colName} = '${escapedKey}'
     `)
     const inactiveTotal = Number(countRes.toArray()[0]?.total ?? 0)
-    const dataRes = await conn.query(`
+    const dataRes = await queryDuckDB(`
       SELECT dot, name, street, city, st, zip
       FROM ${source}
       WHERE ${colName} = '${escapedKey}'

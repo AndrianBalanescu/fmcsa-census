@@ -34,6 +34,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: string | string[]]
+  open: []
 }>()
 
 const open = ref(false)
@@ -174,6 +175,7 @@ function onKey(event: KeyboardEvent) {
 watch(open, async (isOpen) => {
   if (typeof window === 'undefined') return
   if (isOpen) {
+    emit('open')
     window.addEventListener('pointerdown', onDocPointer, true)
     window.addEventListener('resize', onWin)
     window.addEventListener('scroll', onWin, true)

@@ -610,7 +610,7 @@ function onMoreClick(event: MouseEvent) {
           :placeholder="vehicleLoading ? 'Loading…' : 'Any'"
           aria-label="Vehicle make"
           @update:model-value="onMake"
-          @click="loadVehicleVocab"
+          @open="loadVehicleVocab"
         />
 
         <button type="button" class="fx-more" :class="{ on: moreLive > 0 }" @click="moreOpen = true">

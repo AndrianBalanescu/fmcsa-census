@@ -107,7 +107,9 @@ async function onFile(event: Event) {
       <p v-if="hasKey" class="text-sm font-semibold text-emerald-800">
         {{ qcPersistent ? 'A key is saved in this browser.' : 'A key is saved for this tab.' }} The value is not shown again.
       </p>
+      <label for="qcmobile-web-key" class="block text-sm font-semibold text-slate-800">QCMobile web key</label>
       <input
+        id="qcmobile-web-key"
         v-model="keyDraft"
         type="password"
         autocomplete="off"
@@ -211,7 +213,7 @@ async function onFile(event: Event) {
         <button type="button" class="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold" @click="exportSettings">Export JSON</button>
         <button type="button" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold" @click="fileInput?.click()">Import JSON</button>
         <button type="button" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold" @click="clearSearchHistory">Clear search history</button>
-        <input ref="fileInput" type="file" accept="application/json,.json" class="hidden" @change="onFile">
+        <input ref="fileInput" type="file" accept="application/json,.json" class="hidden" aria-label="Import settings JSON" @change="onFile">
       </div>
       <p v-if="importError" class="text-xs text-rose-700">{{ importError }}</p>
       <p v-if="historyNote" class="text-xs text-slate-600">{{ historyNote }}</p>

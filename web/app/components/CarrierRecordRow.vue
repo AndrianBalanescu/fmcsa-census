@@ -32,6 +32,7 @@ const fleetLoaded = ref(false)
 const fleetError = ref<string | null>(null)
 let observer: IntersectionObserver | undefined
 let started = false
+let inspectionRequest = 0
 async function loadFleet() {
   if (fleetLoading.value || fleetLoaded.value) return
   fleetLoading.value = true; fleetError.value = null
@@ -40,13 +41,15 @@ async function loadFleet() {
   finally { fleetLoading.value = false }
 }
 async function loadInspections(range: { start: number; end: number } | null = inspectionRange.value, page = inspectionPage.value) {
+  const request = ++inspectionRequest
+  const dot = props.carrier.dot
   inspectionLoading.value = true
   inspectionError.value = null
   inspectionRange.value = range
   inspectionPage.value = Math.max(1, page)
   try {
     const result = await loadDocketPage({
-      dot: props.carrier.dot,
+      dot,
       page: inspectionPage.value,
       pageSize: DOCKET_PAGE_SIZE,
       start: range?.start ?? null,
@@ -55,13 +58,16 @@ async function loadInspections(range: { start: number; end: number } | null = in
       focusQuery: props.focusQuery,
       filters: inspectionFilters.value
     })
+    if (request !== inspectionRequest || props.carrier.dot !== dot) return
     inspections.value = result.rows
     inspectionTotal.value = result.total
     inspectionPage.value = result.page
   } catch (error) {
-    inspectionError.value = error instanceof Error ? error.message : String(error)
+    if (request === inspectionRequest && props.carrier.dot === dot) {
+      inspectionError.value = error instanceof Error ? error.message : String(error)
+    }
   } finally {
-    inspectionLoading.value = false
+    if (request === inspectionRequest) inspectionLoading.value = false
   }
 }
 function onSelectWindow(range: { start: number; end: number } | null) {
@@ -93,13 +99,11 @@ async function loadInspectionStates() {
 async function start() {
   if (started) return
   started = true
-  void loadFleet()
+  // The visible docket enters the serialized DuckDB queue before roadside,
+  // states and streak queries. Promise.all does not parallelize this worker.
   try {
-    const [, streak] = await Promise.all([
-      loadInspections(null, 1),
-      getCurrentCleanStreak(props.carrier.dot),
-      loadInspectionStates()
-    ])
+    await loadInspections(null, 1)
+    const [, streak] = await Promise.all([loadFleet(), getCurrentCleanStreak(props.carrier.dot), loadInspectionStates()])
     cleanStreak.value = streak
   }
   catch (error) { inspectionError.value = error instanceof Error ? error.message : String(error) }
@@ -125,11 +129,14 @@ onMounted(() => {
   }, { rootMargin: '300px' })
   if (root.value) observer.observe(root.value)
 })
-onUnmounted(() => observer?.disconnect())
+onUnmounted(() => {
+  inspectionRequest++
+  observer?.disconnect()
+})
 </script>
 <template>
   <div ref="root" class="main-carrier-record">
-    <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :vintage="vintage || null" :market="market" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="DOCKET_PAGE_SIZE" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" @load-fleet="loadFleet" @select-window="onSelectWindow" @docket-page="onDocketPage" @docket-query="onDocketQuery" @docket-filters="onDocketFilters" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
+    <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :vintage="vintage || null" :market="market" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="DOCKET_PAGE_SIZE" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" :load-secondary="started && !inspectionLoading" @load-fleet="loadFleet" @select-window="onSelectWindow" @docket-page="onDocketPage" @docket-query="onDocketQuery" @docket-filters="onDocketFilters" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
       <template #watch><slot name="watch" /></template>
       <template #tools><slot name="tools" /></template>
     </SemanticCarrierRow>

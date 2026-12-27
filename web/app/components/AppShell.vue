@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute } from '#imports'
 import { useNationalDesk } from '~/composables/useNationalDesk'
+import { useDatasetSync } from '~/composables/useDatasetSync'
 import {
   Search,
   BarChart3,
@@ -19,6 +20,12 @@ import {
 
 const route = useRoute()
 const { phase: nationalPhase, shown: nationalShown } = useNationalDesk()
+const { meta: datasetMeta, startDatasetWatch } = useDatasetSync()
+onMounted(startDatasetWatch)
+const carrierCountBadge = computed(() => {
+  const count = datasetMeta.value?.row_counts?.carriers_details ?? datasetMeta.value?.email_coverage?.total_carriers
+  return Number.isSafeInteger(count) && count! > 0 ? `${(count! / 1_000_000).toFixed(2)}M` : 'n/a'
+})
 const mobileOpen = ref(false)
 const isCollapsed = ref(false)
 const drawerRef = ref<HTMLElement | null>(null)
@@ -194,7 +201,7 @@ const navSections = computed<NavSection[]>(() => [
         to: '/',
         exact: true,
         icon: Search,
-        badge: '2.25M',
+        badge: carrierCountBadge.value,
         description: 'FMCSA carrier records, authority, fleet and safety, queried in the browser'
       },
       {
@@ -509,6 +516,7 @@ function isTabActive(tab: string): boolean {
           <DeskCycle v-if="nationalShown" :phase="nationalPhase" />
           <!-- EIA weekly diesel, one price per candle -->
           <FooterStatsStrip />
+          <HarvestStatus compact />
           <FooterRunLine />
         </div>
         <RoadBar label="Footer" made>

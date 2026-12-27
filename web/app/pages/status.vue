@@ -458,6 +458,8 @@ useHead({
     <p v-if="loading && !meta" class="status-wait"><RefreshCw class="w-4 h-4 animate-spin" /> Reading the snapshot manifest…</p>
     <p v-else-if="error" class="status-error">{{ error }}</p>
 
+    <HarvestStatus />
+
     <section id="cut" class="cut">
       <div class="cut-copy">
         <p class="kicker on-light">How the search stays in the tab</p>
