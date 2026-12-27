@@ -205,10 +205,10 @@ const heartbeatAge = computed(() => heartbeatMs.value == null ? '' : fmtAge(now.
 function outcomeText(hb: HarvestHeartbeat): string {
   const stage = hb.stage ? ` at ${hb.stage}` : ''
   switch (hb.outcome) {
-    case 'no_change': return 'no change'
-    case 'deferred': return 'change deferred to a later tick'
+    case 'no_change': return `no change; last published ${hb.last_published?.generation ?? 'generation unknown'}`
+    case 'deferred': return `change deferred to a later tick; last published ${hb.last_published?.generation ?? 'generation unknown'}`
     case 'published': return `published ${hb.last_published?.generation ?? 'a new generation'}`
-    case 'unchanged': return 'content unchanged'
+    case 'unchanged': return `content unchanged; last published ${hb.last_published?.generation ?? 'generation unknown'}`
     case 'harvested': return 'harvest complete'
     case 'failed': return `failed${stage}`
     default: return hb.outcome || 'unknown'
@@ -367,7 +367,7 @@ const compactReady = computed(() =>
     </div>
 
     <p v-if="heartbeat?.last_failure && heartbeat.outcome !== 'failed'" class="note">
-      Last recorded timer failure: {{ heartbeat.last_failure.stage ?? 'unknown stage' }} (exit {{ heartbeat.last_failure.exit_code ?? '?' }}) at {{ heartbeat.last_failure.at ? fmtUtc(stampMs(heartbeat.last_failure.at) ?? 0) : '—' }}; a later tick succeeded.
+      Earlier timer failure: {{ heartbeat.last_failure.stage ?? 'unknown stage' }} (exit {{ heartbeat.last_failure.exit_code ?? '?' }}) at {{ heartbeat.last_failure.at ? fmtUtc(stampMs(heartbeat.last_failure.at) ?? 0) : '—' }}; recovery confirmed at {{ heartbeat.last_success_at ? fmtUtc(stampMs(heartbeat.last_success_at) ?? 0) : '—' }}.
     </p>
   </section>
 </template>
