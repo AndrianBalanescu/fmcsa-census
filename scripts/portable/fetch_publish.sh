@@ -268,7 +268,7 @@ else:
     for name in copied:
         expected = entries[name]
         head = s3.head_object(Bucket=os.environ['R2_BUCKET'], Key='generations/' + generation + '/data/' + name)
-        if head.get('ContentLength') != expected['bytes'] or head.get('ETag', '').strip('"') != expected['sha256'] or head.get('CacheControl') != 'public, max-age=31536000, immutable' or head.get('Metadata', {}).get('publication-sha256') != expected['sha256']:
+        if head.get('ContentLength') != expected['bytes'] or head.get('CacheControl') != 'public, max-age=31536000, immutable' or head.get('Metadata', {}).get('publication-sha256') != expected['sha256'] or str(head.get('Metadata', {}).get('publication-bytes')) != str(expected['bytes']):
             raise ValueError(f'Authenticated R2 copy metadata mismatch: {name}')
         if origins and head.get('TimingAllowOrigin') != ', '.join(origins):
             raise ValueError(f'R2 copy Timing-Allow-Origin mismatch: {name}')
