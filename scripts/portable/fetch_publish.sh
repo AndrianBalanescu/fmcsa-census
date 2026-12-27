@@ -459,8 +459,6 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
         raise ValueError('Unsafe or missing publication path')
     content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
     entry, prior = receipt['files'].get(name), previous_files.get(name)
-    if previous_generation and entry and prior and prior.get('sha256') == entry['sha256'] and prior.get('bytes') == entry['bytes']:
-        try:
     origins = [origin.strip().rstrip('/') for origin in os.environ.get('R2_ARTIFACT_ORIGINS', '').split(',') if origin.strip()]
     from urllib.parse import urlparse
     for origin in origins:
@@ -473,11 +471,12 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     common = {'ContentType': content_type, 'CacheControl': 'public, max-age=31536000, immutable', 'Metadata': {'publication-sha256': entry['sha256'], 'publication-bytes': str(entry['bytes'])}}
     if origins:
         common['TimingAllowOrigin'] = ', '.join(origins)
-    try:
-        s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, MetadataDirective='REPLACE', **common)
-        copied_names.append(name)
-        copied += 1
-        continue
+    if previous_generation and prior and prior.get('sha256') == entry['sha256'] and prior.get('bytes') == entry['bytes']:
+        try:
+            s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, MetadataDirective='REPLACE', **common)
+            copied_names.append(name)
+            copied += 1
+            continue
         except Exception as error:
             print(f'Copy of unchanged {name} failed, uploading instead: {type(error).__name__}')
     s3.upload_file(str(src), bucket, prefix + name, ExtraArgs=common)
