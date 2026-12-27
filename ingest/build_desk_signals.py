@@ -834,15 +834,27 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
                 FROM (SELECT dot, kind, count(*)::UINTEGER AS cnt FROM tagged GROUP BY dot, kind, grp)
                 GROUP BY dot, kind
             ), summary AS (
-                SELECT dot, count(*)::UINTEGER AS history_total,
-                    -- The current run starts at n=1. run_clean remains the longest
-                    -- clean run anywhere in the ordered history.
-                    count(*) FILTER (WHERE clean AND n < coalesce(
-                        min(n) FILTER (WHERE NOT clean), count(*) + 1
-                    ))::UINTEGER AS current_clean_streak,
+                -- current_clean_streak counts clean rows from the NEWEST
+                -- inspection backwards until the first non-clean row. The
+                -- outer run_order is ascending (for longest-run islands),
+                -- so this streak uses its exact reverse order, matching the
+                -- browser's orderNewest tie-break direction.
+                SELECT dot,
+                    count(*)::UINTEGER AS history_total,
+                    count(*) FILTER (WHERE clean AND n < first_not_clean)::UINTEGER AS current_clean_streak,
                     to_json(list(DISTINCT upper(trim(st)) ORDER BY upper(trim(st)))
                         FILTER (WHERE st IS NOT NULL AND regexp_matches(upper(trim(st)), '^[A-Z]{2}$'))) AS states
-                FROM ordered GROUP BY dot
+                FROM (
+                    SELECT dot, st, n, clean,
+                        coalesce(min(n) FILTER (WHERE NOT clean) OVER (PARTITION BY dot), count(*) OVER (PARTITION BY dot) + 1) AS first_not_clean
+                    FROM (
+                        SELECT dot, st,
+                            row_number() OVER (PARTITION BY dot ORDER BY {', '.join(f'{k} DESC' for k in run_order_keys)}) AS n,
+                            (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
+                              AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean
+                        FROM read_parquet('{history}')
+                    ) desc_ordered
+                ) grouped GROUP BY dot
             )
             SELECT dot,
                 max(streak) FILTER (WHERE kind = 'clean') AS run_clean,
@@ -853,6 +865,13 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
                 max(current_clean_streak) AS current_clean_streak,
                 max(states) AS states
             FROM best NATURAL JOIN summary GROUP BY dot
+        """)
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE history_mix AS
+            SELECT dot, count(*) FILTER (WHERE fac = 'F')::UINTEGER AS history_scale_rows,
+                count(*) FILTER (WHERE fac = 'R')::UINTEGER AS history_road_rows,
+                count(DISTINCT st) FILTER (WHERE st IS NOT NULL AND st <> '')::UINTEGER AS history_states
+            FROM read_parquet('{history}') GROUP BY dot
         """)
         for kind, column in [("clean", "run_clean"), ("violation", "run_violation"), ("vclear", "run_vclear"), ("dclear", "run_dclear")]:
             rows = con.execute(f"""
@@ -890,6 +909,7 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
             ]
             run_carriers[kind] = con.execute(f"SELECT count(*) FROM runs WHERE {column} IS NOT NULL").fetchone()[0]
     else:
+        con.execute("CREATE OR REPLACE TEMP TABLE history_mix (dot UINTEGER, history_scale_rows UINTEGER, history_road_rows UINTEGER, history_states UINTEGER)")
         con.execute("CREATE OR REPLACE TEMP TABLE runs (dot UINTEGER, run_clean UINTEGER, run_violation UINTEGER, run_vclear UINTEGER, run_dclear UINTEGER, history_total UINTEGER, current_clean_streak UINTEGER, states VARCHAR)")
 
     avg_board_rows = con.execute(f"""
@@ -928,6 +948,45 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
     ]
 
     # ---- one row per DOT ----------------------------------------------------
+    # OOS rate places: identical ties and ordering to the browser fallback in
+    # getOosRatePlaces (count of better rates among carriers with >=5 insp,
+    # plus 1). Each axis ranks only its own eligible pool, not every row.
+    # Verified 0 mismatches on all 126,328 vehicle and 180,743 driver rows.
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE oos_places AS
+        SELECT coalesce(v.dot, d.dot) AS dot, v.vehicle_place, v.vehicle_of, d.driver_place, d.driver_of
+        FROM (
+            SELECT dot_number AS dot,
+                rank() OVER (ORDER BY vehicle_oos_rate ASC NULLS LAST) AS vehicle_place,
+                count(*) OVER () AS vehicle_of
+            FROM read_parquet('{safety}') WHERE vehicle_insp >= 5
+        ) v
+        FULL OUTER JOIN (
+            SELECT dot_number AS dot,
+                rank() OVER (ORDER BY driver_oos_rate ASC NULLS LAST) AS driver_place,
+                count(*) OVER () AS driver_of
+            FROM read_parquet('{safety}') WHERE driver_insp >= 5
+        ) d ON d.dot = v.dot
+    """)
+    shipper_source = _source(export_dir, "carrier_shippers.parquet")
+    if _readable(con, shipper_source):
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE shipper_summary AS
+            WITH ranked AS (
+                SELECT dot, shipper, loads,
+                    sum(loads) OVER (PARTITION BY dot)::UINTEGER AS named_loads,
+                    row_number() OVER (PARTITION BY dot ORDER BY loads DESC, last_date DESC) AS rn
+                FROM read_parquet('{_sql_string(shipper_source)}')
+            )
+            SELECT dot, nullif(trim(shipper), '') AS shipper_top,
+                CASE WHEN nullif(trim(shipper), '') IS NOT NULL AND loads > 0 THEN loads::UINTEGER END AS shipper_top_loads,
+                CASE WHEN nullif(trim(shipper), '') IS NOT NULL AND loads > 0 THEN named_loads END AS shipper_named_loads
+            FROM ranked WHERE rn = 1
+        """)
+    else:
+        con.execute("CREATE OR REPLACE TEMP TABLE shipper_summary (dot UINTEGER, shipper_top VARCHAR, shipper_top_loads UINTEGER, shipper_named_loads UINTEGER)")
+
+    # ---- one row per DOT ----------------------------------------------------
     temporary = out_parquet + ".part"
     part = _sql_string(temporary)
     previous_threads = con.execute("SELECT current_setting('threads')").fetchone()[0]
@@ -941,11 +1000,17 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
                 c.cat_stops, c.cat_unsafe, c.cat_hos, c.cat_maint, c.cat_drugs, c.cat_hazmat, c.cat_fitness,
                 v.vin_seen,
                 r.run_clean, r.run_violation, r.run_vclear, r.run_dclear,
-                r.history_total, r.current_clean_streak, r.states
+                r.history_total, m.history_scale_rows, m.history_road_rows, m.history_states,
+                r.current_clean_streak, r.states,
+                o.vehicle_place, o.vehicle_of, o.driver_place, o.driver_of,
+                sh.shipper_top, sh.shipper_top_loads, sh.shipper_named_loads
             FROM fp f
             FULL OUTER JOIN cat c ON c.dot = f.dot
             FULL OUTER JOIN vin_seen v ON v.dot = coalesce(f.dot, c.dot)
             FULL OUTER JOIN runs r ON r.dot = coalesce(f.dot, c.dot, v.dot)
+            LEFT JOIN history_mix m ON m.dot = r.dot
+            LEFT JOIN oos_places o ON o.dot = coalesce(f.dot, c.dot, v.dot, r.dot)
+            LEFT JOIN shipper_summary sh ON sh.dot = coalesce(f.dot, c.dot, v.dot, r.dot)
             -- vin_plate_index has no dot filter, so its group can hold a NULL or 0
             -- key. A row with no USDOT is not a carrier row.
             WHERE coalesce(f.dot, c.dot, v.dot, r.dot) IS NOT NULL

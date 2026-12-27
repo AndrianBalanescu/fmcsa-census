@@ -12,20 +12,24 @@ from datetime import datetime, timezone
 # Keep in sync with web/nuxt.config.ts prerender.routes.
 PAGES = [
     ("/", "weekly"),
-    ("/about/", "monthly"),
     ("/faq/", "monthly"),
     ("/privacy/", "monthly"),
     ("/report/", "monthly"),
-    ("/practice/", "monthly"),
-    ("/sources/", "monthly"),
     ("/license/", "monthly"),
-    ("/verify/", "monthly"),
     ("/status/", "daily"),
     ("/stats/", "daily"),
 ]
 
 # Prerendered HTML that the page itself marks noindex. Keep it off the sitemap.
 SITEMAP_SKIP = {"/404.html/", "/teststats/"}
+
+# These destinations replace the retired client-side navigation pages.
+REDIRECTS = {
+    "/about/": "/faq/",
+    "/practice/": "/faq/",
+    "/sources/": "/status/",
+    "/verify/": "/settings/",
+}
 
 NUXT_CONFIG = Path(__file__).resolve().parent.parent / "web" / "nuxt.config.ts"
 
@@ -68,6 +72,9 @@ def main():
             sys.exit(1)
 
     os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "_redirects"), "w", encoding="utf-8") as f:
+        for source, destination in REDIRECTS.items():
+            f.write(f"{source} {destination} 301\n")
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     urls = []
     for path, freq in PAGES:

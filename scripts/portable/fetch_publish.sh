@@ -14,7 +14,21 @@ if [[ "$STATE_DIR" != "$PROJECT_DIR/data" ]]; then
 fi
 export STATE_DIR PROJECT_DIR
 PYTHON="${PYTHON:-python3}"
+STAGE="preflight"
 log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
+# Mutable heartbeat at data/harvest-status.json (beside data/generation.json).
+# Best effort: a failed write or upload is logged and never fails the harvest.
+write_harvest_status() {
+    local outcome="$1" stage="${2:-${STAGE:-unknown}}" exit_code="${3:-0}" line="${4:-}" sources_file="${5:-}" changed="${6-__unset__}"
+    local args=(--state-dir "$STATE_DIR" --outcome "$outcome" --mode "$MODE" --stage "$stage" --exit-code "$exit_code")
+    [[ -n "$line" ]] && args+=(--line "$line")
+    [[ -n "$sources_file" && -s "$sources_file" ]] && args+=(--sources-file "$sources_file")
+    [[ "$changed" != "__unset__" ]] && args+=(--changed-sources "$changed")
+    if [[ "$MODE" != harvest && -n "${CLOUDFLARE_ACCOUNT_ID:-}" && -n "${CLOUDFLARE_R2_ACCESS_KEY_ID:-}" && -n "${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-}" && -n "${R2_BUCKET:-}" ]]; then
+        args+=(--upload)
+    fi
+    "$PYTHON" "$SCRIPT_DIR/harvest_status.py" "${args[@]}" || log "WARNING: harvest status write failed"
+}
 start_qcmobile_check() {
     if [[ -z "${FMCSA_WEBKEY:-}${FMCSA_WEBKEYS:-}${FMCSA_WEBKEY_2:-}" ]]; then
         log "QCMobile check skipped: no FMCSA web key in the publisher environment"
@@ -29,7 +43,7 @@ start_qcmobile_check() {
     nohup "$PYTHON" "$PROJECT_DIR/scripts/qcmobile_sample.py" >>"$STATE_DIR/export/qcmobile-check.log" 2>&1 &
     log "QCMobile check started in background pid $!"
 }
-trap 'rc=$?; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; exit "$rc"' ERR
+trap 'rc=$?; trap - ERR; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; write_harvest_status failed "${STAGE:-unknown}" "$rc" "$LINENO" "${METADATA_FILE:-}" || true; exit "$rc"' ERR
 case "$MODE" in run|harvest|rebuild|check|watch|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|rebuild|check|watch|verify]' >&2; exit 64;; esac
 cd "$PROJECT_DIR"
 export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -54,7 +68,8 @@ for name, dataset in ids.items():
     if not isinstance(version, (int, float)) or version <= 0:
         raise ValueError(f'Missing source timestamp: {name}')
     current[name] = version
-print(json.dumps({'changed': previous != current, 'sources': current}))
+changed_sources = sorted(key for key in set(previous) | set(current) if previous.get(key) != current.get(key))
+print(json.dumps({'changed': previous != current, 'changed_sources': changed_sources, 'sources': current}))
 CHECK_PY
 }
 if [[ "$MODE" == check || "$MODE" == watch ]]; then
@@ -63,7 +78,12 @@ if [[ "$MODE" == check || "$MODE" == watch ]]; then
         printf '%s\n' "$meta_json"
         exit 0
     fi
+    mkdir -p "$STATE_DIR/export"
+    METADATA_FILE="$STATE_DIR/export/last-metadata-check.json"
+    printf '%s\n' "$meta_json" > "$METADATA_FILE"
+    STAGE="metadata_check"
     changed="$(printf '%s' "$meta_json" | "$PYTHON" -c 'import json,sys; print("true" if json.load(sys.stdin)["changed"] else "false")')"
+    changed_sources="$(printf '%s' "$meta_json" | "$PYTHON" -c 'import json,sys; print(",".join(json.load(sys.stdin).get("changed_sources") or []))')"
     log "FMCSA metadata changed=$changed"
     # pipeline.py persists source_versions.json before publication. If a run dies
     # before the public pointer and a published receipt are written, the metadata
@@ -94,6 +114,7 @@ if age >= datetime.timedelta(hours=24):
     raise SystemExit(1)
 PY
     if [[ "$changed" != true && "$fuel_due" == 0 ]]; then
+        write_harvest_status no_change metadata_check 0 "" "$METADATA_FILE" "$changed_sources"
         exit 0
     fi
     if [[ "$fuel_due" == 1 ]]; then log "Fuel snapshot missing or older than 24h"; fi
@@ -119,6 +140,7 @@ if (datetime.datetime.now(datetime.timezone.utc) - published).total_seconds() < 
 GATE_PY
         then
             log "FMCSA changed=true but the last publication is inside the minimum interval; deferring to a later tick"
+            write_harvest_status deferred publish_gate 0 "" "$METADATA_FILE" "$changed_sources"
             exit 0
         fi
     fi
@@ -261,6 +283,7 @@ exec 9>"$STATE_DIR/portable-harvest.lock"
 if ! flock -n 9; then log 'Another harvest owns the lock'; exit 75; fi
 log "Starting mode=$MODE"
 if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( ! -s "$STATE_DIR/export/trailer_seen.parquet" || "$STATE_DIR/raw/roadside_units.csv" -nt "$STATE_DIR/export/trailer_seen.parquet" ) ]]; then
+    STAGE="trailer_seen"
     log "Building trailer_seen from the roadside CSV already on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_trailer_seen.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/trailer_seen.parquet"
 fi
@@ -269,10 +292,12 @@ fi
 # freshness check kept scheduling a full pipeline. An explicit rebuild also
 # rewrites the file, because compression lives in this script, not in the CSV.
 if [[ -s "$STATE_DIR/raw/roadside_units.csv" && ( "$MODE" == rebuild || ! -s "$STATE_DIR/export/roadside_units.parquet" || ! -s "$STATE_DIR/export/category_pool.json" || "$STATE_DIR/raw/roadside_units.csv" -nt "$STATE_DIR/export/roadside_units.parquet" ) ]]; then
+    STAGE="roadside_units"
     log "Building roadside_units from the roadside CSV already on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_roadside_units.py" --csv "$STATE_DIR/raw/roadside_units.csv" --out "$STATE_DIR/export/roadside_units.parquet"
 fi
 if [[ "$MODE" == "rebuild" ]]; then
+    STAGE="pipeline"
     # Rebuild from the raw sources already on disk. Socrata is not read, so a
     # source whose export endpoint is down, sunset or refusing Range cannot
     # block a publication. The pipeline records the saved source versions,
@@ -282,6 +307,7 @@ if [[ "$MODE" == "rebuild" ]]; then
     changed=true
     log "FMCSA changed=true (rebuild)"
 else
+    STAGE="pipeline"
     FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
     trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
     GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness
@@ -290,6 +316,7 @@ else
     log "FMCSA changed=$changed"
 fi
 vin_needs_decode=0
+STAGE="vin_decode"
 if [[ -s "$STATE_DIR/export/roadside_units.parquet" ]]; then
     if [[ ! -s "$STATE_DIR/export/vin_decode.parquet" || ! -s "$STATE_DIR/export/vin_undecoded.json" ]] \
         && [[ -n "${R2_PUBLIC_BASE_URL:-}" && -f "$STATE_DIR/portable-published/generation.json" && -f "$STATE_DIR/portable-published/publication-manifest.json" ]]; then
@@ -327,13 +354,16 @@ if [[ "$vin_needs_decode" == 1 ]]; then
     "$PYTHON" "$PROJECT_DIR/ingest/vin_decode.py" --source "$STATE_DIR/export/roadside_units.parquet" --output-dir "$STATE_DIR/export"
 fi
 if [[ "$changed" == true || ! -s "$STATE_DIR/export/processed/truck_analytics.json" || ( -s "$STATE_DIR/export/vin_decode.parquet" && "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/processed/truck_analytics.json" ) ]]; then
+    STAGE="truck_analytics"
     "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --undecoded "$STATE_DIR/export/vin_undecoded.json"
 fi
 if [[ -s "$STATE_DIR/export/roadside_units.parquet" && -s "$STATE_DIR/export/vin_decode.parquet" ]] && { [[ "$MODE" == rebuild || "$changed" == true || ! -s "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" ]]; }; then
+    STAGE="carrier_vehicles"
     log "Building carrier_vehicles from the roadside and VIN decode parquet on disk"
     "$PYTHON" "$PROJECT_DIR/ingest/build_carrier_vehicles.py" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --out "$STATE_DIR/export/carrier_vehicles.parquet"
 fi
 # Stage complete outputs even on unchanged runs: footer and auditor read here.
+STAGE="staging"
 for name in carriers_details safety changes inspections_history carrier_shippers broker_bonds vin_plate_index; do
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
@@ -343,24 +373,30 @@ for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet v
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"
 cp -R "$STATE_DIR/export/stats/." "$PROJECT_DIR/web/public/data/stats/"
+STAGE="footer_stats"
 "$PYTHON" "$PROJECT_DIR/scripts/footer_stats.py"
 cp "$PROJECT_DIR/web/public/data/footer_stats.json" "$STATE_DIR/export/"
+STAGE="fuel_price"
 "$PYTHON" "$PROJECT_DIR/scripts/fuel_price.py" --output-dir "$STATE_DIR/export"
 cp "$STATE_DIR/export/fuel_latest.json" "$STATE_DIR/export/fuel_history.json" "$PROJECT_DIR/web/public/data/"
+STAGE="verify_publication"
 "$PYTHON" "$PROJECT_DIR/scripts/verify_publication.py" "$STATE_DIR/export"
 rc=0
 # Live QCMobile lookups run after publication, paced, in a separate job.
 export QCMOBILE_DEFER=1
+STAGE="audit_health"
 "$PYTHON" "$PROJECT_DIR/scripts/audit_health.py" || rc=$?
 if [[ "$rc" == 2 ]]; then log 'WARNING: audit exit 2: live parity UNVERIFIED';
 elif [[ "$rc" != 0 ]]; then exit "$rc"; fi
 if [[ "$MODE" == harvest ]]; then
     log 'Harvest complete; no upload or Pages dispatch requested'
+    write_harvest_status harvested done 0 "" "$STATE_DIR/export/source_versions.json"
     start_qcmobile_check
     exit 0
 fi
 # Compare source/content changes, not fetch/derived-footer clock stamps. The
 # full receipt remains byte-exact; this signature is only a no-op decision key.
+STAGE="signature"
 "$PYTHON" - <<'SIGNATURE_PY'
 import hashlib, json, pathlib
 root = pathlib.Path('data/export')
@@ -375,8 +411,10 @@ SIGNATURE_PY
 if [[ -f "$STATE_DIR/portable-published/portable-content-sha256" ]] && cmp -s data/export/portable-content-sha256 "$STATE_DIR/portable-published/portable-content-sha256"; then
     export GENERATION="$("$PYTHON" -c 'import json; print(json.load(open("data/portable-published/generation.json"))["generation"])')"
     export VERIFY_PUBLISHED_STATE=1
+    STAGE="verify_public"
     verify_public
     unset VERIFY_PUBLISHED_STATE
+    PUBLISH_OUTCOME="unchanged"
     log "Unchanged content: verified generation=$GENERATION; no upload"
     cp data/export/source_versions.json "$STATE_DIR/portable-published/source-versions.json.part"
     mv "$STATE_DIR/portable-published/source-versions.json.part" "$STATE_DIR/portable-published/source-versions.json"
@@ -385,6 +423,8 @@ else
 export GENERATION="$(date -u '+%Y%m%dT%H%M%SZ')-$("$PYTHON" -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 export CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_R2_ACCESS_KEY_ID CLOUDFLARE_R2_SECRET_ACCESS_KEY R2_BUCKET
 export R2_PUBLIC_BASE_URL
+PUBLISH_OUTCOME="published"
+STAGE="upload"
 "$PYTHON" - <<'PY'
 import hashlib, json, mimetypes, os, pathlib
 import boto3
@@ -446,11 +486,13 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
 root.joinpath('r2-upload-receipt.json').write_text(json.dumps({'generation': os.environ['GENERATION'], 'uploaded': uploaded_names, 'copied': copied_names}, indent=2) + '\n')
 print(f'Uploaded {uploaded} objects, server-side copied {copied} unchanged objects')
 PY
+STAGE="verify_public"
 verify_public
 # The one mutable object: a constant pointer that any consumer can read
 # without knowing a generation id, a repository variable or a release asset.
 # It is overwritten only after the new generation's public bytes verified, so a
 # failed verification leaves the previous pointer in place.
+STAGE="pointer"
 "$PYTHON" - <<'POINTER_PY'
 import json, os, pathlib
 import boto3
@@ -471,6 +513,7 @@ cp data/export/source_versions.json "$STATE_DIR/portable-published/source-versio
 mv "$STATE_DIR/portable-published/source-versions.json.part" "$STATE_DIR/portable-published/source-versions.json"
 fi
 if [[ -n "${GH_TOKEN:-}" ]]; then
+    STAGE="pages_dispatch"
     export GH_TOKEN GH_REPO GH_REF
     dispatch_marker="$STATE_DIR/portable-published/pages-dispatched"
     dispatch_ok=0
@@ -498,5 +541,7 @@ PY
     printf '%s\n' "$GENERATION" > data/portable-published/pages-dispatched.part
     mv data/portable-published/pages-dispatched.part data/portable-published/pages-dispatched
 fi
+STAGE="done"
+write_harvest_status "${PUBLISH_OUTCOME:-published}" done 0 "" "$STATE_DIR/export/source_versions.json"
 log "DONE generation=$GENERATION"
 start_qcmobile_check

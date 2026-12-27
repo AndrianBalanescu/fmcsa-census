@@ -102,6 +102,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
 | Opened card scrolls as one page in a fullscreen modal | live | opened record | The name, counts, pulse, and docket share one scroll inside a fullscreen modal with a pinned top bar and `X` close button. The identity row is not pinned while the lower half moves. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
+| Docket weigh-station detail | live | opened record, inspection row place | `inspection_analytics.json` `station_lookup`. A scale stop whose report state and location match a published station shows the station code, the station's recorded scale-inspection count, its out-of-service rate, median duration, and the most-inspected company there by name. A scale stop whose location was recorded as the state alone says so instead of showing a bare state as a station. A named scale location with no lookup entry, a road stop, and a generation published before this file show no detail. |
 | Roadside units, VIN, make, trailers seen | live | opened record | `roadside_units.parquet`, `trailer_seen.parquet` |
 | Shared VIN on another USDOT | live | opened record | `vin_plate_index.parquet` |
 | Shipper text on inspections | live | opened record | `carrier_shippers.parquet` |
@@ -117,7 +118,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | `/stats` census and roadside coverage boards | live | `/stats` | `snapshot_stats.json`. Clamped to 350px of content by default; the "Show all counts" arrow expands both boards and "Collapse counts" clamps them again. |
 | `/stats` tabs as sidebar sub-items | live | sidebar under Analytics & Stats, and the mobile drawer | `AppShell.vue`. Charts, Weigh stations, Tractors, Leaderboards, and Recent link to `/stats?tab=`; the ?tab= value selects the same tab the in-page control selects, so a deep link to Tractors opens Tractors. The parent marks active only when no tab sub-item is. |
 | `/stats` Charts | live | `/stats?tab=charts`, menu sub-item | compiled stats, fuel, safety |
-| `/stats` Highway / weigh stations | live | `/stats?tab=observatory`, menu sub-item | inspection analytics |
+| `/stats` Highway / weigh stations | live | `/stats?tab=observatory`, menu sub-item | inspection analytics. The Top inspected carrier cell prints the company name only, without DOT or MC chips; the count of that carrier's inspections at the station stays on the row. |
 | `/stats` tractors, trailers, VIN decoder, and undecoded VINs | live | `/stats?tab=tractors`, menu sub-item | `truck_analytics.json`, `vin_decode.parquet`, `vin_undecoded.json`, roadside. Make, model, year, engine, and trailer body come from NHTSA vPIC. Each board is paged (10/25/50/100 rows) with a count line, search over every shown field, and column sorting; on a phone each row becomes a compact card with the same search, a sort field and direction button, and the same page controls. |
 | `/stats` Top 100 boards | live | `/stats?tab=leaderboards`, menu sub-item | compiled insights, `snapshot_stats.json`. One board modal for every Top 100 list, with Full Search in Main. |
 | `/stats` filing-change feed, opens on 24 hours | live | `/stats?tab=changes` under Recent, menu sub-item Recent | `changes.parquet` |
@@ -125,8 +126,10 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | `/stats` company OOS rescind share and days to rescind | live | `/stats?tab=oos` under Recent | `oos_recent.json` `rescind_pace`. Horizons count only orders old enough to observe. |
 | `/violations` SMS code census | experimental | `/violations`, off the main menu; docket and Status still link | `violation_codes.json`, `violation_code_tops.json` |
 | `/status` sources, hashes, download | live | `/status` | `meta.json` |
+| `/status` harvest heartbeat and source freshness | live | `/status` | `data/harvest-status.json`, `meta.json` |
 | `/settings` OPFS copies, QC key, desk defaults | live | `/settings` | this browser |
 | Footer diesel, pooled OOS, 2010 literals | live | footer | fuel JSON, `footer_stats.json` |
+| Footer harvest freshness line | live | footer | `data/harvest-status.json`, `meta.json` |
 | Load-budget sheet | live | footer | Resource Timing + `meta.json` sizes |
 
 ## Desk pages

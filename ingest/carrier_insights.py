@@ -665,6 +665,69 @@ def compute_inspection_analytics(con, raw_dir, generated_at=None):
             "top_carrier_count": int(r[16]) if r[16] is not None else None,
         })
 
+    # Compact docket join for scale (F) rows: the carrier docket carries only
+    # state + location_desc, no location_code, so the key is report state and
+    # the normalized description. Normalization is trim + uppercase + collapse
+    # inner whitespace runs — the same three steps the docket applies
+    # (useStats.normalizeStationText). Road (R) rows are excluded: this map
+    # answers "was this a weigh station", and a road row never is.
+    # HAVING 25 matches the floor on t_loc_agg; see MEASUREMENTS.md for the
+    # named-station coverage that floor leaves out.
+    station_lookup = {}
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE t_station_obs AS
+        SELECT
+            state,
+            regexp_replace(upper(trim(loc_desc)), '\\s+', ' ', 'g') AS k,
+            mode(loc_code) AS loc_code,
+            count(*)::INTEGER AS total,
+            count(*) FILTER (WHERE viol_total > 0)::INTEGER AS with_violations,
+            count(*) FILTER (WHERE oos_total > 0)::INTEGER AS with_oos,
+            coalesce(round(median(CASE WHEN raw_dur_min BETWEEN 1 AND 360 THEN raw_dur_min END), 1), 0.0) AS med_dur
+        FROM t_insp_obs
+        WHERE facility = 'F'
+          AND length(loc_desc) > 2
+          AND loc_desc NOT IN ('ROADSIDE', 'UNKNOWN', 'NONE', 'N/A', 'NA')
+          AND loc_desc != state
+        GROUP BY 1, 2
+        HAVING count(*) >= 25
+    """)
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE t_station_tops AS
+        SELECT state, k,
+            arg_max(dot_num, cnt)::INTEGER AS top_dot,
+            arg_max(cname, cnt) AS top_carrier_name,
+            max(cnt)::INTEGER AS top_carrier_count
+        FROM (
+            SELECT
+                state,
+                regexp_replace(upper(trim(loc_desc)), '\\s+', ' ', 'g') AS k,
+                dot_num,
+                any_value(carrier_name) AS cname,
+                count(*)::INTEGER AS cnt
+            FROM t_insp_obs
+            WHERE facility = 'F'
+              AND length(loc_desc) > 2
+              AND loc_desc NOT IN ('ROADSIDE', 'UNKNOWN', 'NONE', 'N/A', 'NA')
+              AND loc_desc != state
+              AND dot_num IS NOT NULL
+            GROUP BY 1, 2, 3
+        )
+        GROUP BY 1, 2
+    """)
+    for r in con.execute("""
+        SELECT o.state, o.k, o.loc_code, o.total, o.with_violations, o.with_oos,
+               o.med_dur, t.top_dot, t.top_carrier_name, t.top_carrier_count
+        FROM t_station_obs o
+        LEFT JOIN t_station_tops t USING (state, k)
+        ORDER BY o.total DESC, o.state ASC, o.k ASC
+    """).fetchall():
+        tdot = int(r[7]) if r[7] is not None else None
+        station_lookup[f"{r[0]}|{r[1]}"] = [
+            r[2] or "", int(r[3]), int(r[4]), int(r[5]), float(r[6]),
+            tdot, r[8] or None, int(r[9]) if r[9] is not None else None,
+        ]
+
     offices_by_scope = {"ALL": []}
     con.execute("""
         CREATE OR REPLACE TEMP TABLE t_off_agg AS
@@ -790,6 +853,7 @@ def compute_inspection_analytics(con, raw_dir, generated_at=None):
         "locations_by_scope": locations_by_scope,
         "offices_by_scope": offices_by_scope,
         "weights_by_scope": weights_by_scope,
+        "station_lookup": station_lookup,
         "dot_mc_map": dot_mc_map,
     }
     print(f"  [carrier_insights] Inspection observatory compiled in {time.time()-t0:.1f}s ({win_row[0]:,} records).")
@@ -1508,7 +1572,10 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
             LEFT JOIN t_phone_inactive pi ON b.insight_phone_key = pi.phone_key
             LEFT JOIN t_email_inactive ei ON b.insight_email_key = ei.email_key
             LEFT JOIN t_address_inactive ai ON b.insight_address_key = ai.address_key
-        ) TO '{enriched_tmp}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19);
+            -- Exact USDOT lookups must not download every row group. Keep the
+            -- existing canonical tie-break order stable inside each USDOT.
+            ORDER BY b.dot, b.mcs150_date DESC NULLS LAST, b.add_date DESC NULLS LAST, b.name
+        ) TO '{enriched_tmp}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19, ROW_GROUP_SIZE 32768);
         """
         con.execute(query_enrich)
 

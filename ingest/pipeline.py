@@ -1412,6 +1412,32 @@ def build_inactive_census(con, csv_path, out_parquet):
     print(f"  inactive census in {time.time() - t0:.1f}s")
 
 
+def _key_layout_stale(con, out_dir):
+    """Row groups must be ordered by the key used for browser range reads."""
+    for name, key in (("carriers_details", "dot"), ("safety", "dot_number")):
+        path = os.path.join(out_dir, name + ".parquet")
+        if not os.path.isfile(path):
+            continue
+        try:
+            groups = con.execute(f"""
+                SELECT row_group_id, stats_min_value, stats_max_value
+                FROM parquet_metadata('{_sql_string(path)}')
+                WHERE path_in_schema = '{key}'
+                ORDER BY row_group_id
+            """).fetchall()
+            previous_max = None
+            for _, minimum, maximum in groups:
+                if minimum is None or maximum is None:
+                    return True
+                lower, upper = int(minimum), int(maximum)
+                if lower > upper or (previous_max is not None and lower < previous_max):
+                    return True
+                previous_max = upper
+        except (duckdb.Error, TypeError, ValueError):
+            return True
+    return False
+
+
 def _supplementary_schema_stale(con, out_dir):
     required = {
         'inspections_history': {'dot', 'st', 'date', 'lvl', 'fac', 'loc', 'viol', 'oos', 'd_oos', 'v_oos', 'dur_min', 'gcvw', 'report_no', 'inspection_id', 'shipper'},
@@ -1885,8 +1911,10 @@ def build_carriers_details(con, census_csv, awh_csv, oos_csv, rev_csv, out_parqu
         {oos_unknown_join}
         {rev_join}
         {ins_join}
-        ORDER BY c.st, c.city, c.name
-    ) TO '{out_parquet}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19)
+        -- Range reads and hash joins key on USDOT, not geography. Keep the
+        -- profile's existing canonical order stable inside each DOT.
+        ORDER BY c.dot, c.mcs150_date DESC NULLS LAST, c.add_date DESC NULLS LAST, c.name
+    ) TO '{out_parquet}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19, ROW_GROUP_SIZE 32768)
     """
     con.execute(query)
     count = con.execute(f"SELECT count(*) FROM read_parquet('{out_parquet}')").fetchone()[0]
@@ -2009,7 +2037,8 @@ def build_safety_24mo(con, crash_csv, insp_csv, out_parquet):
             sum(crash_older)::UINTEGER AS crash_older
         FROM ({union_sql})
         GROUP BY dot_number
-    ) TO '{out_parquet}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19)
+        ORDER BY dot_number
+    ) TO '{out_parquet}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 19, ROW_GROUP_SIZE 32768)
     """
     con.execute(query)
     count = con.execute(f"SELECT count(*) FROM read_parquet('{out_parquet}')").fetchone()[0]
@@ -2400,6 +2429,18 @@ def main():
                 needs_insights_rebuild = True
             else:
                 try:
+                    with duckdb.connect() as signals_con:
+                        signals_path = _sql_string(os.path.join(OUT_DIR, "carrier_signals.parquet"))
+                        signals_columns = {row[0] for row in signals_con.execute(
+                            f"DESCRIBE SELECT * FROM read_parquet('{signals_path}')").fetchall()}
+                    if not {'history_total', 'history_scale_rows', 'history_road_rows', 'history_states',
+                            'current_clean_streak', 'states', 'vehicle_place', 'vehicle_of',
+                            'driver_place', 'driver_of', 'shipper_top', 'shipper_top_loads',
+                            'shipper_named_loads'}.issubset(signals_columns):
+                        needs_insights_rebuild = True
+                except (OSError, duckdb.Error):
+                    needs_insights_rebuild = True
+                try:
                     with open(os.path.join(OUT_DIR, "snapshot_stats.json"), encoding="utf-8") as snap_file:
                         snap = json.load(snap_file)
                     # Presence of the key is the stamp. A null value is a real
@@ -2462,7 +2503,8 @@ def main():
                                   if not os.path.isfile(os.path.join(OUT_DIR, name))]
             with duckdb.connect() as chk_con:
                 supplementary_stale = _supplementary_schema_stale(chk_con, OUT_DIR)
-            if missing_outputs or missing_companions or supplementary_stale:
+                key_layout_stale = _key_layout_stale(chk_con, OUT_DIR)
+            if missing_outputs or missing_companions or supplementary_stale or key_layout_stale:
                 print(f"  [freshness] Missing outputs {missing_outputs} companions {missing_companions} or stale supplementary schema; rebuilding.")
                 schema_stale = True
 
