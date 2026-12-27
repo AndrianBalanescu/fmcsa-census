@@ -1721,7 +1721,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
                       <Building2 class="w-4 h-4 text-indigo-600 shrink-0" />
                       <div>
                         <strong class="text-slate-900 font-semibold">{{ s.shipper }}</strong>
-                        <span class="text-[10px] text-slate-400 block font-normal">Documented on federal roadside waybills</span>
+                        <span class="text-[10px] text-slate-500 block font-normal">Documented on federal roadside waybills</span>
                       </div>
                     </div>
                   </td>

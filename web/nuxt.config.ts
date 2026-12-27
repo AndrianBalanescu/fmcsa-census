@@ -210,7 +210,7 @@ export default defineNuxtConfig({
       mkdirSync(dir, { recursive: true })
       const redirectsPath = resolve(dir, '_redirects')
       const existingRedirects = existsSync(redirectsPath) ? readFileSync(redirectsPath, 'utf8').trimEnd() : ''
-      writeFileSync(redirectsPath, `${existingRedirects}${existingRedirects ? '\n' : ''}${baseURL}embed/*  ${baseURL}embed/0/  200\n`)
+      writeFileSync(redirectsPath, `${existingRedirects}${existingRedirects ? '\n' : ''}${baseURL}embed/*  ${baseURL}embed/0/  200\n${baseURL}verify  ${baseURL}settings/  301\n${baseURL}verify/  ${baseURL}settings/  301\n`)
       const headersPath = resolve(dir, '_headers')
       const embedHeaderBlock = [
         `${baseURL}embed/*`,

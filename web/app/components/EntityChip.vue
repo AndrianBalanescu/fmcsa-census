@@ -128,7 +128,7 @@ const resolvedTooltip = computed(() => {
     case 'phone':
       return `Shared phone ${valStr} · Click to filter carriers`
     case 'email':
-      return `Shared email ${valStr} · Click to filter carriers`
+      return 'Shared email · Click to filter carriers'
     case 'address':
       return `Shared address: ${valStr} · Click to filter carriers`
     case 'state':
@@ -209,6 +209,7 @@ function onContactClick(e: MouseEvent) {
 const contactText = computed(() => flashLabel(displayLabel.value))
 
 const contactTitle = computed(() => {
+  if (props.kind === 'email') return 'Click to copy shared email address'
   if (!chipCopies.value) return resolvedTooltip.value
   return flashTitle(`Click to copy ${props.value}`)
 })
@@ -308,7 +309,11 @@ const contactTitle = computed(() => {
     >
       <Phone v-if="kind === 'phone'" :size="compact ? 11.5 : 15" class="ec-icon" />
       <Mail v-else-if="kind === 'email'" :size="compact ? 11.5 : 15" class="ec-icon" />
-      <span class="ec-val" v-html="highlightMatch(contactText, copied || copyError ? '' : query)" />
+      <ClientOnly v-if="kind === 'email'">
+        <span class="ec-val" v-html="highlightMatch(contactText, copied || copyError ? '' : query)" />
+        <template #fallback><span class="ec-val">Shared email</span></template>
+      </ClientOnly>
+      <span v-else class="ec-val" v-html="highlightMatch(contactText, copied || copyError ? '' : query)" />
     </component>
 
     <button

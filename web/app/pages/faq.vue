@@ -176,7 +176,7 @@ watch(query, async () => {
   font-weight: 750;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--omc-accent);
+  color: var(--omc-accent-ink);
 }
 h1 {
   margin: 4px 0 0;
