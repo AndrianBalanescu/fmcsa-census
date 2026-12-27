@@ -14,7 +14,7 @@
   font-size: calc(16px * var(--omc-type-scale));
   --omc-ink: #172b3a;
   --omc-muted: #526777;
-  --omc-faint: #7b909b;
+  --omc-faint: #526777;
   --omc-line: #dce5eb;
   --omc-bg: #eef3f6;
   --omc-surface: #ffffff;

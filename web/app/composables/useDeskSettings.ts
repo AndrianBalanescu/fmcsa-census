@@ -1,3 +1,4 @@
+import { onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import type { DeskAuthority, DeskSearchField, DeskTypeScale } from '~/stores/deskSettings'
 import { useDeskSettingsStore } from '~/stores/deskSettings'
@@ -5,7 +6,9 @@ import { useDeskSettingsStore } from '~/stores/deskSettings'
 /** The settings store is app-wide; components keep the original ref-based API. */
 export function useDeskSettings() {
   const store = useDeskSettingsStore()
-  if (import.meta.client) store.load()
+  // Never load localStorage during setup: it mutates reactive state before the
+  // first client render and diverges from the prerendered SSR HTML.
+  onMounted(() => store.load())
   const settings = storeToRefs(store)
   return {
     ...settings,

@@ -701,17 +701,17 @@ useHead({
 .source-grid dt { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
 .source-grid dd { margin: 1px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 650; }
 .receipt { margin-top: 8px; }
-.receipt summary { cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
+.receipt summary { display: inline-flex; align-items: center; min-height: 24px; cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--omc-faint); }
 .source-hash { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; }
 .source-hash code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: #243b46; }
 .source-hash button, .file-size a { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: var(--omc-surface); color: var(--omc-muted); cursor: pointer; }
-.source-page { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; }
+.source-page { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; min-height: 24px; padding-block: 4px; font-size: 12px; }
 .file-group { margin-top: 16px; }
 .file-group h3 { font-size: 15px; letter-spacing: -0.02em; }
 .output-title em { display: inline-block; margin-left: 6px; font-style: normal; font-size: 11px; font-weight: 700; color: var(--omc-accent-ink); }
 .file-size { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--omc-muted); }
 .status-links { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 14px 0 0; font-size: 13px; font-weight: 700; }
-.status-links a { display: inline-flex; align-items: center; gap: 4px; }
+.status-links a { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
 code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; }
 .hero code, .cut code, .qc code, .status-block header code { white-space: nowrap; }
 @media (max-width: 860px) {
