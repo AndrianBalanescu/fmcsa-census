@@ -474,13 +474,15 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
     if previous_generation and prior and prior.get('sha256') == entry['sha256'] and prior.get('bytes') == entry['bytes']:
         try:
             s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, MetadataDirective='REPLACE', **common)
-            copied_names.append(name)
+            if name in receipt['files']:
+                copied_names.append(name)
             copied += 1
             continue
         except Exception as error:
             print(f'Copy of unchanged {name} failed, uploading instead: {type(error).__name__}')
     s3.upload_file(str(src), bucket, prefix + name, ExtraArgs=common)
-    uploaded_names.append(name)
+    if name in receipt['files']:
+        uploaded_names.append(name)
     uploaded += 1
 root.joinpath('r2-upload-receipt.json').write_text(json.dumps({'generation': os.environ['GENERATION'], 'uploaded': uploaded_names, 'copied': copied_names}, indent=2) + '\n')
 print(f'Uploaded {uploaded} objects, server-side copied {copied} unchanged objects')
