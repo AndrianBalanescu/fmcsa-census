@@ -1,5 +1,8 @@
 # Changelog
 
+- The home page no longer reports a hydration mismatch when a visitor has saved desk settings: persisted preferences are now read after hydration instead of during component setup, so the first client render matches the prerendered HTML. The saved search field, filters and type scale still apply as soon as the page mounts.
+- Muted labels across the desk („EIA diesel regions”, receipt captions, source timestamps) now use a darker muted ink measured at 5.27:1 on the page background instead of 2.98:1, and receipt/source links on `/status` carry a 24px minimum touch size.
+
 - Queries carrying an `AbortSignal` now go through the single serialized DuckDB foreground queue instead of pushing into a second queue that nothing drained. Typing quickly or closing a carrier while a query runs no longer leaves later foreground queries stuck behind an unwoken queue; cancelled queries queued behind another one are skipped. The shared connection still runs one query at a time, so results and data semantics are unchanged.
 - Shared-email chips on the prerendered home page now render their email text only on the client, keeping Cloudflare's email-obfuscation rewrite from causing a hydration mismatch on load. Visitors still see the full clickable email and the copy button.
 - `/verify` and `/verify/` now issue a 301 to `/settings/` on Cloudflare Pages, alongside the existing canonical `/verify/` trailing-slash rule.
