@@ -57,6 +57,7 @@ const shippers = ref<CarrierShipperRecord[]>([])
 const models = ref<FleetModelBreakdown[]>([])
 const generatedAt = ref('')
 const loading = ref(true)
+const panelsLoading = ref(false)
 // Distinguish a real "no record" from a failed read. A rejected request is not
 // evidence that the USDOT is absent, and the optional panels must not hide a
 // carrier that the core lookup did find.
@@ -70,36 +71,43 @@ async function loadEmbed() {
   shippers.value = []
   models.value = []
   loadError.value = ''
+  panelsLoading.value = false
   const targetDot = validDot.value
   if (targetDot == null) {
     loading.value = false
     return
   }
+  let carrierRow: CarrierSearchResult | null = null
   try {
-    // The core lookup decides absence. Optional panels run beside it and keep
-    // their own failure inside their own block.
+    // The core lookup decides loading and absence. The optional panels load after
+    // the card is shown and keep their own failure inside their own block.
     const [rows, metaResult] = await Promise.all([
       batchLookupCarriers([targetDot]),
       readDatasetMeta().catch(() => null)
     ])
-    carrier.value = rows[0] ?? null
+    carrierRow = rows[0] ?? null
+    carrier.value = carrierRow
     // readDatasetMeta resolves an ArtifactResult, not the payload itself; the
     // snapshot date lives under `.data` on a successful read.
     const meta = metaResult && (metaResult.status === 'ok' || metaResult.status === 'empty') ? metaResult.data : null
     generatedAt.value = String(meta?.generated_at ?? '')
-    if (carrier.value) {
-      const [ship, mod] = await Promise.all([
-        getCarrierShippers(targetDot, 6).catch(() => [] as CarrierShipperRecord[]),
-        fetchTopTractorModels(targetDot, 3).catch(() => [] as FleetModelBreakdown[])
-      ])
-      shippers.value = ship
-      models.value = mod
-    }
   } catch (err) {
     console.warn('embed load failed:', err)
     loadError.value = err instanceof Error ? err.message : String(err)
   } finally {
     loading.value = false
+  }
+  if (carrierRow) {
+    panelsLoading.value = true
+    void Promise.all([
+      getCarrierShippers(targetDot, 6).catch(() => [] as CarrierShipperRecord[]),
+      fetchTopTractorModels(targetDot, 3).catch(() => [] as FleetModelBreakdown[])
+    ]).then(([ship, mod]) => {
+      if (carrier.value?.dot !== targetDot) return
+      shippers.value = ship
+      models.value = mod
+      panelsLoading.value = false
+    })
   }
 }
 
@@ -203,7 +211,8 @@ const subTone = computed(() => (dark.value ? 'text-slate-300' : 'text-slate-600'
           </div>
           <div class="p-1.5 rounded-lg border min-w-0 overflow-hidden" :class="softBg">
             <span class="text-[8px] uppercase tracking-wider font-semibold" :class="subTone">Tractor fleet <span class="normal-case font-mono">· sample</span></span>
-            <div v-if="models.length" class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <p v-if="panelsLoading" class="text-[8.5px] italic mt-0.5" :class="subTone">Loading tractor records…</p>
+            <div v-else-if="models.length" class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
               <span v-for="m in models" :key="`${m.make}-${m.model}`" class="inline-flex items-center gap-1 text-[9px]" :title="`${m.make} ${m.model}: ${m.count} unit record(s) in the recent sample`">
                 <MakeIcon :make="m.make" :size="18" />
                 <span class="font-medium truncate max-w-[92px]">{{ m.model }}</span>
@@ -215,7 +224,8 @@ const subTone = computed(() => (dark.value ? 'text-slate-300' : 'text-slate-600'
           </div>
           <div class="p-1.5 rounded-lg border min-w-0 overflow-hidden" :class="softBg">
             <span class="text-[8.5px] uppercase tracking-wider font-semibold" :class="dark ? 'text-slate-300' : 'text-slate-600'">Observed shippers <span class="normal-case font-mono">· fx4q BOLs</span></span>
-            <div v-if="shippers.length" class="mt-0.5 flex flex-wrap gap-0.5">
+            <p v-if="panelsLoading" class="text-[8.5px] italic mt-0.5" :class="subTone">Loading shipper records…</p>
+            <div v-else-if="shippers.length" class="mt-0.5 flex flex-wrap gap-0.5">
               <span v-for="s in shippers" :key="s.shipper"
                 class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-[8.5px] font-medium"
                 :class="dark ? 'bg-slate-800 border-slate-600 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'"

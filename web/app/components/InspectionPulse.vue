@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
 import { getCarrierInspectionPulse, type InspectionPulseDay } from '~/composables/useInspectionPulse'
 import { getClearRunPlaces, getHistoryRunLengths, historyRunsReady, whenHistoryRunsReady, type HistoryOosRun, type HistoryRunSpan, type RunPlace } from '~/composables/useDuckDB'
 import { formatDate } from '~/composables/useCarrierPresentation'
@@ -289,6 +289,8 @@ function pickSpan(kind: OosKind) {
 function activateCompact() {
   if (props.compact) emit('activate')
 }
+// Only a compact pulse wired to a parent action (the carrier row) is a control.
+const hasActivate = !!getCurrentInstance()?.vnode.props?.onActivate
 function inRun(kind: OosKind, index: number) {
   if (picked.value !== kind) return false
   const run = shownRuns.value.find(item => item.kind === kind)
@@ -384,7 +386,7 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
               </span>
             </div>
           </div>
-          <span v-for="run in shownRuns" :key="run.kind" class="run-span" :class="[run.rail, { on: picked === run.kind }]" role="button" tabindex="0" :style="run.box" :title="runTitle" :aria-label="runAria(run.count, run.label, run.span)" :aria-pressed="picked === run.kind" @click.stop="pickSpan(run.kind)" @keydown.enter.prevent="pickSpan(run.kind)" @keydown.space.prevent="pickSpan(run.kind)" />
+          <span v-for="run in shownRuns" :key="run.kind" class="run-span" :class="[run.rail, { on: picked === run.kind }]" :role="compact ? undefined : 'button'" :tabindex="compact ? undefined : 0" :aria-hidden="compact ? 'true' : undefined" :style="run.box" :title="compact ? undefined : runTitle" :aria-label="compact ? undefined : runAria(run.count, run.label, run.span)" :aria-pressed="compact ? undefined : picked === run.kind" @click.stop="compact ? undefined : pickSpan(run.kind)" @keydown.enter.prevent="compact ? undefined : pickSpan(run.kind)" @keydown.space.prevent="compact ? undefined : pickSpan(run.kind)" />
         </div>
         <div v-if="!compact" class="years" aria-hidden="true"><span v-for="y in yearMarks" :key="y.label" :style="{left:`${y.pct}%`}">{{ y.label }}</span></div>
         </div>
@@ -392,7 +394,7 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
         <footer v-if="!compact"><span>{{ mode === 'day' && axis ? new Date(axis.t0).toISOString().slice(0,10) : dateLabel(days[0]!.date) }}</span><span>{{ mode === 'day' && axis ? new Date(axis.t1).toISOString().slice(0,10) : 'today' }}</span></footer>
       </template>
     </div>
-    <div v-if="compact" class="pulse-slot" aria-live="polite" :title="streakTitle || 'Click the inspection pulse to open this record.'" @click="activateCompact">
+    <div v-if="compact" class="pulse-slot" :role="hasActivate ? 'button' : undefined" :tabindex="hasActivate ? 0 : undefined" aria-live="polite" :aria-label="hasActivate ? `Inspection pulse. ${streakTitle || 'Opens this carrier record.'} Press Enter to open this record.` : undefined" :title="streakTitle || 'Click the inspection pulse to open this record.'" @click="activateCompact" @keydown.enter.prevent="hasActivate && activateCompact()" @keydown.space.prevent="hasActivate && activateCompact()">
       <template v-if="shownRuns.length"><span class="streak-name">in a row</span><template v-for="(run, i) in shownRuns" :key="run.kind"><span v-if="i" class="streak-dot">·</span><span class="streak-run" :class="run.rail" :title="runCaption(run)"><span class="streak-glyphs"><StatGlyph :class="{ 'is-person': run.kind === 'dclear' || run.kind === 'doos' }" :kind="run.kind === 'dclear' || run.kind === 'doos' ? 'driver' : 'truck'" /><StatGlyph v-if="run.kind === 'voos' || run.kind === 'doos'" kind="viol" /></span><span class="streak-n">{{ run.count }}</span></span></template></template>
       <template v-else>Click to open this record.</template>
     </div>
@@ -436,7 +438,7 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
 .inspection-pulse .pulse-runs .run-n{font-size:12px;font-weight:560;line-height:15px;color:#142830;font-variant-numeric:tabular-nums;text-align:right}
 .inspection-pulse .pulse-runs .run-when{font-variant-numeric:tabular-nums;color:#3d5160}
 .inspection-pulse .pulse-runs button[aria-pressed="true"] .run-what{text-decoration:underline}
-.inspection-pulse.compact .run-span{height:4px}
+.inspection-pulse.compact .run-span{height:4px;pointer-events:none}
 .inspection-pulse.compact .run-span::before,.inspection-pulse.compact .run-span::after{height:3px}
 .pulse-nav{display:flex;align-items:center;gap:4px;margin:0 0 4px}
 .inspection-pulse .pulse-nav button{min-width:0;min-height:24px;height:24px;margin:0;padding:0 6px;border:1px solid #d6e2e6;border-radius:4px;background:var(--omc-surface);box-shadow:none;font-size:10px;font-weight:650;line-height:16px;color:#344f5c;cursor:pointer}
