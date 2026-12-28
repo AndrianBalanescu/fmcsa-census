@@ -5,6 +5,8 @@
 
 # Changelog
 
+- **Fixed the Results tab count spilling over the toolbar icons:** when a search returned a count (for example `100`) the Results tab button was compressed to a 32px square while its number stayed outside it, printing the count on top of the neighbouring icons and of the Watchlist tab. The tab strip no longer shrinks the tab buttons and the count stays inside its own button.
+
 - **Type-ahead download of the main search file:** as soon as you start typing in the search box (or click into it), the browser fetches `carriers_details.parquet` once in the background and hands it straight to the database engine, so pressing Enter no longer waits for the 249 MB download to start. A search entered mid-download waits on that same single download instead of starting a second one. Visitors who never touch the search box download nothing. Results, rows, order, and data semantics are unchanged.
 
 - **Hotfix for the slow production searches (62–70 s average, >200 MB per search):** turned off the range-read override that prevented DuckDB-WASM from loading a Parquet file into browser memory once. The engine now goes back to reading each file whole on first touch and running every later query locally (no repeated per-query network downloads). Query results, row order, counts and data semantics are unchanged. Also: the NET byte counter in the tab header now includes the database worker's downloads (previously it showed ~579 KB while Chrome's Network tab showed 712 MB, because worker XHR requests do not show up in Resource Timing), and list sparkline/run-length/place-rank queries now run in the background lane so a new search always runs ahead of them.

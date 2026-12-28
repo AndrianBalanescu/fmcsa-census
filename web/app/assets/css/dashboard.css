@@ -350,10 +350,10 @@ body { margin: 0; background: var(--omc-bg, var(--omc-bg)); }
 .carrier-workspace .cmd-count { position: absolute; top: -4px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--omc-accent-ink); color: var(--omc-surface); font-size: 9px; font-weight: 700; line-height: 14px; }
 .carrier-workspace .filter-bar { flex: 1 0 100%; margin-top: 0; order: 3; }
 .carrier-workspace .filter-bar:has(.filter-desk) { align-items: stretch; gap: 8px; padding: 8px 0 4px; }
-.carrier-workspace .desk-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.carrier-workspace .desk-tab { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; width: auto; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--omc-muted); font-size: 13px; font-weight: 750; box-shadow: none; }
+.carrier-workspace .desk-tabs { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; }
+.carrier-workspace .desk-tab { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; height: 32px; width: auto; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--omc-muted); font-size: 13px; font-weight: 750; white-space: nowrap; box-shadow: none; }
 .carrier-workspace .desk-tab.on { background: #e7f6f2; color: var(--omc-accent-ink); }
-.carrier-workspace .desk-tab-count { font-variant-numeric: tabular-nums; font-size: 12px; }
+.carrier-workspace .desk-tab-count { flex-shrink: 0; font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
 .carrier-workspace .list-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid #e7edef; }
 .carrier-workspace .list-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; width: auto; min-height: 30px; padding: 0 10px; border: 1px solid #d6e2e6; border-radius: 999px; background: var(--omc-surface); color: #344f5c; font-size: 13px; font-weight: 700; box-shadow: none; }
 .carrier-workspace .list-chip.on { background: #e7f6f2; border-color: #8ebfb2; color: var(--omc-accent-ink); }

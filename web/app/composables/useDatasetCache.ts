@@ -162,6 +162,7 @@ async function probeParquet(url: string): Promise<ParquetProbe> {
 const PREFETCHABLE_FILES = new Set<string>(['carriers_details.parquet', 'safety.parquet'])
 const prefetchedNames = new WeakMap<DuckDB.AsyncDuckDB, Set<string>>()
 const prefetchTasks = new Map<string, Promise<string>>()
+const completedPrefetch = new Set<string>()
 
 function prefetchedSet(db: DuckDB.AsyncDuckDB): Set<string> {
   let set = prefetchedNames.get(db)
@@ -179,17 +180,21 @@ function prefetchedSet(db: DuckDB.AsyncDuckDB): Set<string> {
  */
 export function prefetchMainParquet(filename: 'carriers_details.parquet' | 'safety.parquet'): Promise<string> {
   const remote = siteUrl(`data/${filename}`)
+  if (completedPrefetch.has(remote)) return Promise.resolve(remote)
   const existing = prefetchTasks.get(remote)
   if (existing) return existing
+  // Start the network fetch before booting the engine so the download runs in
+  // parallel with worker/WASM startup instead of waiting behind it.
+  const response = fetch(remote)
   const task = (async () => {
     const { db } = await import('./duckdb/connection').then(m => m.getDuckDB())
-    if (prefetchedSet(db).has(remote)) return remote
-    const res = await fetch(remote)
+    const res = await response
     if (!res.ok) throw new Error(`Prefetch ${filename} failed: ${res.status}`)
     const buf = new Uint8Array(await res.arrayBuffer())
     await db.registerFileBuffer(remote, buf)
     prefetchedSet(db).add(remote)
-    // Route this XHR/fetch size into the tab's NET meter as well.
+    completedPrefetch.add(remote)
+    // Route this fetch size into the tab's NET meter as well.
     try { (await import('./useTabMeters')).addNetBytes(buf.byteLength) } catch { /* optional */ }
     return remote
   })().catch((err) => {
