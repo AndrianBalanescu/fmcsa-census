@@ -670,3 +670,18 @@ Its network log shows `entry.B9gu3MqO.css`,
 (the `014fcae` build) plus one `carriers_details.parquet` GET (12.7 s) and one
 `inspections_history.parquet` GET (10.3 s). The run therefore predates the
 `5c54740` compact-pulse change on the live host; it does not verify it.
+
+## Compact-pulse QA crashed on a half-deployed build — iBrowse `job_135e1326-caa`, 2026-12-28 22:24 UTC
+
+`https://ohmycarrier.com/?q=53467&x=9&f=0`, 390×844 touch. Execution `blocked`,
+QA `issues_found`, coverage 8/12 (67 %), 27 console errors, 22 network failures.
+
+- The run started at 22:19 UTC while `d1c3c0e`, `50774ab` and `52327a1` were
+  queued on Pages. Its loaded HTML referenced `/_nuxt/BmP_BgpL.js`, which the
+  next deploy replaced; the import 404'd and the app showed its 500 page
+  ("Failed to fetch dynamically imported module"). **This is a deploy-race
+  artifact, not evidence of a production bug** — re-run on the settled build.
+- Still measured during the session: 287.4 MB in 1,289 requests,
+  `carriers_details.parquet` 249.6 MB in 38.3 s.
+- Nothing about the compact pulse (DOM, focus, Enter toggle, 390 px overflow)
+  was verified: the results row never rendered.
