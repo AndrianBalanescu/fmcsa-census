@@ -24,7 +24,7 @@ const { meta: datasetMeta, startDatasetWatch } = useDatasetSync()
 onMounted(startDatasetWatch)
 const carrierCountBadge = computed(() => {
   const count = datasetMeta.value?.row_counts?.carriers_details ?? datasetMeta.value?.email_coverage?.total_carriers
-  return Number.isSafeInteger(count) && count! > 0 ? `${(count! / 1_000_000).toFixed(2)}M` : 'n/a'
+  return Number.isSafeInteger(count) && count! > 0 ? `${(count! / 1_000_000).toFixed(2)}M` : ''
 })
 const mobileOpen = ref(false)
 const isCollapsed = ref(false)
