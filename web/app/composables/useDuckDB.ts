@@ -85,6 +85,10 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
       worker = new Worker(workerUrl)
       engine = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
       await engine.instantiate(bundle.mainModule, bundle.pthreadWorker)
+      // Browsers get 200 for a ranged HEAD from the data host. With the default
+      // HEAD-trusting probe DuckDB then downloads each Parquet whole; probing with
+      // a one-byte GET keeps it on range reads.
+      await engine.open({ filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true } })
       const connection = await engine.connect()
       // duckdb-wasm connections do not tolerate concurrent query() calls: worker
       // tokens interleave and losing queries fail or silently return nothing
