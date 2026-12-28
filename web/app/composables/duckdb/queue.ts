@@ -1,5 +1,6 @@
 // The one queue in front of the shared DuckDB-WASM connection, and its timing receipts.
 import type * as DuckDB from '@duckdb/duckdb-wasm'
+import { setMainSearchPhase } from '../useTabMeters'
 
 export type DuckQueryPriority = 'foreground' | 'background'
 export type DuckQueryTable = Awaited<ReturnType<DuckDB.AsyncDuckDBConnection['query']>>
@@ -76,6 +77,7 @@ export function serializeConnection(connection: DuckDB.AsyncDuckDBConnection): S
         const queuedMs = performance.now() - task.enqueuedAt
         const started = performance.now()
         queriesRunning = 1
+        if (task.priority === 'foreground') setMainSearchPhase('query', task.signal ?? null)
         try {
           const result = await rawQuery(task.sql) as DuckQueryTable
           // duckdb-wasm 1.5.4 exposes no interrupt for a running query: once a

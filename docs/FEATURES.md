@@ -26,7 +26,7 @@ On generation `20261222T180846Z-9c457c6b4842`, measured 2026-12-22 from that gen
 | ZIP or city filter chip | planned | `/` | Catalog lines for city, ZIP, and country are commented out. SQL for `zip.prefix` and `city.contains` still exists if the URL carries those params. |
 | Field lock: name, USDOT, MC, officer, phone, email | live | `/` | same profile |
 | Multi-word search: every word must match somewhere on the filing | live | `/` | name, DBA, officer, street, city, email, mailing street/city |
-| Address-line search when the query looks like a street plus ZIP | live | `/` | `insight_address_key` |
+| Address-line search when the query looks like a street plus ZIP (US suffix optional for US filings; typed 5-digit ZIP matches filed ZIP+4) | live | `/` | filed `street`, `city`, `st`, `zip`, `country` |
 | Exact USDOT or MC, then prefix | live | `/` | profile `dot` / `mc` |
 | 10-character report number | live | `/`, All fields | `inspections_history.report_no`, then `roadside_units.report_number` |
 | 8-digit MCMIS inspection id | live | `/`, All fields | `inspections_history.inspection_id` |
@@ -36,7 +36,7 @@ On generation `20261222T180846Z-9c457c6b4842`, measured 2026-12-22 from that gen
 | Privacy & browser storage page | live | `/privacy`, footer | what stays in this browser, what the page address discloses, how to clear it; no advertising tracking claim taken beyond the source inventory |
 | Report & corrections route | live | `/report`, footer | splits app errors, federal-source disputes (DataQs), and private concerns; names `hi@ohmycarrier.com`; delivery is an operational check, not proved by the link |
 | Export snapshot receipt | live | `/` CSV, copied JSON | dataset generation, snapshot time, export time, source label; NULL stays blank; cell-formula guard |
-| Shared tab-lifetime search meters | live | main search `CensusWindshield` loading component and global footer below Heap/CPU/Net | completed main-search count, last duration, average, and summed elapsed time; both surfaces share the same in-memory meters. Reload resets them; route navigation preserves them. No storage or network telemetry. |
+| Shared tab-lifetime search meters and live loading widget | live | main search `CensusWindshield` loading component and global footer below Heap/CPU/Net | counts completed main searches, first search, last duration, average, summed elapsed time, and average setup/files/query phase split; both surfaces share the same in-memory meters. During a search the loading widget names the live phase (engine, dataset file, SQL scan), elapsed time, and real download progress (received/total bytes from the type-ahead fetch or worker XHR events) with a Load details link. Reload resets them; route navigation preserves them. No storage or network telemetry. |
 | Delayed offline-download offer during main search | retired | removed from `/` | The nine-second offer is removed entirely; Settings downloads remain available. |
 | Inactive registration lookup for an exact DOT or MC | live | `/`, Settings toggle | `inactive_census.parquet` |
 | Paste two or more USDOTs in the search box, max 100 | live | `/` | `?dots=` |
@@ -98,9 +98,9 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Seven category-gap chips versus the pool | live | list row, opened record | `carrier_signals.parquet` / `category_pool.json`. One chip component draws both sizes. The list row keeps the seven chips on one compact row and prints the count and the signed gap. The opened record prints those same counts on the larger labeled chips, with the category name on its own left-aligned line so the full name stays visible. A tap on a count or a chip opens the receipt sheet for that figure. An Info button on the list header and on the row opens the same sheet. A Labels switch in the list header replaces the seven icons with short category names and keeps the count and gap visible. Expand sits in the middle of the list-row footer, with an arrow on its left. |
 | Gap blank when a required rate is missing | live | list row, opened record | 5 or more inspections with no recorded OOS rate leaves the gap blank, matching `ingest/build_desk_signals.py`. |
 | AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
-| Inspection pulse and last inspection / crash | live | list row, opened record | `inspections_history.parquet` |
+| Inspection pulse and last inspection / crash | live | list row, opened record | `inspection_pulse.parquet` for list rows, `inspections_history.parquet` for the record |
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
-| Pulse views: calendar squares, numbered dots, year by month | lab | `/testpulse` | `inspections_history.parquet` |
+| Pulse views: big month squares with per-day metric filters, calendar squares, numbered dots, year by month | lab | `/testpulse` | `inspections_history.parquet` |
 | Opened card scrolls as one page in a fullscreen modal | live | opened record | The name, counts, pulse, and docket share one scroll inside a fullscreen modal with a pinned top bar and `X` close button. The identity row is not pinned while the lower half moves. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
 | Docket weigh-station detail | live | opened record, inspection row place | `inspection_analytics.json` `station_lookup`. A scale stop whose report state and location match a published station shows the station code, the station's recorded scale-inspection count, its out-of-service rate, median duration, and the most-inspected company there by name. A scale stop whose location was recorded as the state alone says so instead of showing a bare state as a station. A named scale location with no lookup entry, a road stop, and a generation published before this file show no detail. |

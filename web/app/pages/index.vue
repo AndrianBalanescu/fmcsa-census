@@ -36,7 +36,8 @@ import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult 
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { useDeskSettings } from '~/composables/useDeskSettings'
-import { recordSearchDuration } from '~/composables/useTabMeters'
+import { beginMainSearch, cancelMainSearch, finishMainSearch, recordSearchDuration } from '~/composables/useTabMeters'
+import { expireWorkerTransfers, resetTransferHighWater } from '~/composables/useLoadBudget'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
 import { CENSUS_COMPANY_FIELDS } from '~/composables/useCensusCompanyFields'
 import CarrierFilterBar from '~/components/CarrierFilterBar.vue'
@@ -921,6 +922,7 @@ function clearSearch(skipUrl = false) {
   currentSearchSeq++
   searchAbort?.abort()
   searchAbort = null
+  cancelMainSearch()
   loading.value = false
   query.value = ''
   searchField.value = defaultSearchField.value
@@ -1177,6 +1179,8 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   searchWidenedFrom.value = null
   currentOffset.value = 0
   const startTime = performance.now()
+  beginMainSearch(startTime, searchSignal)
+  resetTransferHighWater()
   results.value = []
 
   showSharedGroupModal.value = false
@@ -1237,12 +1241,17 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
       totalMatchCount.value = outcome.total
       results.value = outcome.rows
       headCarrier.value = outcome.rows.length === 1 && ['dot', 'mc'].includes(scopedField) ? outcome.rows[0]! : null
-      const elapsedMs = performance.now() - startTime
-      searchTimeMs.value = Math.round(elapsedMs)
-      recordSearchDuration(elapsedMs)
+      const done = finishMainSearch()
+      expireWorkerTransfers()
+      searchTimeMs.value = Math.round(done.elapsedMs)
+      recordSearchDuration(done.elapsedMs, done.detail)
       hasMoreResults.value = outcome.rows.length === PAGE_SIZE
     }
   } catch (err: any) {
+    if (thisSeq === currentSearchSeq) {
+      cancelMainSearch()
+      expireWorkerTransfers()
+    }
     if (err?.name === 'AbortError' || searchSignal.aborted) return
     if (thisSeq === currentSearchSeq) {
       errorMessage.value = err?.message || String(err)

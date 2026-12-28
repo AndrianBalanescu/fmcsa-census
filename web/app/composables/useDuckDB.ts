@@ -1,7 +1,7 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { getDuckDB, queryDuckDB } from './duckdb/connection'
 import { availableColumns, colExpr } from './duckdb/datasetSchema'
-import { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere, runOrder, runOrderNewestFirst, type InspectionRecord } from './duckdb/inspectionHistory'
+import { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere, pulseSource, runOrder, runOrderNewestFirst, type InspectionRecord } from './duckdb/inspectionHistory'
 export { availableColumns } from './duckdb/datasetSchema'
 export { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere } from './duckdb/inspectionHistory'
 export type { InspectionRecord } from './duckdb/inspectionHistory'
@@ -1259,10 +1259,8 @@ async function readHistoryRunLengths(dots: number[]): Promise<Map<number, Histor
   for (const dot of dots) out.set(dot, emptyHistoryRunLengths())
   if (!dots.length) return out
   const { db, conn } = await getDuckDB()
-  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const { url: historyUrl, order, newest: orderNewest } = await pulseSource(db, conn)
   const historySource = `'${sqlLiteral(historyUrl)}'`
-  const order = await runOrder(conn, historyUrl)
-  const orderNewest = await runOrderNewestFirst(conn, historyUrl)
   const list = dots.join(',')
   const sql = `
     WITH ordered AS (
@@ -3623,10 +3621,11 @@ async function carriersForDots(
   const step = await boardStepClause('c.dot', filters.step)
   const safetyWhere = safetyClauses(predicates, '').join(' AND ')
   const where = `WHERE c.dot IN (${unique.join(',')})${extra ? ` AND ${extra}` : ''}${vehicle ? ` AND ${vehicle}` : ''}${preset ? ` AND ${preset}` : ''}${step ? ` AND ${step}` : ''}`
-  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, where, '', limit, offset, false, sort, safetyWhere)
-  const rows = (await queryWithOptionalSignal(conn, sql, signal)).toArray().map(mapCarrierRow)
-  if (rows.length > 0 && totalOut) totalOut.value = unique.length
-  return rows
+  // A report, VIN or address resolves candidates, not the count after filters.
+  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, where, '', limit, offset, !!totalOut, sort, safetyWhere)
+  const rows = (await queryWithOptionalSignal(conn, sql, signal)).toArray()
+  if (rows.length && totalOut) totalOut.value = Number(rows[0].match_total)
+  return rows.map(mapCarrierRow)
 }
 
 /** What an inspection-id or report-number search resolved to. The list has no id column; this is how one row gets marked. */
@@ -3825,27 +3824,35 @@ async function searchCarriersInner(
   const addressPhrase = q.toUpperCase().split(/[|,;]+|\s+/).filter(Boolean).join(' ')
   const wroteSeparator = /[|,;]/.test(q)
   const looksLikeStreet = /^\d+\s+\S/.test(addressPhrase) && /\b\d{5}(?:-\d{4})?\b/.test(addressPhrase)
-  if (searchField === 'all' && (wroteSeparator || looksLikeStreet) && addressPhrase.split(' ').length >= 3) {
+  if (searchField === 'all' && (wroteSeparator || looksLikeStreet) && addressPhrase.split(' ').length >= 3
+    && ['street', 'city', 'st', 'zip', 'country', 'status'].every(col => searchCols.has(col))) {
     const escaped = sqlLiteral(addressPhrase)
-    const withoutCountry = addressPhrase.replace(/\s+US$/, '')
-    const escapedShort = sqlLiteral(withoutCountry)
+    // Only US may be implicit. Never strip an explicit US from the query:
+    // a foreign filing with the same street and postal code must not match it.
+    const implicitUS = /\sUS$/.test(addressPhrase) ? '' : `, '${escaped} US'`
     const detailsSource = `'${sqlLiteral(detailsUrl)}'`
-    try {
-      const idxRes = await queryDuckDB(`
+    // Same normalization as the shared-address key in carrier_insights.py. The
+    // stored key exists only for shared addresses, so this reads the filed columns.
+    // A typed 5-digit US ZIP also matches a filed ZIP+4 at the same street,
+    // city, state and country; a typed ZIP+4 keeps its exact +4.
+    const part = (column: string) => `upper(trim(regexp_replace(coalesce(${column}, ''), '\\s+', ' ', 'g')))`
+    const typedZip = addressPhrase.match(/\b(\d{5})(-\d{4})? US$/)
+    const baseOnly = typedZip && !typedZip[2]
+      ? `OR concat_ws(' ', ${part('street')}, ${part('city')}, ${part('st')},
+            case when regexp_matches(${part('zip')}, '^\\d{5}-\\d{4}$')
+                 then regexp_replace(${part('zip')}, '-\\d{4}$', '')
+                 else ${part('zip')} end, ${part('country')}) IN ('${escaped}'${implicitUS})`
+      : ''
+    const idxRes = await queryWithOptionalSignal(conn, `
         SELECT DISTINCT dot FROM ${detailsSource}
-        WHERE insight_address_key IS NOT NULL
-          AND status = 'A'
-          AND (
-            replace(insight_address_key, '|', ' ') = '${escaped}'
-            OR replace(insight_address_key, '|', ' ') = '${escapedShort}'
-          )
-      `)
-      const dots = idxRes.toArray().map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
-      if (dots.length > 0) {
-        return carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort, signal)
-      }
-    } catch {
-      // Column missing on an older file: the text scan below still runs.
+        WHERE status = 'A'
+          AND length(${part('street')}) > 3 AND length(${part('city')}) > 1 AND length(${part('st')}) >= 2
+          AND ${part('street')} NOT IN ('PO BOX', 'P.O. BOX', 'P O BOX', 'UNKNOWN', 'NONE', 'N/A', 'NA', 'SAME', 'SAME AS ABOVE', 'TBD', '.', 'NOT APPLICABLE', 'NULL')
+          AND (concat_ws(' ', ${part('street')}, ${part('city')}, ${part('st')}, ${part('zip')}, ${part('country')}) IN ('${escaped}'${implicitUS}) ${baseOnly})
+    `, signal)
+    const dots = idxRes.toArray().map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
+    if (dots.length > 0) {
+      return carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort, signal)
     }
   }
   const digits = q.replace(/\D/g, '')

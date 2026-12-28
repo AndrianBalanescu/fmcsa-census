@@ -3,6 +3,7 @@
 import { getDuckDB } from './connection'
 import { availableColumns, colExpr } from './datasetSchema'
 import { resolveDataSource } from '../useDatasetCache'
+import { readDatasetMeta } from '../usePublishedArtifact'
 
 export interface InspectionRecord {
   dot: number
@@ -74,6 +75,20 @@ export function runOrder(conn: any, historyUrl: string): Promise<string> {
 export async function runOrderNewestFirst(conn: any, historyUrl: string): Promise<string> {
   const order = await runOrder(conn, historyUrl)
   return order.split(', ').map(key => `${key} DESC`).join(', ')
+}
+
+/** Where list rows read dates and outcomes. `inspection_pulse.parquet` is the
+ *  narrow copy; a generation without it, or a saved offline history, uses the
+ *  full history file and its run order. */
+export async function pulseSource(db: any, conn: any): Promise<{ url: string; order: string; newest: string }> {
+  const historyUrl = await resolveDataSource(db, 'inspections_history.parquet')
+  const meta = await readDatasetMeta({ cacheMode: 'revalidate', revalidateTtlMs: 60_000 })
+  const published = (meta.status === 'ok' || meta.status === 'empty')
+    && !!(meta.data as { sha256?: Record<string, string> }).sha256?.inspection_pulse
+  if (published && !historyUrl.startsWith('omc_cache_')) {
+    return { url: await resolveDataSource(db, 'inspection_pulse.parquet'), order: 'ord', newest: 'newest' }
+  }
+  return { url: historyUrl, order: await runOrder(conn, historyUrl), newest: await runOrderNewestFirst(conn, historyUrl) }
 }
 
 const INSPECTION_HISTORY_COLUMNS = `

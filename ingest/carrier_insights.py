@@ -1557,8 +1557,15 @@ def generate_carrier_insights(out_dir, raw_dir=None, con=None):
                     END AS insight_address_key
                 FROM base_with_keys b
             )
+            -- A key is stored only where something shares it: another active
+            -- registration, or an inactive filing. A key held by one carrier
+            -- repeats that row's own phone, email or address.
             SELECT 
-                b.*,
+                b.* REPLACE (
+                    CASE WHEN pc.p_cnt > 1 OR pi.p_in > 0 THEN b.insight_phone_key END AS insight_phone_key,
+                    CASE WHEN ec.e_cnt > 1 OR ei.e_in > 0 THEN b.insight_email_key END AS insight_email_key,
+                    CASE WHEN ac.a_cnt > 1 OR ai.a_in > 0 THEN b.insight_address_key END AS insight_address_key
+                ),
                 pc.p_cnt AS phone_carrier_count,
                 ec.e_cnt AS email_carrier_count,
                 ac.a_cnt AS address_carrier_count,

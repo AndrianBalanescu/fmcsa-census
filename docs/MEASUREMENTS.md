@@ -1,5 +1,124 @@
 # Measured receipts
 
+## Address exact-path ZIP and formatting differential — 2026-12-28
+
+- 20,000 shared-address keys against normally concatenated `street city st zip country`:
+  all 20,000 match; zero lost keys. Includes stored ZIP+4 values.
+- ZIP+4 gap measured: 29,573 active rows carry a ZIP+4; after adding the typed
+  5-digit base rule, client SQL matched 4782670 (`481 VANDELL WAY CAMPBELL CA
+  95008`, filed 95008-6907), kept exact ZIP+4, rejected ZIP 95009, kept
+  SMARTLOG without US, and rejected the Mexican address typed with US.
+- Confirmed in the built client: `481+VANDELL+WAY+CAMPBELL+CA+95008+US`
+  (iBrowse `job_575b53c6-941`) showed `1 carrier`, MANRESA BREAD PROJECT, LP,
+  DOT 4782670 (18.29 s and 16.39 s in two concurrent sessions). The typed exact
+  ZIP+4 URL was not separately captured in that job.
+
+## WERNER profile transfer A/B — 2026-12-28
+
+- iBrowse `job_4eb053cd-370`: same generated client, `/?q=WERNER&f=0`, two
+  concurrent LAN sessions on separate origins. Served the controlled profile
+  pair below with the same safety, signals and locally derived pulse from
+  `20261228T013056Z-c3b98d561b88`; updated local metadata for each variant.
+  Partial staging: auxiliary resources returned 404, not a publication check.
+- Server counted completed body writes, not Content-Length. First visit per
+  origin: three profile HEADs (zero body) and one profile GET each. Original
+  249,558,402 bytes vs shared-only 202,125,857: 47,432,545 fewer bytes.
+  Server write durations 6.31 vs 5.04 s are not search times. Both fetched
+  safety (7,747,973 bytes) and pulse (29,748,640 bytes), not history. Each
+  also had a partial then a full signals GET; don't infer session savings
+  from profile size alone. Concurrent runs share bandwidth and CPU.
+- Native SQL: the nine-field substring predicate and client default rank
+  produced identical ordered lists of 440 DOTs, starting 53467, 104467,
+  113689. All 440 profiles matched outside the three changed key columns.
+- Completed browser scorecards reported 20.11 s (original) and 17.09 s
+  (shared-only); the latter displayed 50 of 440 results. These are concurrent
+  observations, not a controlled latency result. Server body writes across the
+  sessions were 307,665,160 vs 259,446,183 bytes, including the same safety
+  and pulse files and two signals GETs per origin (a partial transfer then
+  the full file). Both sessions had auxiliary 404s and aborted requests.
+- One subsequent non-concurrent session on the shared-only variant and the
+  same server (`job_5b95c3bc-7af`) settled at `50 shown of 440 · 14.60s`.
+  Server completed body writes: one profile GET (202,125,857 B in 3.57 s),
+  one safety GET and one pulse GET; zero full-history GETs through 150 s after
+  start. Auxiliary JSON/Parquet URLs returned 404. One cold session with this
+  profile is an observation, not a cold/warm pair against the keyed variant.
+
+## Filtered address and legacy generation checks — 2026-12-28
+
+- Generated Nuxt site, real local snapshot `2026-11-24T18:43:54+00:00`, iBrowse
+  `job_2e972065-6b0`. `/?q=16+FOREST+PARKWAY+FOREST+PARK+GA+30297&f=0&power_units.gte=5`
+  showed **2 carriers**, USDOT 858799 and 1789336. DuckDB on the served
+  `carriers_details.parquet` found eight active filings at this address, only
+  those two with `power_units >= 5`. Removing the filter showed eight in the UI.
+  Header timings were 19.03 s filtered and 21.22 s unfiltered (different queries,
+  not before/after). `15 DE MAYO CARRANZA Y VICTORIA SN ALLENDE NL 67350 US`
+  returned zero; changing US to MX showed USDOT 1000077 (17.29 s). The automated
+  scorecard called this a false negative, but the filing country is MX, not US.
+  Missing auxiliary files including `carrier_signals.parquet` caused 404s;
+  not an overall QA pass or a latency comparison.
+- Same generated site, iBrowse `job_bc208f49-d4b`, `f=0&power_units.gte=5`.
+  Joining `vin_plate_index` to profiles by DOT for VIN `4V4BC9EH0SN691558`
+  gives 4311485 (2 units) and 1460045 (85); the UI showed one carrier,
+  ARCH TRANSPORT LLC, DOT 1460045 (16.69 s). Report `1480000230` has only
+  the latter DOT in the served index; UI showed one ARCH TRANSPORT LLC
+  (19.48 s). This checks the legacy report fallback, not a multi-DOT report.
+- `python3 scripts/parity_gate.py https://data.ohmycarrier.com/generations/20261228T013056Z-c3b98d561b88/data`
+  initially failed with HTTP 403 on the optional file probe. With an explicit
+  parity client identifier, HEAD returned 404 and the manifest GET returned 200.
+  Zero differences for vehicle ranks (126,385), driver ranks (180,881) and
+  clean streaks (661,159). This generation has no pulse companion, so this
+  proves backward compatibility, not acceptance of a new pulse publication.
+- Local CLI rerun: verified manifest sizes and SHA-256 for profiles, safety,
+  signals and history from that generation. Applied the producer pulse SQL to
+  this 162,231,206-byte history: 29,748,640 bytes, 8,370,931 rows on each side,
+  zero parity mismatches. This is not a complete staged publication.
+- Independent key checks on the controlled pair below: grouping distinct active
+  DOTs by non-null phone/email/address key found 98,802 / 46,182 / 66,251
+  groups with multiple active members; no shared keys lost. Grouping published
+  `inactive_contacts.parquet` by the same keys, counting distinct status I DOTs
+  and left joining each group to the 2,253,544 active filings (absent = zero)
+  found zero discrepancies against inactive counts and no lost keys with an
+  inactive member. This checks published membership, not raw CSV normalization.
+
+## Search scope and USDOT-bucket sharding — measured 2026-12-28
+
+- DuckDB over the controlled profile pair below. `WERNER` as a case-insensitive
+  substring: legal name 145, legal name or DBA 150, nine text fields (`name`,
+  `dba`, `officer_1`, `officer_2`, `street`, `city`, `email`, `mail_street`,
+  `mail_city`) 440 rows. A name-only index would undercount, so search stays over
+  every searchable column.
+- Generation `20261228T075339Z-d6c935b7edf6`: compressed column chunks for those
+  fields plus dot, mc, phone, fax, cell_phone, st, zip, mail_st and mail_zip
+  sum to 142.5 MB of 244.5 MB. Not a built index or a transfer estimate.
+- Scratch only: bucket 32 of `ntile(64) over (order by dot)`, USDOT 2807076–2869529,
+  had 35,235 profiles (3.20 MB); history for that interval was 2.72 MB. One
+  sample, not a median or a browser measurement. The 25.07 MB dot/name/DBA
+  export had 75 `upper(name) LIKE 'WERNER%'` rows; prefix is not substring.
+- Using the client's default all-field rank for WERNER, the first 50 rows span
+  27 buckets. Self-joining the profile on a.mc = b.dot yields 225,128 pairs,
+  223,565 across buckets. Routing MC needs more than USDOT boundaries.
+
+## Shared keys and inspection pulse size — measured 2026-12-28
+
+- Published `carriers_details.parquet` of generation `20261228T013056Z-c3b98d561b88`
+  (2,255,008 rows), re-enriched locally with `generate_carrier_insights` and
+  `data/census_raw.csv` (2026-11-26): 249.56 MB → 202.21 MB, same row count.
+  Keys kept: phone 358,348, email 175,489, address 228,182; no shared key is
+  NULL and no unshared key is kept.
+- Controlled re-encode of the same input (ZSTD 19, row group 32768): 249,558,402
+  vs 202,125,857 bytes. Joining on DOT and checking each retained key against
+  `CASE WHEN active_count > 1 OR inactive_count > 0 THEN original_key END`
+  with `IS DISTINCT FROM` found zero differences across 2,255,008 profiles.
+- `build_inspection_supplementary` on `data/raw/inspections.csv` (8,307,386
+  rows): `inspections_history.parquet` 161.3 MB, `inspection_pulse.parquet`
+  29.3 MB; longest runs, newest-first order and per-day counts showed no
+  differences in a 500-carrier comparison. Opening history after list pulses
+  can cost both files, not just the smaller one.
+- Ran the client address SQL in native DuckDB against the reduced profile:
+  SMARTLOG 3235293 matched with and without US; 1000077 matched MX, not US.
+  These checks do not measure browser latency or validate a full publication.
+- Rule: `DATA-SEMANTICS.md` → Shared contacts.
+
 ## Search range-read regression and full-buffer restore — 2026-12-28
 
 - Production build with `filesystem.forceFullHTTPReads: false` (no block cache

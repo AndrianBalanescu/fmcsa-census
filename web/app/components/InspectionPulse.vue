@@ -443,4 +443,5 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
 .inspection-pulse.compact .pulse-nav button{height:16px;padding:0 5px}
 .pulse-last{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
 .pulse-jump{border:0;background:none;padding:0;color:#1a4f92;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+
 </style>

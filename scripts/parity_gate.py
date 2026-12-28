@@ -9,7 +9,11 @@ every USDOT. Change those formulas and this file together.
 
 Usage: parity_gate.py <export directory or base URL>
 """
+import json
+from pathlib import Path
 import sys
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import duckdb
 
@@ -23,6 +27,35 @@ SORTED_BY_DOT = {
     "safety.parquet": "dot_number",
     "carrier_signals.parquet": "dot",
 }
+PULSE = "inspection_pulse.parquet"
+
+
+def _has_pulse(base: str) -> bool:
+    # Only an absent, unlisted companion is optional on older generations.
+    if base.startswith(("https://", "http://")):
+        root = base.rstrip("/")
+        headers = {"User-Agent": "fmcsa-census/parity-gate"}
+        try:
+            with urlopen(Request(f"{root}/{PULSE}", headers=headers, method="HEAD"), timeout=30):
+                return True
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+        with urlopen(Request(f"{root}/meta.json", headers=headers), timeout=30) as stream:
+            meta = json.load(stream)
+    else:
+        try:
+            (Path(base) / PULSE).stat()
+            return True
+        except FileNotFoundError:
+            pass
+        try:
+            meta = json.loads((Path(base) / "meta.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+    if any("inspection_pulse" in meta.get(field, {}) for field in ("sha256", "bytes")):
+        raise FileNotFoundError(f"meta.json lists missing {PULSE}")
+    return False
 
 
 def main(base: str) -> int:
@@ -37,7 +70,10 @@ def main(base: str) -> int:
         print(f"parity gate: carrier_signals is missing {', '.join(missing)}", file=sys.stderr)
         return 1
 
-    for name, key in SORTED_BY_DOT.items():
+    sorted_files = SORTED_BY_DOT.copy()
+    if _has_pulse(base):
+        sorted_files[PULSE] = "dot"
+    for name, key in sorted_files.items():
         bad = con.execute(f"""
             SELECT count(*) FROM (
                 SELECT stats_min_value::BIGINT AS low,
@@ -92,6 +128,35 @@ def main(base: str) -> int:
     print(f"parity gate: clean streak {bad} mismatches over {checked} carriers")
     if bad:
         failures.append(f"clean streak: {bad} mismatches")
+
+    # inspection_pulse.parquet serves list-row candles and streaks. If its dates,
+    # outcomes or precomputed run positions disagree with the full history,
+    # `inspectionHistory.ts:runOrder` and the producer's key list have drifted.
+    if PULSE in sorted_files:
+        pulse = path(PULSE)
+        order_asc = ", ".join(keys)
+        # Identical duplicates multiply joined rows without any value mismatch.
+        bad, checked, actual = con.execute(f"""
+            WITH h AS (
+                SELECT dot::UINTEGER AS dot, date, viol, oos, d_oos, v_oos,
+                    row_number() OVER (PARTITION BY dot ORDER BY {order_asc})::UINTEGER ord,
+                    row_number() OVER (PARTITION BY dot ORDER BY {order})::UINTEGER newest
+                FROM '{history}' WHERE dot IS NOT NULL
+            )
+            SELECT count(*) FILTER (WHERE p.dot IS NULL OR h.dot IS NULL
+                    OR p.date IS DISTINCT FROM h.date OR p.viol IS DISTINCT FROM h.viol
+                    OR p.oos IS DISTINCT FROM h.oos OR p.d_oos IS DISTINCT FROM h.d_oos
+                    OR p.v_oos IS DISTINCT FROM h.v_oos OR p.ord IS DISTINCT FROM h.ord
+                    OR p.newest IS DISTINCT FROM h.newest),
+                (SELECT count(*) FROM '{history}' WHERE dot IS NOT NULL),
+                (SELECT count(*) FROM '{pulse}')
+            FROM h FULL OUTER JOIN '{pulse}' p ON p.dot = h.dot AND p.ord = h.ord
+        """).fetchone()
+        print(f"parity gate: inspection pulse {bad} mismatches, {actual} pulse vs {checked} history rows")
+        if actual != checked:
+            failures.append(f"inspection pulse: {actual} rows, expected {checked}")
+        if bad:
+            failures.append(f"inspection pulse: {bad} mismatches against inspection history")
 
     for failure in failures:
         print(f"parity gate: {failure}", file=sys.stderr)

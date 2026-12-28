@@ -33,6 +33,7 @@ OPTIONAL_PARQUETS = (
     "inactive_census",
     "trailer_seen",
     "carrier_signals",
+    "inspection_pulse",
     "oos_orders",
     "vin_decode",
     "carrier_vehicles",

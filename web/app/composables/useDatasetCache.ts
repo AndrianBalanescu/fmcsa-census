@@ -1,6 +1,8 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { siteUrl } from './useSiteUrl'
 import { readDatasetMeta } from './usePublishedArtifact'
+import { noteTransferDone, noteTransferFailed, noteTransferProgress } from './useLoadBudget'
+import { setMainSearchPhase } from './useTabMeters'
 
 // Local-first dataset cache (OPFS).
 //
@@ -97,7 +99,7 @@ function registrations(db: DuckDB.AsyncDuckDB): Set<string> {
 // vin_plate_index.parquet is fetched on demand for VIN/plate search but is not
 // part of DATASET_FILES (the offline bulk download set) — accept it here
 // without changing the offline plan.
-type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'inspection_violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet' | 'vin_decode.parquet' | 'carrier_vehicles.parquet'
+type ResolvableFile = DatasetFile | 'vin_plate_index.parquet' | 'inactive_contacts.parquet' | 'violations.parquet' | 'inspection_violations.parquet' | 'authority_history.parquet' | 'roadside_units.parquet' | 'insurance_filings.parquet' | 'inactive_census.parquet' | 'trailer_seen.parquet' | 'carrier_signals.parquet' | 'vin_decode.parquet' | 'carrier_vehicles.parquet' | 'inspection_pulse.parquet'
 
 const parquetProbe = new Map<string, Promise<ParquetProbe>>()
 
@@ -186,11 +188,47 @@ export function prefetchMainParquet(filename: 'carriers_details.parquet' | 'safe
   // Start the network fetch before booting the engine so the download runs in
   // parallel with worker/WASM startup instead of waiting behind it.
   const response = fetch(remote)
-  const task = (async () => {
-    const { db } = await import('./duckdb/connection').then(m => m.getDuckDB())
+  const loadBody = (async () => {
     const res = await response
     if (!res.ok) throw new Error(`Prefetch ${filename} failed: ${res.status}`)
-    const buf = new Uint8Array(await res.arrayBuffer())
+    const headerBytes = Number(res.headers.get('content-length'))
+    const totalBytes = Number.isFinite(headerBytes) && headerBytes > 0 ? headerBytes : null
+    noteTransferProgress(filename, 0, totalBytes, 'prefetch')
+    if (!res.body) {
+      const buffer = new Uint8Array(await res.arrayBuffer())
+      noteTransferDone(filename, buffer.byteLength, 'prefetch')
+      return buffer
+    }
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let loaded = 0
+    let lastReportBytes = 0
+    let lastReportAt = performance.now()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value?.byteLength) continue
+      chunks.push(value)
+      loaded += value.byteLength
+      const now = performance.now()
+      if (loaded - lastReportBytes >= 1_048_576 || now - lastReportAt >= 250) {
+        lastReportBytes = loaded
+        lastReportAt = now
+        noteTransferProgress(filename, loaded, totalBytes, 'prefetch')
+      }
+    }
+    const buffer = new Uint8Array(loaded)
+    let offset = 0
+    for (const chunk of chunks) {
+      buffer.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    noteTransferDone(filename, buffer.byteLength, 'prefetch')
+    return buffer
+  })()
+  const task = (async () => {
+    const { db } = await import('./duckdb/connection').then(m => m.getDuckDB())
+    const buf = await loadBody
     await db.registerFileBuffer(remote, buf)
     prefetchedSet(db).add(remote)
     completedPrefetch.add(remote)
@@ -198,6 +236,7 @@ export function prefetchMainParquet(filename: 'carriers_details.parquet' | 'safe
     try { (await import('./useTabMeters')).addNetBytes(buf.byteLength) } catch { /* optional */ }
     return remote
   })().catch((err) => {
+    noteTransferFailed(filename, 'prefetch')
     console.warn(`Prefetch of ${filename} skipped:`, err)
     prefetchTasks.delete(remote)
     return ''
@@ -229,6 +268,7 @@ export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: Resolv
   }
   const files = registrations(db)
   try {
+    setMainSearchPhase('dataset')
     const { markDatasetResolve } = await import('./useLoadBudget')
     markDatasetResolve(filename)
   } catch {

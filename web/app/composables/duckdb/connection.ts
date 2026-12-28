@@ -1,13 +1,25 @@
 // The one shared DuckDB-WASM engine and connection, and the query entry point.
 import type * as DuckDB from '@duckdb/duckdb-wasm'
 import workerPrelude from './worker_prelude.js?raw'
-import { addNetBytes } from '../useTabMeters'
+import { addNetBytes, setMainSearchPhase } from '../useTabMeters'
+import { noteTransferDone, noteTransferStart } from '../useLoadBudget'
 import {
   serializeConnection,
   type DuckQueryOptions,
   type DuckQueryTable,
   type SerializedDuckDBConnection
 } from './queue'
+
+function fileFromTransferUrl(url: string): string | null {
+  try {
+    const path = new URL(url, typeof location !== 'undefined' ? location.href : 'https://local').pathname
+    const at = path.lastIndexOf('/data/')
+    const rest = at >= 0 ? path.slice(at + 6) : path.slice(path.lastIndexOf('/') + 1)
+    return rest || null
+  } catch {
+    return null
+  }
+}
 
 let db: DuckDB.AsyncDuckDB | null = null
 let conn: SerializedDuckDBConnection | null = null
@@ -45,7 +57,25 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
       try {
         const channel = new BroadcastChannel('omc-db-net-bytes')
         channel.onmessage = (event: MessageEvent) => {
-          const bytes = Number(event.data)
+          const payload = event.data
+          if (payload && typeof payload === 'object') {
+            const data = payload as { bytes?: number; start?: boolean; done?: boolean; url?: string }
+            const file = fileFromTransferUrl(data.url || '')
+            if (file && data.start) {
+              setMainSearchPhase('dataset')
+              noteTransferStart(file, 'worker')
+            }
+            if (file && data.done) {
+              const size = Number(data.bytes)
+              if (Number.isFinite(size) && size > 0) {
+                addNetBytes(size)
+                noteTransferDone(file, size, 'worker')
+              }
+            }
+            if (typeof data.bytes === 'number' && Number.isFinite(data.bytes) && data.bytes > 0 && !data.done) addNetBytes(data.bytes)
+            return
+          }
+          const bytes = Number(payload)
           if (Number.isFinite(bytes) && bytes > 0) addNetBytes(bytes)
         }
       } catch { /* BroadcastChannel unavailable: meter stays on Resource Timing */ }

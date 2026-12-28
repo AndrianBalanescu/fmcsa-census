@@ -3,7 +3,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { X } from 'lucide-vue-next'
 import { useLoadBudget } from '~/composables/useLoadBudget'
 
-const { sheetOpen, fileRows, gateRows, measuredTotal, publishedStarted, closeSheet, formatBytes, gateLabel } = useLoadBudget()
+const { sheetOpen, fileRows, gateRows, measuredTotal, publishedStarted, latestTransfers, closeSheet, formatBytes, gateLabel } = useLoadBudget()
 
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape') closeSheet()
@@ -16,6 +16,12 @@ function startedLabel(ms: number | null): string {
   if (ms == null) return '—'
   if (ms < 1000) return `${Math.round(ms)} ms`
   return `${(ms / 1000).toFixed(1)} s`
+}
+
+function transferStateLabel(state: string): string {
+  if (state === 'running') return 'running'
+  if (state === 'done') return 'done'
+  return 'failed'
 }
 </script>
 
@@ -37,6 +43,31 @@ function startedLabel(ms: number | null): string {
               Files already resolved sum to <b>{{ formatBytes(publishedStarted) }}</b> of published size (upper bound if DuckDB range-reads less).
               Cached and OPFS reads often show as zero transfer. Cross-origin files without Timing-Allow-Origin also show zero measured bytes.
             </p>
+          </section>
+
+          <section>
+            <h3>This tab — live downloads</h3>
+            <p v-if="!latestTransfers.length" class="lb-empty">No dataset transfer observed yet.</p>
+            <table v-else class="lb-table">
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Source</th>
+                  <th>State</th>
+                  <th>Received</th>
+                  <th>Published</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in latestTransfers" :key="`${row.file}-${row.source}`">
+                  <td><code>{{ row.file }}</code></td>
+                  <td>{{ row.source }}</td>
+                  <td>{{ transferStateLabel(row.state) }}</td>
+                  <td>{{ formatBytes(row.loadedBytes) }}</td>
+                  <td>{{ row.totalBytes != null ? formatBytes(row.totalBytes) : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
 
           <section>

@@ -6,12 +6,33 @@ interface HeapMemory {
   jsHeapSizeLimit: number
 }
 
+export type SearchPhase = 'idle' | 'engine' | 'dataset' | 'query'
+export interface SearchDurationDetail {
+  engineMs: number
+  datasetMs: number
+  queryMs: number
+}
+
 const netBytes = ref(0)
 const netResponses = ref(0)
 const searchCount = ref(0)
 const searchTotalMs = ref(0)
 const searchLastMs = ref<number | null>(null)
 const searchAverageMs = computed(() => searchCount.value ? searchTotalMs.value / searchCount.value : null)
+const searchFirstMs = ref<number | null>(null)
+const searchLastDetail = ref<SearchDurationDetail | null>(null)
+const searchDetailCount = ref(0)
+const searchEngineTotalMs = ref(0)
+const searchDatasetTotalMs = ref(0)
+const searchQueryTotalMs = ref(0)
+const avgEngineMs = computed(() => searchDetailCount.value ? searchEngineTotalMs.value / searchDetailCount.value : null)
+const avgDatasetMs = computed(() => searchDetailCount.value ? searchDatasetTotalMs.value / searchDetailCount.value : null)
+const avgQueryMs = computed(() => searchDetailCount.value ? searchQueryTotalMs.value / searchDetailCount.value : null)
+const searchPhase = ref<SearchPhase>('idle')
+const searchStartedAt = ref<number | null>(null)
+let searchOwner: AbortSignal | null = null
+let searchPhaseStartedAt = 0
+let searchDetailAccum: SearchDurationDetail = { engineMs: 0, datasetMs: 0, queryMs: 0 }
 const seen = new Set<string>()
 let netStarted = false
 
@@ -53,16 +74,84 @@ export function useTabMeters() {
   return {
     netBytes, netResponses,
     searchCount: readonly(searchCount), searchTotalMs: readonly(searchTotalMs),
-    searchLastMs: readonly(searchLastMs), searchAverageMs
+    searchLastMs: readonly(searchLastMs), searchAverageMs,
+    searchFirstMs: readonly(searchFirstMs),
+    searchLastDetail: readonly(searchLastDetail),
+    searchDetailCount: readonly(searchDetailCount),
+    avgEngineMs, avgDatasetMs, avgQueryMs,
+    searchPhase: readonly(searchPhase),
+    searchStartedAt: readonly(searchStartedAt),
   }
 }
 
 /** Successful, current main-search completions only; one scoped retry is one search. */
-export function recordSearchDuration(elapsedMs: number) {
+export function recordSearchDuration(elapsedMs: number, detail?: SearchDurationDetail) {
   if (!import.meta.client || !Number.isFinite(elapsedMs) || elapsedMs < 0) return
+  if (searchCount.value === 0) searchFirstMs.value = elapsedMs
   searchCount.value += 1
   searchTotalMs.value += elapsedMs
   searchLastMs.value = elapsedMs
+  if (detail) {
+    const engineMs = Number.isFinite(detail.engineMs) ? Math.max(0, detail.engineMs) : 0
+    const datasetMs = Number.isFinite(detail.datasetMs) ? Math.max(0, detail.datasetMs) : 0
+    const queryMs = Number.isFinite(detail.queryMs) ? Math.max(0, detail.queryMs) : 0
+    searchLastDetail.value = { engineMs, datasetMs, queryMs }
+    searchDetailCount.value += 1
+    searchEngineTotalMs.value += engineMs
+    searchDatasetTotalMs.value += datasetMs
+    searchQueryTotalMs.value += queryMs
+  }
+}
+
+function accumulateSearchPhase(now: number) {
+  if (searchPhase.value === 'idle') return
+  const elapsed = Math.max(0, now - searchPhaseStartedAt)
+  if (searchPhase.value === 'engine') searchDetailAccum.engineMs += elapsed
+  else if (searchPhase.value === 'dataset') searchDetailAccum.datasetMs += elapsed
+  else searchDetailAccum.queryMs += elapsed
+}
+
+/** Start tracking the live phase of the current main search for the loading widget. */
+export function beginMainSearch(startedAt = performance.now(), owner?: AbortSignal | null) {
+  if (!import.meta.client) return
+  searchOwner = owner ?? null
+  searchPhase.value = 'engine'
+  searchStartedAt.value = startedAt
+  searchPhaseStartedAt = startedAt
+  searchDetailAccum = { engineMs: 0, datasetMs: 0, queryMs: 0 }
+}
+
+/** Update the live phase as the search waits for the engine, dataset, or SQL.
+ * When the main search was started with an AbortSignal owner, a foreground SQL
+ * task only moves the phase to 'query' if it belongs to that same search. */
+export function setMainSearchPhase(phase: Exclude<SearchPhase, 'idle'>, owner?: AbortSignal | null) {
+  if (searchPhase.value === 'idle' || searchPhase.value === phase) return
+  if (searchOwner && owner !== searchOwner && (phase === 'query' || owner)) return
+  const now = performance.now()
+  accumulateSearchPhase(now)
+  searchPhase.value = phase
+  searchPhaseStartedAt = now
+}
+
+/** Complete the current main search: finalize its phase breakdown and elapsed time. */
+export function finishMainSearch(): { elapsedMs: number; detail: SearchDurationDetail } {
+  const now = performance.now()
+  accumulateSearchPhase(now)
+  const startedAt = searchStartedAt.value ?? now
+  const detail = { ...searchDetailAccum }
+  searchOwner = null
+  searchPhase.value = 'idle'
+  searchStartedAt.value = null
+  searchDetailAccum = { engineMs: 0, datasetMs: 0, queryMs: 0 }
+  return { elapsedMs: Math.max(0, now - startedAt), detail }
+}
+
+/** Drop an aborted or failed main search without adding it to the averages. */
+export function cancelMainSearch() {
+  searchOwner = null
+  searchPhase.value = 'idle'
+  searchStartedAt.value = null
+  searchDetailAccum = { engineMs: 0, datasetMs: 0, queryMs: 0 }
 }
 
 export function formatSearchDuration(ms: number | null): string {

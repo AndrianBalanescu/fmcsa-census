@@ -106,33 +106,34 @@ onUnmounted(() => {
 <style scoped>
 .tab-meters {
   display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: baseline;
-  gap: 3px 12px;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-wrap: nowrap;
+  gap: 2px;
+  max-width: 300px;
   font-variant-numeric: tabular-nums;
 }
 
-.tab-meters span {
+.tab-meters > span {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
   color: #d5e3e8;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 750;
   letter-spacing: 0.06em;
-  line-height: 1.3;
+  line-height: 1.2;
   text-transform: uppercase;
   white-space: nowrap;
   cursor: help;
 }
 
-.tab-meters b {
+.tab-meters > span b {
   color: var(--omc-mark);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 750;
   letter-spacing: 0;
   text-transform: none;
 }
-.search-summary { flex-basis: 100%; }
+.search-summary { width: 100%; flex-basis: auto; }
 </style>

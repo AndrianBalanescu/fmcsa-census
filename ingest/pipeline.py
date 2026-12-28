@@ -163,6 +163,7 @@ COMPANION_FILES = (
     # scalars. The browser reads these instead of rescanning the history,
     # roadside and VIN files on every page.
     "carrier_signals.parquet",
+    "inspection_pulse.parquet",
     "snapshot_stats.json",
     "oos_orders.parquet",
     "oos_recent.json",
@@ -975,6 +976,17 @@ def build_inspection_supplementary(con, insp_csv, out_dir):
             FROM supplementary_inspections
             ORDER BY dot, date DESC, st, lvl, fac, loc, viol, oos, d_oos, v_oos, dur_min, gcvw, report_no, inspection_id, shipper
         """, os.path.join(out_dir, 'inspections_history.parquet'), compression_level=19)
+        # What a list row draws: candles and in-a-row counts. `ord` and `newest`
+        # carry the run order (inspectionHistory.ts runOrder, both directions) so
+        # the browser does not download the text keys that only break ties.
+        keys = ('date', 'st', 'lvl', 'fac', 'loc', 'report_no', 'inspection_id', 'gcvw', 'dur_min')
+        history = _sql_string(os.path.join(out_dir, 'inspections_history.parquet'))
+        _copy_supplementary(con, f"""SELECT dot, date, viol, oos, d_oos, v_oos,
+            row_number() OVER (PARTITION BY dot ORDER BY {', '.join(keys)})::UINTEGER ord,
+            row_number() OVER (PARTITION BY dot ORDER BY {', '.join(k + ' DESC' for k in keys)})::UINTEGER newest
+            FROM read_parquet('{history}')
+            ORDER BY dot, ord
+        """, os.path.join(out_dir, 'inspection_pulse.parquet'), compression_level=19)
         # Explicit missing-value tokens observed in the federal shipper field;
         # no fuzzy corporate-name merging or guessed entity resolution.
         _copy_supplementary(con, """SELECT dot, shipper, count(*)::INTEGER loads,
@@ -2608,7 +2620,7 @@ def main():
         build_roadside_units(con, roadside_csv, os.path.join(OUT_DIR, "roadside_units.parquet"))
         _mark_outputs("roadside", [roadside_csv])
 
-    inspection_outputs = ("inspections_history.parquet", "carrier_shippers.parquet")
+    inspection_outputs = ("inspections_history.parquet", "carrier_shippers.parquet", "inspection_pulse.parquet")
     if not (reuse_inputs and _reuse_outputs("inspections", [insp_csv], inspection_outputs)):
         build_inspection_supplementary(con, insp_csv, OUT_DIR)
         _mark_outputs("inspections", [insp_csv])
