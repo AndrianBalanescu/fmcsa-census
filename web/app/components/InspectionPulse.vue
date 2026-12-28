@@ -133,6 +133,8 @@ const yearMarks = computed(() => {
 const maxBucket = computed(() => Math.max(1,...buckets.value.map(b=>b.inspections)))
 function bucketLabel(b:{start:number;end:number}){const f=(t:number)=>new Date(t).toISOString().slice(0,10);return b.end - b.start <= DAY_MS + 1000 ? f(b.start) : `${f(b.start)} → ${f(b.end)}`}
 function bucketDescription(b:{start:number;end:number;inspections:number;withoutOos:number;oosEvents:number}){return `${bucketLabel(b)}: ${b.inspections} inspections · ${b.withoutOos} without recorded OOS · ${b.oosEvents} with recorded OOS`}
+const pulseImageLabel = computed(() => `Inspection history, ${totals.value.inspections.toLocaleString('en-US')} rows across ${buckets.value.length} equal time slices, oldest to newest.`)
+// Compact rows show the chart as one image; the click target is the stage and the slot.
 function bucketShort(b:{start:number;end:number;inspections:number;oosEvents:number}){return `${bucketLabel(b)} · ${b.inspections} insp · ${b.oosEvents} OOS`}
 const inspLabel = computed(() => formatDate(props.lastInsp, 'none'))
 const crashLabel = computed(() => formatDate(props.lastCrash, 'none'))
@@ -372,8 +374,11 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
         <div class="pulse-chart">
         <div class="pulse-plot" @mousemove="onPlotMove" @mouseleave="onPlotLeave" @mouseup="candleUp">
           <div v-if="!compact && tip && activeDay" class="pulse-tip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">{{ bucketRangeText(activeDay) }}</div>
-          <div class="pulse-candles" role="list" aria-label="Inspections over calendar time, oldest to newest">
-            <div v-for="(b,i) in buckets" :key="`${mode}-${i}`" class="candle" :class="{ 'is-picked': picked === i, 'in-drag': inDrag(i), 'has-oos': b.oosEvents > 0, 'mark-vclear': inRun('vclear', i), 'mark-voos': inRun('voos', i), 'mark-dclear': inRun('dclear', i), 'mark-doos': inRun('doos', i) }" role="listitem" tabindex="0" :aria-label="bucketDescription(b)" :aria-pressed="picked === i" @mousedown="candleDown(i, $event)" @mouseenter="candleEnter(i, b, $event)" @focus="activeDay = b" @blur="activeDay = null" @click.stop="pickBucket(i, b)" @keydown.enter.prevent="pickBucket(i, b)" @keydown.space.prevent="pickBucket(i, b)" @dblclick.stop="openDaysAt(b.end)">
+          <ul v-if="compact" class="sr-only" :aria-label="pulseImageLabel">
+            <li v-for="(b,i) in buckets.filter(b => b.inspections)" :key="`sr-${mode}-${i}`">{{ bucketDescription(b) }}</li>
+          </ul>
+          <div class="pulse-candles" :role="compact ? 'img' : 'list'" :aria-label="compact ? pulseImageLabel : 'Inspections over calendar time, oldest to newest'">
+            <div v-for="(b,i) in buckets" :key="`${mode}-${i}`" class="candle" :class="{ 'is-picked': picked === i, 'in-drag': inDrag(i), 'has-oos': b.oosEvents > 0, 'mark-vclear': inRun('vclear', i), 'mark-voos': inRun('voos', i), 'mark-dclear': inRun('dclear', i), 'mark-doos': inRun('doos', i) }" :role="compact ? undefined : 'listitem'" :tabindex="compact ? undefined : 0" :aria-label="compact ? undefined : bucketDescription(b)" :aria-pressed="compact ? undefined : picked === i" @mousedown="compact ? undefined : candleDown(i, $event)" @mouseenter="compact ? undefined : candleEnter(i, b, $event)" @focus="compact ? undefined : (activeDay = b)" @blur="compact ? undefined : (activeDay = null)" @click.stop="compact ? activateCompact() : pickBucket(i, b)" @keydown.enter.prevent="compact ? undefined : pickBucket(i, b)" @keydown.space.prevent="compact ? undefined : pickBucket(i, b)" @dblclick.stop="compact ? undefined : openDaysAt(b.end)">
               <span class="bar" :style="{height:`${b.inspections ? Math.max(3, b.inspections/maxBucket*(compact ? (tall ? 56 : 24) : 40)) : 0}px`}">
                 <span v-if="b.oosEvents" class="red" :style="{flex:b.oosEvents}"/><span v-if="b.withoutOos" class="green" :style="{flex:b.withoutOos}"/>
               </span>
