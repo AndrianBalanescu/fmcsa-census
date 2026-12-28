@@ -171,9 +171,15 @@ COMPANION_FILES = (
 
 
 _SODA_BASE_URL = "https://data.transportation.gov/resource"
-# 25,000 census rows is about 11.6 MB on the wire. A 100,000-row page
-# (~46 MB) regularly ran into Socrata 429/503 responses on the VM.
-_SODA_PAGE_SIZE = 25_000
+# Measured on 2026-12-28: 100,000-row pages (~46 MB) moved ~15k rows/min while
+# 25,000-row pages (~11.6 MB) moved ~5k rows/min because 4x the requests meant
+# 4x the 429/503 chance. The page size therefore adapts: start at 50,000, halve
+# on a throttle response down to 25,000, and grow back toward 100,000 after a
+# clean streak. The learned size is saved in the checkpoint so a resume keeps it.
+_SODA_PAGE_FLOOR = 25_000
+_SODA_PAGE_CEILING = 100_000
+_SODA_PAGE_SIZE = 50_000
+_SODA_PAGE_GROW_AFTER = 8
 _SODA_USER_AGENT = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"
 _SODA_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 # 876r-jsdb also publishes part numbers, unit ids, citation numbers and defect
@@ -339,29 +345,49 @@ def _count_csv_file(handle):
         text.detach()
 
 
-def _fetch_soda_page(name, dataset_id, offset, limit, expected_records, where=None, select=None):
-    params = {"$limit": str(limit), "$offset": str(offset), "$order": ":id"}
-    if where:
-        params["$where"] = where
-    if select:
-        params["$select"] = select
-    url = _soda_url(f"{dataset_id}.csv", params)
+def _fetch_soda_page(name, dataset_id, offset, remaining, limit, where=None, select=None):
+    """Fetch one complete page, shrinking the page on a throttle response.
+
+    Returns ``(names, payload, limit_used)``. A 429/503 at page size L retries
+    the same offset at L/2 (down to ``_SODA_PAGE_FLOOR``) instead of burning
+    three identical large requests against a server that just said stop.
+    """
     last_error = None
-    for attempt in range(1, 4):
+    try_limit = limit
+    for attempt in range(1, 6):
+        params = {"$limit": str(try_limit), "$offset": str(offset), "$order": ":id"}
+        if where:
+            params["$where"] = where
+        if select:
+            params["$select"] = select
+        url = _soda_url(f"{dataset_id}.csv", params)
+        expected = min(try_limit, remaining)
         try:
-            body = _soda_request(url, timeout=300, max_retries=3)
+            body = _soda_request(url, timeout=300, max_retries=1)
             names, payload = _split_csv_header(body)
             records, _width = _count_csv_page(body)
-            if records != expected_records:
+            if records != expected:
                 raise ValueError(
-                    f"SODA page at offset {offset} returned {records} records; expected {expected_records}"
+                    f"SODA page at offset {offset} returned {records} records; expected {expected}"
                 )
-            return names, payload
+            return names, payload, try_limit
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if error.code in (429, 503) and try_limit > _SODA_PAGE_FLOOR:
+                shrunken = max(_SODA_PAGE_FLOOR, try_limit // 2)
+                print(f"    [soda] {name}: HTTP {error.code} at offset {offset} with a {try_limit:,}-row page; retrying with {shrunken:,} rows")
+                try_limit = shrunken
+                time.sleep(5)
+                continue
+            if attempt >= 5:
+                break
+            print(f"    [soda] incomplete page for {name} at offset {offset} (attempt {attempt}/5): {error}")
+            time.sleep(15 * attempt)
         except Exception as error:
             last_error = error
-            if attempt >= 3:
+            if attempt >= 5:
                 break
-            print(f"    [soda] incomplete page for {name} at offset {offset} (attempt {attempt}/3): {error}")
+            print(f"    [soda] incomplete page for {name} at offset {offset} (attempt {attempt}/5): {error}")
             time.sleep(15 * attempt)
     raise RuntimeError(
         f"could not download a complete SODA page for {name} at offset {offset}: {last_error}"
@@ -461,9 +487,15 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             except FileNotFoundError:
                 pass
 
+    limit = page_size
+    if resumable and isinstance(state.get("page_size"), int) and _SODA_PAGE_FLOOR <= state["page_size"] <= _SODA_PAGE_CEILING:
+        # Keep the size the previous run settled on instead of probing upward again.
+        limit = state["page_size"]
+    clean_streak = 0
+
     with open(temporary, "ab") as output:
         if total == 0 and header_names is None:
-            names, _payload = _fetch_soda_page(name, dataset_id, 0, 1, 0, where, select)
+            names, _payload, _used = _fetch_soda_page(name, dataset_id, 0, 0, 1, where, select)
             header_names = _soda_export_names(dataset_id, names)
             state_names = names
             output.write((",".join(header_names) + "\n").encode("utf-8"))
@@ -471,25 +503,29 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             os.fsync(output.fileno())
             bytes_written = output.tell()
             _write_soda_state(state_path, {
-                "dataset_id": dataset_id, "total": total, "page_size": page_size,
+                "dataset_id": dataset_id, "total": total, "page_size": limit,
                 "source_version": version, "api_names": names, "where": where_key,
                 "select": select,
                 "records": 0, "bytes": bytes_written, "header_names": header_names,
             })
 
+        pages_since_version_check = 0
         while records < total:
             # Fail fast the moment Socrata swaps the dataset mid-download. Otherwise
             # we only notice at the end (or never, if total stayed the same), and a
             # mutated edit that keeps the same row count shifts :id offsets so
             # whole pages would repeat or skip rows before the version check runs.
-            if records % (page_size * 8) == 0 and records > 0:
+            pages_since_version_check += 1
+            if pages_since_version_check >= 8:
+                pages_since_version_check = 0
                 mid_version = _soda_source_version(dataset_id)
                 if mid_version is not None and mid_version != version:
                     raise RuntimeError(
                         f"SODA source {name} changed mid-download ({version} -> {mid_version}) at {records:,}/{total:,} rows; restarting cleanly on next run"
                     )
-            expected = min(page_size, total - records)
-            names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected, where, select)
+            remaining = total - records
+            names, payload, limit_used = _fetch_soda_page(name, dataset_id, records, remaining, limit, where, select)
+            used = min(limit_used, remaining)
             if header_names is None:
                 header_names = _soda_export_names(dataset_id, names)
                 state_names = names
@@ -505,15 +541,25 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
                     output.write(b"\n")
             output.flush()
             os.fsync(output.fileno())
-            records += expected
+            records += used
             bytes_written = output.tell()
+            if limit_used < limit:
+                # The server just throttled this size; keep the smaller one.
+                limit = limit_used
+                clean_streak = 0
+            else:
+                clean_streak += 1
+                if clean_streak >= _SODA_PAGE_GROW_AFTER and limit < _SODA_PAGE_CEILING:
+                    limit = min(_SODA_PAGE_CEILING, limit * 2)
+                    clean_streak = 0
+                    print(f"    [soda] {name}: {_SODA_PAGE_GROW_AFTER} clean pages in a row; growing page to {limit:,} rows")
             _write_soda_state(state_path, {
-                "dataset_id": dataset_id, "total": total, "page_size": page_size,
+                "dataset_id": dataset_id, "total": total, "page_size": limit,
                 "source_version": version, "api_names": names, "where": where_key,
                 "select": select,
                 "records": records, "bytes": bytes_written, "header_names": header_names,
             })
-            print(f"    [soda] {name}: {records:,}/{total:,} records")
+            print(f"    [soda] {name}: {records:,}/{total:,} records (page {limit:,})")
 
     # The loop counter cannot fail: it advances by `expected`. This re-reads what
     # is actually on disk, so a short file is caught before it replaces the target.
