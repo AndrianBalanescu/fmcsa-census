@@ -1,3 +1,5 @@
+- Search no longer downloads whole Parquet files: the DuckDB-WASM engine was told to skip range probing unless an option that defaults to "force full HTTP reads" was set explicitly, so each opened data file came back as a full 200 response (carriers_details 249 MB in 9.9 s, inspections_history 7.5 s, roadside_units 6.4 s in one measured session). The engine now states that option as false, so it keeps to HTTP Range reads. Results, their order, and data semantics are unchanged.
+
 # Changelog
 
 - Search by USDOT or MC downloads far less before showing a carrier: matching numbers are found first, then only those carriers' records are read (measured natively over HTTP: 224 MiB before, under 10 MiB after). Name and all-field searches read somewhat less. The browser is also told to ask the data host for parts of a file instead of the whole file. Results and their order do not change. A publication now stops if the precomputed out-of-service places or clean-inspection streaks disagree with the source files.

@@ -40,8 +40,11 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
       await engine.instantiate(bundle.mainModule, bundle.pthreadWorker)
       // Browsers get 200 for a ranged HEAD from the data host. With the default
       // HEAD-trusting probe DuckDB then downloads each Parquet whole; probing with
-      // a one-byte GET keeps it on range reads.
-      await engine.open({ filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true } })
+      // a one-byte GET keeps it on range reads. forceFullHTTPReads must be stated
+      // explicitly: duckdb-wasm emits it as true whenever the option is unset.
+      await engine.open({
+        filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true, forceFullHTTPReads: false }
+      })
       const connection = await engine.connect()
       const serialized = serializeConnection(connection)
 
