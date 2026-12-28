@@ -108,3 +108,5 @@ Experimental. Not scheduled. Private SPF/DMARC scan of company domains from file
 - Exact half-boundary rounding (`x.x5`) differs between DuckDB builds (2.0.0 vs CI 1.4) on binary doubles; the parity vectors stay off exact halves. If a displayed gap lands on one, verify against the harvest artifact before trusting the last digit.
 - Client↔ingest parity: `scripts/parity_vectors.py` + `web/scripts/parity-check.ts` run in `.github/workflows/parity.yml` for the file-points arithmetic. The category-gap constants (`FILE_POINTS_FLOOR`, `filingUnconfirmed`) are not yet in the vector set.
 - `verify()` in the two scripts is renamed to `verify_local_manifest` (offline, manifest on disk) and `verify_live_publication` (network, site + R2 pointer) so a reader cannot confuse the contracts.
+
+- 22:32 `/embed/53467` at 390×844 resolved on one clean load: card renders, both loading lines were observed, no horizontal overflow; navigation-start timings and before/after panel order remain unverified. First load was 265.9 MB (carriers_details.parquet 249.6 MB, 13,226 ms GET).

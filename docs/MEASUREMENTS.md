@@ -717,3 +717,25 @@ session. Executed succeeded · QA `issues_found` · 15/15 steps · 0 console err
   and 9 occluded-control warnings; no `touch_target_too_small_aa` violations
   or contrast warnings. The automated inspector marked no accessibility
   violations, but those separate geometry findings are still open.
+
+## Embed first-load mobile check — iBrowse `job_af1a92e8-4a6`, 2026-12-28 22:32 UTC
+
+`https://ohmycarrier.com/embed/53467`, mobile 390×844, one page load after
+clearing service worker and Cache Storage. Execution succeeded · QA
+`issues_found` · 8/8 steps · 0 console errors, 0 warnings, 0 failed requests
+(3 cancelled) · 1 major finding.
+
+- **Rendered card:** WERNER ENTERPRISES INC as a bold heading, KPI cells
+  (Power Units 9863, Drivers 9107, Inspections 24M 12238, Violations 24M 8119,
+  Crashes 24M 685, Safety Rating Satisfactory), both Tractor Fleet and
+  Observed Shippers resolved, no loading lines left.
+- **Loading copy observed:** `Loading tractor records…` and `Loading shipper
+  records…` before the panels resolved. No horizontal overflow at 390 px.
+  The 406 px embed overflow inherited from an earlier 2026-12-28 run was not
+  reproduced here.
+- **Transfer/speed:** 265.9 MB in 59 requests; `carriers_details.parquet`
+  249.6 MB, GET 13,226 ms (network log) / 13,696 ms (browser summary).
+- **Not verified:** the elapsed time from navigation start to the carrier name
+  becoming visible, whether the core card appeared before the optional panels,
+  and the shipper GET duration. The run captured only post-load states; do not
+  claim the `panelsLoading` gating was visible in action.
