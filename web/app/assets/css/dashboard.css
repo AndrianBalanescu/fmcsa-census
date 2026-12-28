@@ -231,7 +231,7 @@ body { margin: 0; background: var(--omc-bg, var(--omc-bg)); }
 .carrier-workspace .search-control .field-dropdown-container > button { height: 36px; min-height: 36px; padding: 0 8px; background: transparent; box-shadow: none; }
 @media (max-width: 720px) {
   .carrier-workspace .omc-page { padding: 0 0 12px; }
-  .carrier-workspace .search-stack { gap: 4px; margin: 0; padding: 4px 8px; width: 100%; }
+  .carrier-workspace .search-stack { gap: 4px; margin: 0; padding: 4px calc(8px + env(safe-area-inset-right, 0px)) 4px calc(8px + env(safe-area-inset-left, 0px)); width: 100%; }
   .empty-desk-wrap { padding: 12px 8px 8px; }
   .empty-desk { padding: 0; }
   .carrier-workspace .search-toolbar { flex-direction: row; align-items: center; flex: none; width: 100%; gap: 6px; }

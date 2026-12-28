@@ -525,7 +525,7 @@ const censusUrl = computed(() =>
 .officer.copied .officer-name { color: var(--omc-accent-ink); }
 .who-icon {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; min-width: 22px; min-height: 0; flex: none;
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; flex: none;
   padding: 0; border: 0; border-radius: 6px; background: transparent; color: #3d5564; cursor: pointer;
 }
 .who-icon:hover { background: #e7f3f1; color: #126c61; }
@@ -635,6 +635,13 @@ const censusUrl = computed(() =>
   }
 }
 @container desk (max-width: 480px) {
+  .more {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .cell:has(.more) :deep(.ec-chip-wrapper),
+  .cell:has(.more) :deep(.ec-addr-card) { max-width: calc(100% - 32px); }
   .who strong { font-size: 12px; line-height: 1.25; }
   .officer-name { white-space: normal; overflow: visible; text-overflow: clip; }
   .facts .cell.phone,

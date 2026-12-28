@@ -434,14 +434,15 @@ watch(() => props.dot, () => { void load() }, { immediate: true })
 .inspection-pulse.compact .run-span{height:4px}
 .inspection-pulse.compact .run-span::before,.inspection-pulse.compact .run-span::after{height:3px}
 .pulse-nav{display:flex;align-items:center;gap:4px;margin:0 0 4px}
-.inspection-pulse .pulse-nav button{min-width:0;min-height:0;height:18px;margin:0;padding:0 6px;border:1px solid #d6e2e6;border-radius:4px;background:var(--omc-surface);box-shadow:none;font-size:10px;font-weight:650;line-height:16px;color:#344f5c;cursor:pointer}
+.inspection-pulse .pulse-nav button{min-width:0;min-height:24px;height:24px;margin:0;padding:0 6px;border:1px solid #d6e2e6;border-radius:4px;background:var(--omc-surface);box-shadow:none;font-size:10px;font-weight:650;line-height:16px;color:#344f5c;cursor:pointer}
 .inspection-pulse .pulse-nav button[aria-pressed="true"]{background:#e7f6f2;border-color:#0f766e;color:#0f766e}
 .inspection-pulse .pulse-nav button:disabled{opacity:.35;cursor:default}
 .pulse-window{font-size:10px;color:var(--omc-slate-500);font-variant-numeric:tabular-nums}
 .candle.has-oos{box-shadow:inset 0 -2px 0 #d97885}
 .inspection-pulse.compact .pulse-nav{margin:0 0 2px}
-.inspection-pulse.compact .pulse-nav button{height:16px;padding:0 5px}
+.inspection-pulse.compact .pulse-nav button{height:24px;min-height:24px;padding:0 5px}
+.inspection-pulse.compact .candle{pointer-events:none}
 .pulse-last{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
-.pulse-jump{border:0;background:none;padding:0;color:#1a4f92;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.pulse-jump{display:inline-flex;align-items:center;min-height:24px;border:0;background:none;padding:0 2px;color:#1a4f92;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 
 </style>

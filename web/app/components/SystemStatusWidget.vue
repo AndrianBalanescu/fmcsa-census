@@ -75,6 +75,9 @@ onMounted(async () => {
 
 <style scoped>
 .tdot-footer-file {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   width: fit-content;
   color: inherit;
   font-size: 13px;

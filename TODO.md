@@ -12,6 +12,11 @@ The first build of the day died in the MC audit before upload. Five USDOTs each 
 
 `fmcsa-census-harvest.timer` is active. The 23:36 UTC tick logged `changed=false` and exited. An idle tick does not prove the new download.
 
+## Open after the 2026-12-28 production QA run
+
+- A single USDOT search downloads ~465 MB and takes ~24 s on a fresh session (`carriers_details.parquet` 249.6 MB, `inspections_history.parquet` 162.2 MB). Measured in iBrowse QA `job_6623e5fb-1bb`, recorded in `docs/MEASUREMENTS.md`. That is the `d0e00d2` full-buffer read path; the smaller range-read numbers are a different engine configuration. Not a regression in the data — an open cost item for the shared-key slimming and inspection_pulse rollout, which the published generation `20261228T075339Z` does not yet carry (its `meta.json` has no `inspection_pulse` sha).
+- Mobile accessibility scan on the results view scored 66 with 24 violations; the 24 px touch-target and safe-area fixes shipped 2026-12-28 but have not been re-measured on production.
+
 ## Watch next
 
 - When inspections or crashes `rowsUpdatedAt` moves, the log must show `change_date >=` and `merged N rows`. Census, orders, insurance, authority, roadside, and violations stay whole-file downloads. A row that leaves the federal extract stays until a full download. This path has not run yet.

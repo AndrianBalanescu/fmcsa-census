@@ -679,6 +679,7 @@ html, body {
   width: 100%;
   max-width: 100%;
   background: var(--tdot-sidebar-bg);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   color: var(--tdot-sidebar-text);
   z-index: 95;
   display: flex;
@@ -784,7 +785,7 @@ html, body {
   container: road / inline-size;
   max-width: 1300px;
   margin: 0 auto;
-  padding: 7px 12px 8px;
+  padding: 7px 12px calc(8px + env(safe-area-inset-bottom, 0px));
   overflow: visible;
   display: flex;
   align-items: center;
