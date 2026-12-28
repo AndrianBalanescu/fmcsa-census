@@ -102,8 +102,15 @@ actual deployed browser app and browser CORS behavior.
 Generation objects carry `Cache-Control: public, max-age=31536000, immutable`, yet
 the data host answers `cf-cache-status: DYNAMIC` — measured on 2026-12-28 for both a
 plain GET of a `.json` object and a `Range: bytes=0-100` GET of a `.parquet`
-object, so the cause is not the file extension: the host simply has no cache rule
-for `/generations/*`. Every browser range read therefore reaches R2 origin, and
+object. Cause, per Cloudflare's default cache behavior: Cloudflare only caches by
+file extension, and neither `.parquet` nor `.json` is on the default cached
+extension list, so a plain `.json` GET returning `DYNAMIC` is expected, not
+evidence against the extension explanation. Ruled out by direct measurement on the
+same day: zone `development_mode` is `off`, `cache_level` is `aggressive`, there
+are no Worker routes on the zone, and DNS for `data.ohmycarrier.com` is a proxied
+`CNAME → public.r2.dev` (an R2 custom domain, which Cloudflare documents as going
+through its cache once a Cache Rule makes the object eligible).
+Every browser range read therefore reaches R2 origin, and
 concurrent browsers slow each other down. Enabling edge caching is a Cloudflare
 Cache Rule on the data hostname for `/generations/*`; it has not been applied or
 measured, and a cache rule is required to serve Range requests from edge at all.
@@ -118,7 +125,11 @@ session or an account token with Zone:Rulesets edit):
 - Cache rule. Rule → Cache Rules → Create, hostname `data.ohmycarrier.com`:
   `(http.host eq "data.ohmycarrier.com" and starts_with(http.request.uri.path, "/generations/"))`
   → Cache eligibility: Eligible for cache; Edge TTL and Browser TTL: respect origin
-  (objects already send `public, max-age=31536000, immutable`).
+  (objects already send `public, max-age=31536000, immutable`); Origin Range
+  Requests: On (otherwise a cache miss removes the browser's `Range` header and
+  Cloudflare fetches the whole 250 MB `carriers_details.parquet`).
+  Cacheable size limit is 512 MB per file on Free/Pro/Business; the largest
+  generation file (249,559,469 bytes) is inside it, so no size workaround is needed.
 - Response-header rule. Rules → Transform Rules → Modify Response Header, same
   expression, Set static `Timing-Allow-Origin` to the exact comma-separated
   `R2_ARTIFACT_ORIGINS` value used for publishing (for example
@@ -175,6 +186,7 @@ workflows). Values below describe the reported target, not installed settings.
 | Secret | `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | Matching dedicated R2 S3 secret access key |
 | Optional secret | `FMCSA_WEBKEY` | FMCSA QCMobile key for the async live check after harvest |
 | Optional secret | `FMCSA_WEBKEY_2` … / `FMCSA_WEBKEYS` | Extra QCMobile keys. The check rotates them and drops a key after HTTP 429. |
+| Optional secret | `SOCRATA_APP_TOKEN` | Socrata app token for the paginated source downloads (`$$app_token`); the same name is read from `/etc/fmcsa-census.env` on the VM |
 
 The workflows map the dedicated R2 secrets to AWS SDK/CLI environment names and
 use `https://<account-id>.r2.cloudflarestorage.com` with region `auto`. Do not
