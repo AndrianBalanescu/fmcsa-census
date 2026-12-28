@@ -241,6 +241,9 @@ const failureExplanation = computed(() => {
   if (hb.failure_reason === 'rate_limit') {
     return `FMCSA's data server (Socrata) asked us to slow down (rate limit, HTTP 429) while downloading fresh records. Every search result, carrier record, and export on this site comes from the complete snapshot cut ${snap} — half-downloaded data is never published. Our server saves its progress, resumes where it left off, and now fetches smaller batches to avoid the rate limit.`
   }
+  if (hb.failure_reason === 'upstream_unavailable') {
+    return `FMCSA's data server (Socrata) is temporarily unavailable (HTTP 503) while downloading fresh records. Every search result, carrier record, and export on this site comes from the complete snapshot cut ${snap} — half-downloaded data is never published. Our server keeps its saved progress and resumes from the last checkpoint when the federal server is back.`
+  }
   if (isUpstreamPause.value) {
     return `Downloading updated source files from FMCSA did not finish on the last check. Nothing incomplete is ever published: this site keeps serving the complete snapshot cut ${snap}, and the timer retries from the last saved checkpoint.`
   }
