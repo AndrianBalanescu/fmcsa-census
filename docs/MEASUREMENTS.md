@@ -575,13 +575,14 @@ Single-page run on `https://ohmycarrier.com/?q=53467&x=2&f=0` at 390×844 touch.
 Executed succeeded · QA `issues_found` · 5 findings · coverage 4/4 (100 %) · 0
 console errors, 0 warnings, 0 network failures.
 
-- **The 24 px work landed.** With the current shell loaded (`pages.C6SvUYSO.css`,
-  the `d0ab2af` build), the viewport inspector reports **20** `touch_target_too_small_aa`
-  violations, down from 27: **19 of them are `button.fuel-candle` (6.1×73 px, weekly
-  diesel chart)** and one is `a.obs-desk-src` (167.9×14 px). `button.more`,
-  `button.omc-expand.on-pulse`, `a.row-link`, `button.row-explain` and the
-  22×22 buttons are **no longer reported** — the 22 px sizes in the 21:47 run were
-  the stale `pages.4LQx5aPp.css` shell. Viewport score 74 (was 66, then 71 on stale).
+- **20 `touch_target_too_small_aa` violations reported**, down from 27: **19 are
+  `button.fuel-candle` (6.1×73 px, weekly diesel chart)** and one is
+  `a.obs-desk-src` (167.9×14 px). `button.more`, `button.omc-expand.on-pulse`,
+  `a.row-link`, `button.row-explain` and the 22×22 buttons are not reported, and
+  the viewport score is 74 (was 66). **Chunk identity caveat:** this run did not
+  report which `entry.*.css` / `pages.*.css` it loaded; assigning it to
+  `pages.C6SvUYSO.css` was an inference, not an observation. The later
+  `job_03e0a6f5-155` is the run that names `pages.C6SvUYSO.css` explicitly.
 - **Still open on that page:** the fuel candles (no tap action — changed this
   session to non-focusable marks in a `role="img"` plot, with an `sr-only` list of
   every weekly value), `a.obs-desk-src` (min-height 24 px added), five
