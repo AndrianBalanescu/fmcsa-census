@@ -219,9 +219,9 @@ function outcomeText(hb: HarvestHeartbeat): string {
     case 'unchanged': return 'checked, published data unchanged'
     case 'harvested': return 'update downloaded and checked'
     case 'failed':
-      if (hb.failure_reason === 'rate_limit') return 'FMCSA data server is busy — retrying automatically'
-      if (hb.failure_reason === 'upstream_unavailable') return 'FMCSA data server is temporarily unavailable — retrying automatically'
-      if (hb.stage === 'pipeline') return 'source download paused — retrying automatically'
+      if (hb.failure_reason === 'rate_limit') return 'FMCSA data server is busy (HTTP 429) — fresh updates retry automatically, published snapshot unaffected'
+      if (hb.failure_reason === 'upstream_unavailable') return 'FMCSA data server is temporarily unavailable (HTTP 503) — fresh updates retry automatically, published snapshot unaffected'
+      if (hb.stage === 'pipeline') return 'source download paused — fresh updates retry automatically, published snapshot unaffected'
       return 'scheduled update hit an error — published data unaffected'
     default: return 'latest check recorded'
   }
