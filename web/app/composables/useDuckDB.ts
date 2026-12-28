@@ -3561,6 +3561,11 @@ async function lookupMissedRegistration(num: number, mcOnly: boolean): Promise<C
   }
 }
 
+/** Run a query on the shared connection unless the caller has already aborted. */
+function queryWithOptionalSignal(conn: any, sql: string, signal?: AbortSignal): Promise<any> {
+  return signal ? conn.queryWithSignal(sql, signal) : conn.query(sql)
+}
+
 function getCacheKey(query: string, filters: SearchFilters, limit: number, offset: number = 0): string {
   return `${query.trim().toUpperCase()}|${filters.searchField || 'all'}|${predicateCacheKey(filters.predicates ?? [])}|${filters.preset || ''}|${boardStepCacheKey(filters.step)}|${limit}|${offset}`
 }
@@ -3602,7 +3607,8 @@ async function carriersForDots(
   limit: number,
   offset: number,
   totalOut?: { value: number | null },
-  sort?: SortSpec | null
+  sort?: SortSpec | null,
+  signal?: AbortSignal
 ): Promise<CarrierSearchResult[]> {
   const unique = [...new Set(dots.filter(n => Number.isSafeInteger(n) && n > 0))]
   if (!unique.length) return []
@@ -3618,7 +3624,7 @@ async function carriersForDots(
   const safetyWhere = safetyClauses(predicates, '').join(' AND ')
   const where = `WHERE c.dot IN (${unique.join(',')})${extra ? ` AND ${extra}` : ''}${vehicle ? ` AND ${vehicle}` : ''}${preset ? ` AND ${preset}` : ''}${step ? ` AND ${step}` : ''}`
   const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, where, '', limit, offset, false, sort, safetyWhere)
-  const rows = (await conn.query(sql)).toArray().map(mapCarrierRow)
+  const rows = (await queryWithOptionalSignal(conn, sql, signal)).toArray().map(mapCarrierRow)
   if (rows.length > 0 && totalOut) totalOut.value = unique.length
   return rows
 }
@@ -3799,7 +3805,8 @@ async function searchCarriersInner(
   offset = 0,
   onProgress?: (batch: CarrierSearchResult[]) => void,
   totalOut?: { value: number | null },
-  sort?: SortSpec | null
+  sort?: SortSpec | null,
+  signal?: AbortSignal
 ): Promise<CarrierSearchResult[]> {
   const q = query.trim()
   if (!q && !hasBrowseFilters(filters)) {
@@ -3835,7 +3842,7 @@ async function searchCarriersInner(
       `)
       const dots = idxRes.toArray().map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
       if (dots.length > 0) {
-        return carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort)
+        return carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort, signal)
       }
     } catch {
       // Column missing on an older file: the text scan below still runs.
@@ -3858,14 +3865,14 @@ async function searchCarriersInner(
         const hits = await lookupReportNumber(db, conn, compact)
         rememberInspectionHits(compact, hits)
         const dots = [...new Set(hits.map(hit => hit.dot))]
-        const rows = await carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort)
+        const rows = await carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort, signal)
         if (rows.length > 0) return rows
         // The token is a report number. Do not continue into the USDOT cast.
         return []
       }
       const inspectionHit = await lookupInspectionId(compact)
       if (inspectionHit) {
-        const rows = await carriersForDots(conn, detailsUrl, safetyUrl, [inspectionHit.dot], filters, limit, offset, totalOut, sort)
+        const rows = await carriersForDots(conn, detailsUrl, safetyUrl, [inspectionHit.dot], filters, limit, offset, totalOut, sort, signal)
         if (rows.length > 0) return rows
       }
     } catch {
@@ -3910,13 +3917,15 @@ async function searchCarriersInner(
         // Two steps on purpose. An OR over dot and mc defeats row-group pruning, so
         // selecting the whole profile in one pass downloads nearly the entire file.
         // Find the matching DOTs from the key columns, then read only those rows.
-        const keyResult = await conn.query(
-          `SELECT c.dot FROM '${detailsUrl}' c WHERE ${keyConditions.join(' AND ')}`
+        const keyResult = await queryWithOptionalSignal(
+          conn,
+          `SELECT c.dot FROM '${detailsUrl}' c WHERE ${keyConditions.join(' AND ')}`,
+          signal
         )
         const keyDots = keyResult.toArray().map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
         const fastRows = keyDots.length === 0
           ? []
-          : (await conn.query(buildOptimizedProfileQuery(
+          : (await queryWithOptionalSignal(conn, buildOptimizedProfileQuery(
               detailsUrl,
               safetyUrl,
               dcols,
@@ -3928,7 +3937,7 @@ async function searchCarriersInner(
               false,
               sort,
               safetyWhere
-            ))).toArray().map(mapCarrierRow)
+            ), signal)).toArray().map(mapCarrierRow)
         if (fastRows.length > 0) {
           return fastRows
         }
@@ -3945,6 +3954,7 @@ async function searchCarriersInner(
         }
         // If exact key match not found (e.g. typing prefix like 534...), continue to standard prefix search
       } catch (e) {
+        if (signal?.aborted || (e as { name?: string })?.name === 'AbortError') throw e
         // Fall through to general query planner
       }
     }
@@ -3967,13 +3977,16 @@ async function searchCarriersInner(
       const matchCol = isVin ? 'vin_norm' : 'plate_norm'
       try {
         const source = sqlLiteral(idxUrl)
-        const idxRes = await conn.query(
-          `SELECT DISTINCT dot FROM '${source}' WHERE ${matchCol} = '${key}' AND dot IS NOT NULL`
+        const idxRes = await queryWithOptionalSignal(
+          conn,
+          `SELECT DISTINCT dot FROM '${source}' WHERE ${matchCol} = '${key}' AND dot IS NOT NULL`,
+          signal
         )
         const dots = idxRes.toArray().map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
-        const idxRows = await carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort)
+        const idxRows = await carriersForDots(conn, detailsUrl, safetyUrl, dots, filters, limit, offset, totalOut, sort, signal)
         if (idxRows.length > 0) return idxRows
       } catch (e) {
+        if (signal?.aborted || (e as { name?: string })?.name === 'AbortError') throw e
         // Index missing or unreadable: fall through to the general search.
       }
     }
@@ -4202,7 +4215,7 @@ async function searchCarriersInner(
       const safeLimit = Math.max(1, Math.min(1000, Number.isFinite(limit) ? Math.floor(limit) : 50))
       const safeOffset = Math.max(0, Number.isFinite(offset) ? Math.floor(offset) : 0)
       sql = `SELECT c.dot${withTotal ? ', count(*) OVER () AS match_total' : ''} FROM '${detailsUrl}' c ${whereClause} ${orderByClause} LIMIT ${safeLimit} OFFSET ${safeOffset}`
-      const keyRows = (await conn.query(sql)).toArray()
+      const keyRows = (await queryWithOptionalSignal(conn, sql, signal)).toArray()
       if (withTotal && totalOut) totalOut.value = Number((keyRows[0] as any)?.match_total ?? 0)
       const pageDots = keyRows.map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
       skipPage = pageDots.length === 0
@@ -4212,7 +4225,7 @@ async function searchCarriersInner(
     let rawRows: any[] = []
     if (!skipPage) {
       sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, pageWhere, orderByClause, limit, pageOffset, withTotal && !twoStep, sort, safetyWhere)
-      rawRows = (await conn.query(sql)).toArray()
+      rawRows = (await queryWithOptionalSignal(conn, sql, signal)).toArray()
     }
     if (withTotal && totalOut && !twoStep) {
       // match_total rides on every row of the page; 0 rows means an empty match set.
@@ -4231,6 +4244,7 @@ async function searchCarriersInner(
 
     return allRows
   } catch (err) {
+    if (signal?.aborted || (err as { name?: string })?.name === 'AbortError') throw err
     console.error('DuckDB query error in searchCarriers:', err, 'SQL:', sql)
     throw err
   }
@@ -4253,11 +4267,12 @@ export async function searchCarriersWithTotal(
   limit = 50,
   offset = 0,
   onProgress?: (batch: CarrierSearchResult[]) => void,
-  sort?: SortSpec | null
+  sort?: SortSpec | null,
+  signal?: AbortSignal
 ): Promise<{ rows: CarrierSearchResult[]; total: number }> {
   const totalOut = { value: null as number | null }
   const rows = await withDatasetCacheFallback(() =>
-    searchCarriersInner(query, filters, limit, offset, onProgress, totalOut, sort)
+    searchCarriersInner(query, filters, limit, offset, onProgress, totalOut, sort, signal)
   )
   return { rows, total: totalOut.value ?? rows.length }
 }

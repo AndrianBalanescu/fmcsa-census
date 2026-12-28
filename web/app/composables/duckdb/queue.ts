@@ -81,9 +81,21 @@ export function serializeConnection(connection: DuckDB.AsyncDuckDBConnection): S
         queriesRunning = 1
         try {
           const result = await rawQuery(task.sql) as DuckQueryTable
-          task.resolve(result)
+          // duckdb-wasm 1.5.4 exposes no interrupt for a running query: once a
+          // statement is executing it finishes inside the engine. Aborting
+          // still rejects promptly and drops the result; queued steps behind
+          // it check signal.aborted and never start.
+          if (task.signal?.aborted) {
+            task.reject(new DOMException('Query aborted', 'AbortError'))
+          } else {
+            task.resolve(result)
+          }
         } catch (error) {
-          task.reject(error)
+          if (task.signal?.aborted) {
+            task.reject(new DOMException('Query aborted', 'AbortError'))
+          } else {
+            task.reject(error)
+          }
         } finally {
           queriesRunning = 0
           queryMeasurements.push({ priority: task.priority, queuedMs, queryMs: performance.now() - started, sql: task.sql })

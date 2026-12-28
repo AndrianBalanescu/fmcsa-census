@@ -9,6 +9,7 @@ import {
 } from '~/composables/useDuckDB'
 import { formatInsurance, highlightMatch as highlightCarrierText } from '~/composables/useCarrierPresentation'
 import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
+import { prewarmDuckDB } from '~/composables/duckdb/connection'
 import { refreshCategoryHits } from '~/composables/useCategoryGaps'
 import { HISTORY_QUICK_LISTS, publishedList, publishedListFromHash, publishedListPage } from '~/composables/usePublishedLists'
 import { DESK_MIX, DESK_MIX_NOTE, isDeskMix } from '~/data/desk-mix'
@@ -804,11 +805,14 @@ onUnmounted(() => {
   changePaneObserver?.disconnect()
   listObserver?.disconnect()
   workspaceListeners?.abort()
+  searchAbort?.abort()
+  searchAbort = null
   clearTimeout(freshnessTimer)
   currentSearchSeq++
 })
 
 onMounted(() => {
+  prewarmDuckDB()
   workspaceListeners = new AbortController()
   const listenerOptions = { signal: workspaceListeners.signal }
   try {
@@ -910,9 +914,12 @@ onMounted(() => {
 
 // Searches run on submit (Enter or the Search button), not on every keystroke.
 let currentSearchSeq = 0
+let searchAbort: AbortController | null = null
 
 function clearSearch(skipUrl = false) {
   currentSearchSeq++
+  searchAbort?.abort()
+  searchAbort = null
   loading.value = false
   query.value = ''
   searchField.value = defaultSearchField.value
@@ -1156,6 +1163,10 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   }
 
   const thisSeq = ++currentSearchSeq
+  searchAbort?.abort()
+  const searchController = new AbortController()
+  searchAbort = searchController
+  const searchSignal = searchController.signal
   loading.value = true
   searched.value = true
   activeTab.value = 'results'
@@ -1200,7 +1211,8 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
       PAGE_SIZE,
       0,
       onEarly,
-      currentSort()
+      currentSort(),
+      searchSignal
     )
     // A USDOT/MC/name/phone scope that misses does not keep the query trapped.
     // The same text is searched across all fields. State, city, and fleet filters stay.
@@ -1212,7 +1224,8 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
         PAGE_SIZE,
         0,
         onEarly,
-        currentSort()
+        currentSort(),
+        searchSignal
       )
       if (thisSeq === currentSearchSeq) {
         searchWidenedFrom.value = scopedField
@@ -1229,10 +1242,12 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
       hasMoreResults.value = outcome.rows.length === PAGE_SIZE
     }
   } catch (err: any) {
+    if (err?.name === 'AbortError' || searchSignal.aborted) return
     if (thisSeq === currentSearchSeq) {
       errorMessage.value = err?.message || String(err)
     }
   } finally {
+    if (searchAbort === searchController) searchAbort = null
     if (thisSeq === currentSearchSeq) {
       loading.value = false
     }

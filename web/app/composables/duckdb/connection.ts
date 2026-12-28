@@ -47,6 +47,13 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
       })
       const connection = await engine.connect()
       const serialized = serializeConnection(connection)
+      // Cache Parquet footers and HTTP file handles across queries on this
+      // connection: without them every CTE pass re-opens the file over HTTP.
+      try {
+        await connection.query('SET parquet_metadata_cache=true; SET enable_http_metadata_cache=true;')
+      } catch (error) {
+        console.warn('DuckDB metadata cache settings unavailable:', error)
+      }
 
       db = engine
       conn = serialized
@@ -67,5 +74,26 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
     return await initialization
   } finally {
     initialization = null
+  }
+}
+
+let prewarmStarted = false
+/** Warm the WASM worker, Parquet extension and file footer while the browser is idle. */
+export function prewarmDuckDB(): void {
+  if (prewarmStarted || import.meta.server) return
+  prewarmStarted = true
+  const run = async () => {
+    try {
+      const { conn } = await getDuckDB()
+      const url = siteUrl('data/carriers_details.parquet').replace(/'/g, "''")
+      await conn.queryBackground(`SELECT dot FROM '${url}' WHERE dot = -1`)
+    } catch (error) {
+      console.warn('DuckDB idle prewarm skipped:', error)
+    }
+  }
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => { void run() }, { timeout: 4000 })
+  } else {
+    setTimeout(() => { void run() }, 1500)
   }
 }

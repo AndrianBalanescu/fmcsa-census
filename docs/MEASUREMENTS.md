@@ -148,3 +148,79 @@ Measured in one iBrowse session (`job_acf63eb3-8ff`, 1440×900 desktop, producti
   end-to-end search time. The run's own planner read 0 `.parquet` entries from
   Resource Timing, consistent with `Timing-Allow-Origin` being absent (owner action).
 - Rule: `FEATURES.md` → DuckDB-WASM search in the browser; `CHANGELOG.md` top bullet.
+
+## What the range reads transferred — iBrowse QA run `job_c14aedac-197`, 2026-12-28
+
+Read from the run's `/story` telemetry (`stats.bytes`, `stats.hosts`, `stats.largest`,
+`stats.slowest`) and the result-header text quoted by its planner. Bundle at run
+start was `57c1c01`; deploy of `a577c0c` finished at 04:57:47Z, mid-run (neither
+commit changes search SQL or `connection.ts`). Generation
+`20261228T013056Z-c3b98d561b88`, `carriers_details.parquet` = 249,559,501 B, 180
+columns, 69 row groups of 32,768 rows (~3.1–4.3 MB compressed per row group across
+all columns), `dot` sorted ascending across row groups (row group 0 `1..377867`).
+`cf-cache-status: DYNAMIC` on `data.ohmycarrier.com`.
+
+| Sub-session | Session duration | Requests | Transferred bytes | Bytes from `data.ohmycarrier.com` | Reported on-screen result |
+|---|---:|---:|---:|---:|---|
+| sub-1 (`53467`, also visited `/report/` and reloaded) | 420.3 s | 3,393 | 332.6 MB | 283.6 MB (2,548 reqs) | `1 carrier · 17.26s` |
+| sub-2 (`?q=WERNER`, submitted via search field) | 335.1 s | 2,467 | 917.6 MB | 900.0 MB (2,186 reqs) | `50 shown of 440 · 105.45s` |
+| sub-3 (`?dot=53467`, record page) | 109.2 s | 961 | 112.1 MB | 100.3 MB (774 reqs) | — |
+
+- In `sub-2` the `largest` responses are all `carriers_details.parquet` status `206`
+  bodies of **16,777,216 B (16 MiB)**, with several slower responses of 4 MiB or 0 B.
+- Largest DuckDB extension wasm fetches repeated: `parquet.duckdb_extension.wasm`
+  (3,218,307 B) downloaded 5 times in sub-1 and 2 in sub-3 (extension cache not warm).
+- Why so many bytes: `buildOptimizedProfileQuery` projects all 73 `DETAIL_COLUMNS`
+  (`profileProjection` in `useDuckDB.ts`), so for a name `LIKE '%WERNER%'` across 69
+  row groups DuckDB fetches those 73 column chunks. Sorting `dot` helps only the
+  key lookup step, not the 73-column `matched` CTE scan. These are per-sub-session
+  totals (including page opens and background panels), not a clean isolated-query
+  baseline. Not independently recomputed from raw CDP logs (QA preset timeline
+  endpoint returned 0 events).
+
+## Controlled CDP baseline vs idle-prewarm build — 2026-12-28, generation `20261228T013056Z-c3b98d561b88`
+
+Both sides measured in fresh headless Chrome profiles driven over DevTools Protocol
+(`Input.insertText` + `Enter`, `Target.setAutoAttach` with `Network.enable` on
+worker sessions) against `data.ohmycarrier.com` (`cf-cache-status: DYNAMIC` on
+every range GET). Byte figures sum unique `(file, Content-Range)` spans from GET
+`206` responses; HEAD requests carry 0 body bytes. The after run used a fixed
+single-listener script and deduped `requestId` map; the earlier script attached a
+second message listener and is only quoted after deduplication by `Content-Range`
+(or from the app's own result-header text, which is unaffected). Local preview
+served `.output/public` on `http://localhost:3000` (the origin whitelisted by the
+data host's CORS policy) with `NUXT_PUBLIC_DATA_BASE_URL` pointing at the same
+generation. One sample per scenario, not a 5-run distribution; network variance
+to uncached R2 is large.
+
+| Scenario | Before (prod `a577c0c` build) | After (idle prewarm + metadata cache) |
+|---|---|---|
+| Page idle before first search | engine not loaded (~0 Parquet GETs) | worker + 45 MB wasm + parquet extension + 6.9 MB Parquet range GETs finished during idle before any search |
+| Cold DOT `53467` on-screen header | `1 carrier · 18.67s` | `1 carrier · 10.58s` |
+| Cold DOT `53467` Parquet GET spans | 61.9 MB, 504 GETs, 12 files, plus 45 MB wasm + 6.4 MB extension inside the window | 59.75 MB, 476 GETs, 12 files; 0 wasm/extension bytes inside the window (loaded during idle prewarm) |
+| Warm DOT `33418` header / Parquet MB | `1 carrier · 2.23s` / 16.8 MB | `1 carrier · 2.35s` / 16.85 MB (unchanged within noise) |
+| Warm repeat `53467` header / Parquet GETs | not measured before | `1 carrier · 435ms` / 0 Parquet GETs (LRU result cache + metadata cache) |
+| Cold `WERNER` on-screen header | `50 shown of 440 · 94.37s` | `50 shown of 440 · 82.97s` |
+| Cold `WERNER` Parquet GET spans | 345.6 MB (`carriers_details` 331.2 MB, 692 spans) | 349.39 MB (`carriers_details` 335.1 MB) |
+
+Receipts and limits of that comparison:
+- What moved: `prewarmDuckDB()` (idle callback, max timeout 4 s) boots the shared
+  DuckDB-WASM worker, loads its Parquet extension and reads one empty-result
+  predicate (`WHERE dot = -1`) before the visitor submits a search. That removes
+  the one-time WASM/extension fetch and compile (~2–8 s depending on network)
+  from the measured search window, and `SET parquet_metadata_cache=true` +
+  `SET enable_http_metadata_cache=true` avoids repeated footer reads.
+- What did **not** move: `WERNER` still reads ~335 MB of `carriers_details` spans
+  (all 11 searchable text columns plus `dot`/`mc` across 69 row groups, because
+  `dot = X OR mc = X` / rank CASE defeat pruning and `mc` is unsorted). Parquet
+  byte volume for cold DOT is unchanged: ~45 MB of that is the single-match
+  record panel auto-expanding (`carrier_signals` 15 MB, `changes` 8.5 MB,
+  `vin_plate_index` 7.3 MB, `inspections_history`, `inspection_violations`).
+- Abort limitation verified in `duckdb-browser-eh.worker.js` 1.5.4: `cancelSent()`
+  calls `duckdb_web_pending_query_cancel`, which cancels **pending** queries only;
+  the wasm's `Connection::Interrupt()` is not exposed to JS. Passing an
+  `AbortSignal` from `index.vue` therefore skips queued steps of a superseded
+  search and discards a finished result (`AbortError` is not surfaced as a page
+  error), but does **not** stop HTTP range reads already executing inside the
+  running statement (measured: after replacing `WERNER` with `33418` at 2.5 s,
+  `carriers_details` GETs continued for ~36 s before `33418` completed).
