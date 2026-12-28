@@ -115,7 +115,6 @@ blocks from origin, so nearby reads hit edge). `data/generation.json` remains
 `/generations/` currently also return `DYNAMIC` (small files, low traffic).
 The pre-rule `DYNAMIC` notes below are kept for historical context.
 
-Before the rule:
 Before the rule, the data host answered `cf-cache-status: DYNAMIC` — measured on 2026-12-28 for both a
 plain GET of a `.json` object and a `Range: bytes=0-100` GET of a `.parquet`
 object. Cause, per Cloudflare's default cache behavior: Cloudflare only caches by
@@ -128,15 +127,16 @@ are no Worker routes on the zone, and DNS for `data.ohmycarrier.com` is a proxie
 through its cache once a Cache Rule makes the object eligible).
 Every browser range read therefore reaches R2 origin, and
 concurrent browsers slow each other down. Enabling edge caching is a Cloudflare
-Cache Rule on the data hostname for `/generations/*`; it has not been applied or
-measured, and a cache rule is required to serve Range requests from edge at all.
+Cache Rule on the data hostname for `/generations/*`. The Cache Rule was applied
+and measured on 2026-12-28 (see the UPDATE above); Origin Range Requests are on.
 Client Resource Timing also reads zero unless the response carries
 `Timing-Allow-Origin`; that header must come from a Cloudflare response-header rule
 on the data host — S3/R2 object metadata cannot set it.
 
-The two zone rules to apply by hand (a zone token with only read access answers
-`403 request is not authorized` to a ruleset write, so this needs a dashboard
-session or an account token with Zone:Rulesets edit):
+The two zone rules (a zone token with only read access answers
+`403 request is not authorized` to a ruleset write, so these need a dashboard
+session or an account token with Zone:Rulesets edit). The cache rule is deployed;
+the response-header rule remains to be applied and verified:
 
 - Cache rule. Rule → Cache Rules → Create, hostname `data.ohmycarrier.com`:
   `(http.host eq "data.ohmycarrier.com" and starts_with(http.request.uri.path, "/generations/"))`
@@ -152,9 +152,11 @@ session or an account token with Zone:Rulesets edit):
   `https://ohmycarrier.com`); the publisher's public probes compare against that
   exact string.
 
-After applying either rule, confirm the effect with a `curl -I` on a generation
-object: `cf-cache-status` should change from `DYNAMIC` to `HIT`/`MISS`, and a
-second request must be `HIT`. Until then, treat the edge-cache diagnosis as open.
+After applying either rule, confirm the effect with a real range GET
+(`curl -D - -H "Range: bytes=0-1023"`): HEAD can still report `DYNAMIC`, so only a
+range GET decides it. A second request must be `HIT`. The cache rule now measures
+`HIT` on a range GET; `Timing-Allow-Origin` is still absent, so the response-header
+rule is open.
 Known caveat: there are community reports (2025-2026) of Cache Rules having no
 effect on R2 custom domains, with every response staying `DYNAMIC`. Treat the
 `curl` probe as the deciding measurement, not the rule's presence — if a matching

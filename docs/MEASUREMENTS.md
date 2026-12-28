@@ -2,6 +2,12 @@
 
 ## Local generated build browser check — iBrowse `job_14a433b2-9d5`, 2026-12-28
 
+**Partial run — not a completed acceptance.** The iBrowse job never reached a
+terminal pass state (`execution: running`, `QA: unverified`, report unavailable)
+and was cancelled after the local preview server was stopped. The observations
+below are the story data collected before that; export CSV, embed flows, and the
+full P1 sweep were not exercised.
+
 Served `web/.output/public` locally on port 3100 (its bundled `data/` is the
 2026-11-24 local fixture, not the published generation). Desktop 1440x900 and
 mobile 390x844:
@@ -12,10 +18,13 @@ mobile 390x844:
 - `/testpulse`: rendered the lab pulse with 133 history rows, 5 OOS, candle chart,
   2010 vs 2026 table, EIA diesel block and footer; mobile accessibility scan 65
   (39 items, mostly small touch targets and muted contrast in the lab chart).
-- Console errors: 0 from the run story; the reported failures were HTTP 404 for
-  files absent from the older local fixture (`snapshot_stats.json`,
+- Console/network: the run summary reported 1 console error, 13 console warnings,
+  58 network failures, and 10 cancelled requests. The failing URLs seen were HTTP
+  404 for files absent from the older local fixture (`snapshot_stats.json`,
   `generation.json`, `harvest-status.json`, `carrier_signals.parquet`,
-  `category_pool.json`, `roadside_units.parquet`). Not app errors.
+  `category_pool.json`, `roadside_units.parquet`). That explanation is consistent
+  with the fixture but was not proven against the production data path; the local
+  run did not exercise the published generation's files.
 - The transient loading-widget capture on desktop was not completed before the
   run budget ended; mobile captured it.
 

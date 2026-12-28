@@ -78,7 +78,6 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | List and cards | live | `/` | same search result |
 | Page size 50, load more | live | `/` | current query |
 | Open tab follows a new published snapshot | live | `/` | `meta.json` `dataset_version` change reloads the page so USDOT-keyed caches start from the new generation. |
-
 | CSV export of loaded rows, or of the match up to 50,000 | live | `/` | current query |
 | Published hash lists (`#fill_changes`, size boards, shared contacts, …) | live | `/` | `usePublishedLists.ts` |
 | `/embed/[dot]` | live | embed URL | same opened record |
@@ -100,7 +99,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
 | Inspection pulse and last inspection / crash | live | list row, opened record | `inspection_pulse.parquet` for list rows, `inspections_history.parquet` for the record |
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
-| Pulse views: big month squares with per-day metric filters, calendar squares, numbered dots, year by month | lab | `/testpulse` | `inspections_history.parquet` |
+| Pulse views: thick candles (opens by URL), big month squares with per-day metric filters, calendar squares, numbered dots, year by month | lab | `/testpulse` | `inspections_history.parquet` |
 | Opened card scrolls as one page in a fullscreen modal | live | opened record | The name, counts, pulse, and docket share one scroll inside a fullscreen modal with a pinned top bar and `X` close button. The identity row is not pinned while the lower half moves. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
 | Docket weigh-station detail | live | opened record, inspection row place | `inspection_analytics.json` `station_lookup`. A scale stop whose report state and location match a published station shows the station code, the station's recorded scale-inspection count, its out-of-service rate, median duration, and the most-inspected company there by name. A scale stop whose location was recorded as the state alone says so instead of showing a bare state as a station. A named scale location with no lookup entry, a road stop, and a generation published before this file show no detail. |
@@ -123,7 +122,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | `/stats` tractors, trailers, VIN decoder, and undecoded VINs | live | `/stats?tab=tractors`, menu sub-item | `truck_analytics.json`, `vin_decode.parquet`, `vin_undecoded.json`, roadside. Make, model, year, engine, and trailer body come from NHTSA vPIC. Each board is paged (10/25/50/100 rows) with a count line, search over every shown field, and column sorting; on a phone each row becomes a compact card with the same search, a sort field and direction button, and the same page controls. |
 | `/stats` Top 100 boards | live | `/stats?tab=leaderboards`, menu sub-item | compiled insights, `snapshot_stats.json`. One board modal for every Top 100 list, with Full Search in Main. |
 | `/stats` filing-change feed, opens on 24 hours | live | `/stats?tab=changes` under Recent, menu sub-item Recent | `changes.parquet` |
-| `/stats` company OOS orders and rescinds, 2 or 7 UTC days | live | `/stats?tab=oos` under Recent | `oos_recent.json` from `p2mt-9ige`. Inspection OOS rates stay on Charts. Generation `20261222T180846Z-9c457c6b4842` does not have this file. |
+| `/stats` company OOS orders and rescinds, 2 or 7 UTC days | live | `/stats?tab=oos` under Recent | `oos_recent.json` from `p2mt-9ige`. Inspection OOS rates stay on Charts. |
 | `/stats` company OOS rescind share and days to rescind | live | `/stats?tab=oos` under Recent | `oos_recent.json` `rescind_pace`. Horizons count only orders old enough to observe. |
 | `/violations` SMS code census | experimental | `/violations`, off the main menu; docket and Status still link | `violation_codes.json`, `violation_code_tops.json` |
 | `/status` sources, hashes, download | live | `/status` | `meta.json` |
@@ -160,6 +159,8 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 |---|---|---|
 | Score lab | lab | `/testscore` |
 | Chart lab | lab | `/teststats` |
+| Pulse lab | lab | `/testpulse` |
+
 ## Planned, not shipped
 
 | Feature | Status | Notes |

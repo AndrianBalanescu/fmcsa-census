@@ -1,8 +1,12 @@
 # Open work
 
-## Published 2026-12-16
+## State read 2026-12-28
 
-Generation `20261216T230154Z-d9355bffd028` finished at 2026-12-16T23:03:54Z. `https://data.ohmycarrier.com/data/generation.json` and `https://ohmycarrier.com/data/generation.json` both name it. The public re-read checked 138 files and the seven PAR1 ranges. `category_pool.json` is in that receipt. The 20261213 generation still 404s the pool.
+The live pointer names `20261228T075339Z-d6c935b7edf6`; the last successful harvest was 2026-12-28T13:50:29Z. The 20:37Z tick failed at `pipeline` with `failure_reason: upstream_unavailable` (Socrata HTTP 503); the published snapshot stays served.
+
+The 2026-12-16 section below is kept as a historical receipt, not current state.
+
+## Published 2026-12-16 (historical)
 
 The first build of the day died in the MC audit before upload. Five USDOTs each have an MC docket equal to the published number and a second census row with an MX or blank prefix. The audit now requires the published number to match an MC or FF docket on that USDOT. The 22:13 UTC rebuild then logged `402,341 changes (filing steps kept; inspection and crash touches roll for 30 days)` and left the unchanged roadside, VIN, history, violation, and authority outputs in place. `truck_analytics.py` then got HTTP 503 from Socrata. The 23:01 UTC `run` found the source stamps unchanged, kept the analytics file already on disk, and uploaded.
 
@@ -15,7 +19,7 @@ The first build of the day died in the MC audit before upload. Five USDOTs each 
 - A later ledger rebuild should not drop a filing step because it aged past 30 days. Inspection and crash touch-rows still drop after 30 days. Months the old filter already dropped are not reconstructed.
 - `truck_analytics.py` retries a transient Socrata failure and, if a finished `truck_analytics.json` is already on disk, leaves that file and exits 0. A missing file still stops the run. This keep-path has not been seen in a harvest log yet.
 - R2 still server-side copies an unchanged object into the new generation prefix. Point the receipt at the previous key only after `verify_public` and the browser can read that key. Until then a missing object under the new prefix is a 404.
-- The carrier row shows the latest 10 filing steps. The national feed opens on 24 hours and can query 90 days and 6 months. The lab row's "latest 10" caption is still an uncommitted edit on the Mac.
+- The carrier row shows the latest 10 filing steps; `SemanticCarrierRow.vue` now renders `latest {{ filingSteps.length }}` from the committed tree (the old "uncommitted on the Mac" note is stale). The national feed opens on 24 hours and can query 90 days and 6 months.
 - Recheck DOT 4217905 after every `p2mt-9ige` `rowsUpdatedAt` change until SODA and QCMobile agree. The watch recipe is below.
 
 ## Watch: DOT 4217905 bulk OOS vs QCMobile
