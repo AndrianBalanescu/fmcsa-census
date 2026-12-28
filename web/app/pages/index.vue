@@ -449,12 +449,21 @@ function placeStatsKey() {
   const dexGap = dexWidth ? 4 : 0
   const applied = parseFloat(host.style.marginLeft) || 0
   const naturalLeft = host.getBoundingClientRect().left - applied
-  const row = host.parentElement
-  const rowLeft = row instanceof HTMLElement ? row.getBoundingClientRect().left : naturalLeft
+  const rowEl = host.parentElement
+  const rowLeft = rowEl instanceof HTMLElement ? rowEl.getBoundingClientRect().left : naturalLeft
   const room = countsBox.left - dexWidth - dexGap - naturalLeft
-  statsKeyRow.value = room < 0
-  const origin = room < 0 ? rowLeft : naturalLeft
-  statsKeyInset.value = Math.max(0, Math.round(countsBox.left - dexWidth - dexGap - origin))
+  const row = room < 0
+  statsKeyRow.value = row
+  // On a phone-sized screen the counts column sits far to the right of a
+  // horizontally scrolled list row. Aligning to it pushed the marks buttons
+  // past the viewport (627 px on a 390 px phone). Keep the row layout flush
+  // with the viewport instead, and never let the inset exceed the viewport.
+  const viewport = document.documentElement.clientWidth || window.innerWidth || 0
+  const hostWidth = host.getBoundingClientRect().width
+  const maxInset = viewport > 0 ? Math.max(0, Math.floor(viewport - hostWidth - rowLeft)) : Infinity
+  const origin = row ? rowLeft : naturalLeft
+  const inset = Math.max(0, Math.round(countsBox.left - dexWidth - dexGap - origin))
+  statsKeyInset.value = Math.min(inset, maxInset)
 }
 
 const listFile = ref<CarrierListFile>(readCarrierLists())

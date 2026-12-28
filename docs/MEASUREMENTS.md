@@ -518,3 +518,53 @@ failures 0, cancelled requests 13.
 - What the page itself displayed: `2.26M active + pending · Dec 28, 2026`, `2.29M
   inactive`, and the `2026-12-28` snapshot label on the national cards — consistent
   with the generation pointer `20261228T075339Z-d6c935b7edf6`.
+
+## Phone tap-target re-measure — iBrowse QA `job_f9b2ab0d-9a2`, 2026-12-28 21:47–21:49 UTC
+
+Second production QA pass after commits `d39db66`, `bc9f696` (24 px carrier-row
+tools, `.omc-expand`, `a.row-link`, compact entity chip, address link). Executed
+succeeded · QA `issues_found` · 6 findings · coverage 17/18 (94 %) · 0 console
+errors, 0 warnings, 0 network failures, 7 cancelled requests. Screens: one
+390×844 touch session for the results view, plus `/embed/53467` and
+`/testpulse?dot=53467`.
+
+- **The run measured the previous shell, not the new build.** The stylesheet the
+  session loaded was `/_nuxt/pages.4LQx5aPp.css` (the `048ac38` build) and
+  `CarrierIdentity.BSbkPsX1.css`, not the current `pages.DEkZbdUQ.css` /
+  `CarrierIdentity.OQND8B-T.css` that `https://ohmycarrier.com/` serves with a
+  cache-busting query. Both served files were verified by curl to carry the new
+  rules (`.more{height:24px}` emitted **after** the 16 px base rule, `.row-link`
+  `min-height:24px`, `.ec-chip.ec-compact` / `.ec-addr-main-link`
+  `min-height:24px!important`, `.omc-expand` 24 px). The finding "tap-target fixes
+  are not deployed" is therefore a stale-shell observation: the sizes it reported
+  (button.more 22×32, omc-expand 85.8×22, row-link 13.2 tall, row-explain 22×22,
+  fuel-candle 6.1×73, four 22×22 buttons, 27 warnings, viewport score 71) describe
+  the 21:34 build. A follow-up fresh-load attempt (`job_9d4c7faf-653`, cache
+  bypass) hit the time budget at 12 steps with the report unparsed — **the 24 px
+  values for those elements are still unmeasured on a browser.**
+- **F2 (major, still open) — horizontal overflow on the 390 px results view.**
+  `div.stats-key-host.stats-key` right edge at 627 px, `button.desk-dex.desk-label-switch`
+  at 398 px. `/embed/53467` also has an unintended horizontal scrollbar (elements at
+  406 px and 398 px; needs-review C1).
+- **F3 (major, new) — `/embed/53467` first load stays on "querying federal records…"
+  for 45 s.** Direct re-navigation then rendered the snapshot; the
+  `carriers_details.parquet` GET took 54,960 ms in that session. Console clean.
+- **F4 (major, same as F1 in the first run) — bytes per session.** `carriers_details.parquet`
+  249.6 MB fetched in all three sessions; per-session totals 454.7 MB (160 req),
+  265.9 MB (60 req), 426.4 MB; largest response 55,430 ms.
+- **F5 (minor) — contrast.** "Loading inspection history…" 4.22:1 (`--omc-chart-muted`
+  `#6b7e89`), `a.row-link` "SAFER"/"census" 3.77:1 (`#059669`). Both colours changed
+  this session to `#586e7c` (5.14:1 on `--omc-surface`) and `#047857` (5.48:1) —
+  computed, not yet re-measured.
+- **F6 (minor) — `/testpulse?dot=53467` renders the full WERNER history (18,169 rows,
+  6 inactive days, 2025-12-20 → 2026-12-22) with 0 console errors and 0 network
+  failures, while the data-check banner still says "FMCSA data server is temporarily
+  unavailable — retrying automatically".** The banner mirrors
+  `data.ohmycarrier.com/data/harvest-status.json` (last failure 21:20:30Z,
+  `rate_limit`); the page data comes from the last complete snapshot.
+- **Verified:** DOT 53467 row renders at 390×844 without tapping `More`; after
+  reload `/embed/53467` shows `Dataset as of 2026-12-28T07:47:42+00:00.` and the
+  `2009-2010` vintage label with no console error; `/testpulse` console and network
+  clean. **Not verified:** `button.who-icon` size, row 3-dot buttons,
+  `.workspace-tools-panel` scrollWidth (DOM measurement steps returned
+  "unavailable"), and the `More` tap itself (forbidden in this run).

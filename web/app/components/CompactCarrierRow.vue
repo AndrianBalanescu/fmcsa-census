@@ -429,7 +429,7 @@ const censusUrl = computed(() =>
 }
 .row-link {
   display: inline-flex; align-items: center; gap: 3px; min-height: 24px;
-  font-size: 11px; font-weight: 650; color: #059669; text-decoration: none; line-height: 1.2;
+  font-size: 11px; font-weight: 650; color: #047857; text-decoration: none; line-height: 1.2;
 }
 .row-link:hover { text-decoration: underline; }
 .row-tools :deep(button:not(.share-item):not(.omc-expand)) {
