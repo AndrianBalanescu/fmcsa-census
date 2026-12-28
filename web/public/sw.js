@@ -45,9 +45,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
   if (url.pathname.includes('/data/')) return
 
-  // Page navigations: network-first. Do NOT fall back to the prerendered './'
-  // cached at install: after a deploy it references chunk hashes Cloudflare has
-  // already removed, producing 404s and broken hydration on flaky connections.
+  // Page navigations: network-first. While online, never fall back to the prerendered
+  // './' cached at install: after a deploy it references chunk hashes Cloudflare has
+  // already removed, producing 404s and broken hydration. Only a genuinely offline
+  // client gets the cached shell.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -58,7 +59,12 @@ self.addEventListener('fetch', (event) => {
           }
           return response
         })
-        .catch(() => caches.match(request))
+        .catch(() => {
+          if (self.navigator.onLine === false) {
+            return caches.match(request).then((cached) => cached || caches.match('./'))
+          }
+          return Promise.reject(new Error('offline shell fallback skipped while online'))
+        })
     )
     return
   }

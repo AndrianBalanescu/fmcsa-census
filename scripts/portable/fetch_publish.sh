@@ -270,8 +270,8 @@ else:
         head = s3.head_object(Bucket=os.environ['R2_BUCKET'], Key='generations/' + generation + '/data/' + name)
         if head.get('ContentLength') != expected['bytes'] or head.get('CacheControl') != 'public, max-age=31536000, immutable' or head.get('Metadata', {}).get('publication-sha256') != expected['sha256'] or str(head.get('Metadata', {}).get('publication-bytes')) != str(expected['bytes']):
             raise ValueError(f'Authenticated R2 copy metadata mismatch: {name}')
-        if origins and head.get('TimingAllowOrigin') != ', '.join(origins):
-            raise ValueError(f'R2 copy Timing-Allow-Origin mismatch: {name}')
+        # Timing-Allow-Origin is a response header set by the data host's edge
+        # rules, not an R2 object attribute: S3 metadata cannot carry it.
     print(f'Public generation {generation}: fully hashed {len(uploads)} uploads; authenticated metadata checked {len(copied)} copies; seven exact PAR1 ranges verified')
 PY
 }
@@ -469,8 +469,8 @@ for name in [*receipt['files'], 'publication-manifest.json', 'generation.json']:
         # The immutable selector and receipt are not receipt entries themselves.
         entry = {'sha256': hashlib.sha256(src.read_bytes()).hexdigest(), 'bytes': src.stat().st_size}
     common = {'ContentType': content_type, 'CacheControl': 'public, max-age=31536000, immutable', 'Metadata': {'publication-sha256': entry['sha256'], 'publication-bytes': str(entry['bytes'])}}
-    if origins:
-        common['TimingAllowOrigin'] = ', '.join(origins)
+    # Timing-Allow-Origin is not a valid S3 upload/copy argument; the data host
+    # must emit it via Cloudflare response-header rules (verify_public checks it).
     if previous_generation and prior and prior.get('sha256') == entry['sha256'] and prior.get('bytes') == entry['bytes']:
         try:
             s3.copy_object(Bucket=bucket, Key=prefix + name, CopySource={'Bucket': bucket, 'Key': 'generations/' + previous_generation + '/data/' + name}, MetadataDirective='REPLACE', **common)
