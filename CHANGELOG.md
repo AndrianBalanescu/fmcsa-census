@@ -5,6 +5,9 @@
 
 # Changelog
 
+- **Calmer, clearer update status messages:** the footer and `/status` no longer show alarming lines like „harvest check: failed at pipeline”. A paused source download now says „source download paused — retrying automatically” (or that the FMCSA data server is busy with a rate limit), explains in plain words that every search result and carrier record comes from the last complete snapshot and that half-downloaded data is never published, and keeps exit codes and line numbers as small secondary technical detail. Publication or verification errors still show as errors.
+- **Smaller Socrata download batches to avoid HTTP 429:** full-source downloads now fetch 25,000 rows per request instead of 100,000 (about 11.6 MB vs ~46 MB for census), back off starting at 20 seconds when Socrata returns 429, and keep resuming an in-progress download even when the page size changes. Downloaded files, their order, and all data semantics are unchanged.
+
 - **Fixed the Results tab count spilling over the toolbar icons:** when a search returned a count (for example `100`) the Results tab button was compressed to a 32px square while its number stayed outside it, printing the count on top of the neighbouring icons and of the Watchlist tab. The tab strip no longer shrinks the tab buttons and the count stays inside its own button.
 
 - **Type-ahead download of the main search file:** as soon as you start typing in the search box (or click into it), the browser fetches `carriers_details.parquet` once in the background and hands it straight to the database engine, so pressing Enter no longer waits for the 249 MB download to start. A search entered mid-download waits on that same single download instead of starting a second one. Visitors who never touch the search box download nothing. Results, rows, order, and data semantics are unchanged.
