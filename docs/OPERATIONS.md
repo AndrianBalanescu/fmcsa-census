@@ -104,8 +104,19 @@ and checks **all seven** Parquets for HTTP `206`, exact four-byte `PAR1` body,
 and a matching `Content-Range` total. These probes do not replace checking the
 actual deployed browser app and browser CORS behavior.
 
-Generation objects carry `Cache-Control: public, max-age=31536000, immutable`, yet
-the data host answers `cf-cache-status: DYNAMIC` — measured on 2026-12-28 for both a
+Generation objects carry `Cache-Control: public, max-age=31536000, immutable`. UPDATE (2026-12-28 ~05:59 UTC): a zone Cache Rule scoped to
+`data.ohmycarrier.com` `.parquet` paths with Edge TTL and Origin Range Requests on
+was deployed and verified with `curl -H "Range: bytes=..."`: the first range GET
+returned `206` + `cf-cache-status: MISS` (1024 bytes body, unchanged
+`Content-Range`), and the second returned `cf-cache-status: HIT`. An adjacent
+range requested for the first time also returned `HIT` (Cloudflare caches larger
+blocks from origin, so nearby reads hit edge). `data/generation.json` remains
+`cache-control: no-cache` and `cf-cache-status: DYNAMIC`, and JSON files under
+`/generations/` currently also return `DYNAMIC` (small files, low traffic).
+The pre-rule `DYNAMIC` notes below are kept for historical context.
+
+Before the rule:
+Generation objects returnedthe data host answers `cf-cache-status: DYNAMIC` — measured on 2026-12-28 for both a
 plain GET of a `.json` object and a `Range: bytes=0-100` GET of a `.parquet`
 object. Cause, per Cloudflare's default cache behavior: Cloudflare only caches by
 file extension, and neither `.parquet` nor `.json` is on the default cached
