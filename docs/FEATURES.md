@@ -100,6 +100,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | AVG / file points and pool place | live | list row | `carrier_signals.parquet` |
 | Inspection pulse and last inspection / crash | live | list row, opened record | `inspections_history.parquet` |
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
+| Pulse views: calendar squares, numbered dots, year by month | lab | `/testpulse` | `inspections_history.parquet` |
 | Opened card scrolls as one page in a fullscreen modal | live | opened record | The name, counts, pulse, and docket share one scroll inside a fullscreen modal with a pinned top bar and `X` close button. The identity row is not pinned while the lower half moves. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
 | Docket weigh-station detail | live | opened record, inspection row place | `inspection_analytics.json` `station_lookup`. A scale stop whose report state and location match a published station shows the station code, the station's recorded scale-inspection count, its out-of-service rate, median duration, and the most-inspected company there by name. A scale stop whose location was recorded as the state alone says so instead of showing a bare state as a station. A named scale location with no lookup entry, a road stop, and a generation published before this file show no detail. |
