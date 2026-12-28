@@ -4211,6 +4211,7 @@ async function searchCarriersInner(
     let pageWhere = whereClause
     let pageOffset = offset
     let skipPage = false
+    let stepTwoOrderBy = ''
     if (twoStep) {
       const safeLimit = Math.max(1, Math.min(1000, Number.isFinite(limit) ? Math.floor(limit) : 50))
       const safeOffset = Math.max(0, Number.isFinite(offset) ? Math.floor(offset) : 0)
@@ -4221,10 +4222,16 @@ async function searchCarriersInner(
       skipPage = pageDots.length === 0
       pageWhere = `WHERE c.dot IN (${pageDots.join(',')})`
       pageOffset = 0
+      // Step 1 already ranked the page. Re-ordering the page's DOTs positionally
+      // keeps that exact row order (ties broken the same as step 1) without
+      // re-evaluating the multi-column text rank CASE over the 73-column profile.
+      if (pageDots.length > 0) {
+        stepTwoOrderBy = `ORDER BY array_position([${pageDots.join(',')}]::INTEGER[], c.dot)`
+      }
     }
     let rawRows: any[] = []
     if (!skipPage) {
-      sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, pageWhere, orderByClause, limit, pageOffset, withTotal && !twoStep, sort, safetyWhere)
+      sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, pageWhere, twoStep ? (stepTwoOrderBy || orderByClause) : orderByClause, limit, pageOffset, withTotal && !twoStep, sort, safetyWhere)
       rawRows = (await queryWithOptionalSignal(conn, sql, signal)).toArray()
     }
     if (withTotal && totalOut && !twoStep) {
