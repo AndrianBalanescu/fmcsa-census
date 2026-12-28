@@ -111,6 +111,24 @@ Client Resource Timing also reads zero unless the response carries
 `Timing-Allow-Origin`; that header must come from a Cloudflare response-header rule
 on the data host — S3/R2 object metadata cannot set it.
 
+The two zone rules to apply by hand (a zone token with only read access answers
+`403 request is not authorized` to a ruleset write, so this needs a dashboard
+session or an account token with Zone:Rulesets edit):
+
+- Cache rule. Rule → Cache Rules → Create, hostname `data.ohmycarrier.com`:
+  `(http.host eq "data.ohmycarrier.com" and starts_with(http.request.uri.path, "/generations/"))`
+  → Cache eligibility: Eligible for cache; Edge TTL and Browser TTL: respect origin
+  (objects already send `public, max-age=31536000, immutable`).
+- Response-header rule. Rules → Transform Rules → Modify Response Header, same
+  expression, Set static `Timing-Allow-Origin` to the exact comma-separated
+  `R2_ARTIFACT_ORIGINS` value used for publishing (for example
+  `https://ohmycarrier.com`); the publisher's public probes compare against that
+  exact string.
+
+After applying either rule, confirm the effect with a `curl -I` on a generation
+object: `cf-cache-status` should change from `DYNAMIC` to `HIT`/`MISS`, and a
+second request must be `HIT`. Until then, treat the edge-cache diagnosis as open.
+
 The artifact host must allow the actual app origins through CORS, permit GET and
 range access/preflight, and expose headers needed by browser range consumers
 (such as `Content-Range` and `Accept-Ranges`). Review allowed origins when adding
