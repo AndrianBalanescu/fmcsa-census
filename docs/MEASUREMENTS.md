@@ -476,3 +476,45 @@ column-chunk pairs per row group across 9 text columns and repeated passes for
 WHERE + rank CASE + window count + 73-column profile fetch). Each round trip to
 `data.ohmycarrier.com` (`cf-cache-status: DYNAMIC`) takes 80–400 ms, and duckdb-wasm
 1.5.4 issues them one synchronous XHR at a time, producing 80–100 s totals.
+
+
+## Production browser acceptance — iBrowse QA `job_6623e5fb-1bb`, 2026-12-28 21:25–21:29 UTC
+
+Fixed prompt against `https://ohmycarrier.com/` (desktop 1440×900 and mobile 390×844),
+read-only. Execution finished **blocked** (`TIMEOUT_PARTIAL`, 300 s budget): the run
+did not reach `/embed/53467` or `/testpulse`, so this is a partial acceptance, not a
+pass. Coverage: 11 of 14 steps verified (79 %). Console errors 0, warnings 0, network
+failures 0, cancelled requests 13.
+
+- **Check 1 — USDOT 53467 search: pass, with a latency finding.** Desktop submission
+  from the home page did not render the result inside a 45 s wait; the shareable URL
+  `/?q=53467&f=0` did render and showed `WERNER ENTERPRISES INC` with `1 carrier`
+  (header read `1 carrier · 23.95s`). Mobile rendered the same result on the same
+  search path. The loading widget read `Reading the carriers_details.parquet file ·
+  21.01s · 18 MB/s · 238 MB of 238 MB · 100%`.
+- **Check 2 — CSV export and snapshot receipt: partial.** The mobile toolbar `More`
+  menu exposes `Export CSV (1)` and `Copy list link`; the page carries the receipt
+  text `National counts from the published snapshot 2026-12-28` and the source range
+  `fx4q-ay7w · 2023-12-15 – 2026-12-22`. The click on the export control could not
+  be confirmed (the carrier record dialog was occluding it on the first attempt), and
+  no downloaded CSV was inspected. Console showed no error.
+- **Checks 3 and 4 — `/embed/53467`, `/testpulse?dot=53467`: not reached.** Both
+  pages remain unvalidated in this run.
+- **Finding F1 (major) — a single-carrier search downloads ~465 MB.** Each session
+  transferred 464.6 MB desktop (278 requests) and 465.9 MB mobile (186 requests), led
+  by `carriers_details.parquet` 249.6 MB (238 MiB) and `inspections_history.parquet`
+  162.2 MB; the first requests took up to 15.8 s each and the first result appeared
+  after ~24 s. This is the `d0e00d2` full-buffer read path (DuckDB-WASM
+  `forceFullHTTPReads` left unset), and it is a per-session cost, not a warm-cache
+  hit: the earlier range-read receipts (59.75 MB, 11.14 s cold; 63.2 MB, 18.87 s)
+  measured a different engine configuration. Recorded as an open cost/latency item.
+- **Finding F2 (minor) — mobile results page accessibility scan: 24 violations
+  (13 high).** Viewport score 66. High severity per WCAG 2.5.8: `button.more` and
+  `button.who-icon` at 22×32 px, `div.candle.has-oos` at 2.1×28 px, and
+  `a.tdot-footer-file` at 89.8×17.5 px. Medium: skip link and search-filter/desk-tab
+  buttons overlapping `button.pulse-jump`, buttons overlapping `div.candle.has-oos`,
+  and `#tdot-mobile-drawer`, `div.tdot-road`, `div.search-stack` missing safe-area
+  insets. Measured on the mobile results view after opening `More`.
+- What the page itself displayed: `2.26M active + pending · Dec 28, 2026`, `2.29M
+  inactive`, and the `2026-12-28` snapshot label on the national cards — consistent
+  with the generation pointer `20261228T075339Z-d6c935b7edf6`.
