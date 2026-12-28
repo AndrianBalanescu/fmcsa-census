@@ -659,3 +659,14 @@ Earlier the same afternoon, `job_1e08d76a-3ac` (resumed after the server reload,
 `div.candle.has-oos` marks at 2.1×28 px as `touch_target_too_small_aa`
 (`5c54740` makes compact pulse candles non-focusable chart marks with a hidden
 per-slice list; unmeasured after deploy).
+
+## Compact-pulse mobile QA blocked — iBrowse `job_4bd5e6af-be6`, 2026-12-28 22:18 UTC
+
+`https://ohmycarrier.com/testpulse?dot=53467`, 390×844 touch, fresh load. Execution
+`blocked` (time budget), QA `inconclusive`, 0 findings parsed, 6/6 steps,
+accessibility score 65, 0 console errors, 0 network failures, 105 requests.
+Its network log shows `entry.B9guMqO.css`? No — `entry.B9gu3MqO.css`,
+`pages.BM4Y1baE.css`, `InspectionPulse.xgPVT-Ai.css`, `testpulse.DwQZMx0T.css`
+(the `014fcae` build) plus one `carriers_details.parquet` GET (12.7 s) and one
+`inspections_history.parquet` GET (10.3 s). The run therefore predates the
+`5c54740` compact-pulse change on the live host; it does not verify it.
