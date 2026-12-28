@@ -34,6 +34,11 @@ Source of truth: [ingest.yml](../.github/workflows/ingest.yml),
    when fallback publication succeeds; carried-forward data is not newly fresh.
 4. The combined candidate is checked for completeness, JSON validity, file sizes
    and SHA-256 receipts, then audited for integrity and optional live parity.
+   Before publication, `scripts/parity_gate.py` recomputes the browser fallback
+   formulas (`vehicle_place`, `driver_place`, `current_clean_streak`) and the
+   DOT row-group order of `carriers_details`, `safety`, and `carrier_signals`
+   from the source files. Any mismatch exits non-zero and stops the publication
+   (`fetch_publish.sh` under `set -euo pipefail`, and `ingest.yml`).
 5. A generation ID is `${github.run_id}-${github.run_attempt}`. Objects are
    published under `generations/<id>/data/` in R2. The public files are read back
    and matched against the receipt; every required Parquet gets a range probe.
