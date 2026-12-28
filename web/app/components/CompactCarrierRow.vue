@@ -428,13 +428,13 @@ const censusUrl = computed(() =>
   color: #5a6a76;
 }
 .row-link {
-  display: inline-flex; align-items: center; gap: 3px;
+  display: inline-flex; align-items: center; gap: 3px; min-height: 24px;
   font-size: 11px; font-weight: 650; color: #059669; text-decoration: none; line-height: 1.2;
 }
 .row-link:hover { text-decoration: underline; }
 .row-tools :deep(button:not(.share-item):not(.omc-expand)) {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; min-width: 22px; min-height: 0;
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px;
   padding: 0; border: 0; background: transparent; color: #126c61; cursor: pointer;
   box-shadow: none; flex: none;
 }
@@ -446,7 +446,7 @@ const censusUrl = computed(() =>
   margin: 0;
 }
 .row-tools-left :deep(> button:first-child) {
-  width: 16px; height: 16px; min-width: 16px; justify-content: flex-start;
+  width: 24px; height: 24px; min-width: 24px; justify-content: flex-start;
 }
 .row-tools :deep(button:not(.share-item):not(.omc-expand):hover) { background: #e7f3f1; border-radius: 6px; box-shadow: none; }
 .row-tools :deep(.share-menu) { position: relative; flex: none; }
@@ -635,13 +635,6 @@ const censusUrl = computed(() =>
   }
 }
 @container desk (max-width: 480px) {
-  .more {
-    height: 24px;
-    padding: 0 6px;
-    font-size: 11px;
-  }
-  .cell:has(.more) :deep(.ec-chip-wrapper),
-  .cell:has(.more) :deep(.ec-addr-card) { max-width: calc(100% - 32px); }
   .who strong { font-size: 12px; line-height: 1.25; }
   .officer-name { white-space: normal; overflow: visible; text-overflow: clip; }
   .facts .cell.phone,
@@ -710,5 +703,14 @@ const censusUrl = computed(() =>
   border-radius: 999px;
   white-space: nowrap;
   flex: none;
+}
+@container desk (max-width: 480px) {
+  .more {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .cell:has(.more) :deep(.ec-chip-wrapper),
+  .cell:has(.more) :deep(.ec-addr-card) { max-width: calc(100% - 32px); }
 }
 </style>
