@@ -671,16 +671,19 @@ Its network log shows `entry.B9gu3MqO.css`,
 `inspections_history.parquet` GET (10.3 s). The run therefore predates the
 `5c54740` compact-pulse change on the live host; it does not verify it.
 
-## Compact-pulse QA crashed on a half-deployed build — iBrowse `job_135e1326-caa`, 2026-12-28 22:24 UTC
+## Compact-pulse QA crashed on missing Nuxt chunks — iBrowse `job_135e1326-caa`, 2026-12-28 22:24 UTC
 
 `https://ohmycarrier.com/?q=53467&x=9&f=0`, 390×844 touch. Execution `blocked`,
 QA `issues_found`, coverage 8/12 (67 %), 27 console errors, 22 network failures.
 
-- The run started at 22:19 UTC while `d1c3c0e`, `50774ab` and `52327a1` were
-  queued on Pages. Its loaded HTML referenced `/_nuxt/BmP_BgpL.js`, which the
-  next deploy replaced; the import 404'd and the app showed its 500 page
-  ("Failed to fetch dynamically imported module"). **This is a deploy-race
-  artifact, not evidence of a production bug** — re-run on the settled build.
+- The run started 22:19 UTC; Pages deployments for `50774ab` and `52327a1`
+  finished 22:16 and 22:21:17 UTC. Its loaded HTML referenced
+  `/_nuxt/BmP_BgpL.js`, got 404 on import, and the app showed its 500 page
+  ("Failed to fetch dynamically imported module"). Checked 22:25 UTC: the
+  current `index.html` still references `BmP_BgpL.js` and `GET /_nuxt/BmP_BgpL.js`
+  now returns 200, so the 404 was transient, consistent with a page served
+  mid-deploy. That timing is the likely explanation, **not a proven one**; a
+  settled-build run is in progress.
 - Still measured during the session: 287.4 MB in 1,289 requests,
   `carriers_details.parquet` 249.6 MB in 38.3 s.
 - Nothing about the compact pulse (DOM, focus, Enter toggle, 390 px overflow)
