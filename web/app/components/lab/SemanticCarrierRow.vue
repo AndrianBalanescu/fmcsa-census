@@ -264,8 +264,9 @@ watch(() => [props.carrier.dot, props.loadSecondary] as const, ([dot, ready]) =>
   // Yield once so the docket can render before analytics enter the worker.
   secondaryTimer = setTimeout(() => {
     if (controller.signal.aborted || props.carrier.dot !== dot || !props.loadSecondary) return
-    void loadFilingDiffs(dot)
+    // Precomputed facts are the cheapest reads, so they enter the serialized queue first.
     void loadRecordFacts(dot, controller.signal)
+    void loadFilingDiffs(dot)
     void getCarrierShippers(dot, 80).then(rows => {
       if (props.carrier.dot === dot) shippers.value = rows
     }).catch(error => {
