@@ -1,5 +1,7 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
-import { duckQueryQueueStats, serializeConnection, type DuckQueryOptions, type DuckQueryPriority, type DuckQueryReceipt, type DuckQueryTable, type SerializedDuckDBConnection } from './duckdb/queue'
+import { getDuckDB, queryDuckDB } from './duckdb/connection'
+import { availableColumns, colExpr } from './duckdb/datasetSchema'
+export { availableColumns } from './duckdb/datasetSchema'
 import { siteUrl } from './useSiteUrl'
 import { onPublishedArtifactGenerationChange, readDatasetMeta, readPublishedJson } from './usePublishedArtifact'
 import {
@@ -25,68 +27,9 @@ import {
   type CensusCompanyValues
 } from './useCensusCompanyFields'
 
-let db: DuckDB.AsyncDuckDB | null = null
-let conn: SerializedDuckDBConnection | null = null
-let initialization: Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> | null = null
-
-export { duckQueryQueueStats }
-export type { DuckQueryOptions, DuckQueryPriority, DuckQueryReceipt, SerializedDuckDBConnection }
-
-/** Execute a serialized query on the shared DuckDB-WASM connection with optional lane priority and AbortSignal. */
-export async function queryDuckDB(sql: string, options: DuckQueryOptions = {}): Promise<DuckQueryTable> {
-  const { conn } = await getDuckDB()
-  if (options.priority === 'background') {
-    return conn.queryBackground(sql, options.signal)
-  }
-  return conn.queryWithSignal(sql, options.signal)
-}
-
-export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> {
-  if (import.meta.server) throw new Error('Carrier database is available only in the browser')
-  if (db && conn) return { db, conn: conn as SerializedDuckDBConnection }
-  // Search, feed rows and summaries can arrive together on a cold page.
-  // Publish only a fully connected engine, and share the in-flight initialization.
-  if (initialization) return initialization as Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }>
-  initialization = (async () => {
-    const duckdb = await import('@duckdb/duckdb-wasm')
-    const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles())
-    const workerUrl = URL.createObjectURL(
-      new Blob([`importScripts("${bundle.mainWorker!}");`], { type: 'text/javascript' })
-    )
-    let worker: Worker | null = null
-    let engine: DuckDB.AsyncDuckDB | null = null
-    try {
-      worker = new Worker(workerUrl)
-      engine = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
-      await engine.instantiate(bundle.mainModule, bundle.pthreadWorker)
-      // Browsers get 200 for a ranged HEAD from the data host. With the default
-      // HEAD-trusting probe DuckDB then downloads each Parquet whole; probing with
-      // a one-byte GET keeps it on range reads.
-      await engine.open({ filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true } })
-      const connection = await engine.connect()
-      const serialized = serializeConnection(connection)
-
-      db = engine
-      conn = serialized
-      return { db: engine, conn: serialized }
-    } catch (error) {
-      if (engine) {
-        try { await engine.terminate() } catch (cleanupError) {
-          console.warn('DuckDB initialization cleanup failed:', cleanupError)
-        }
-      }
-      worker?.terminate()
-      throw error
-    } finally {
-      URL.revokeObjectURL(workerUrl)
-    }
-  })() as Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }>
-  try {
-    return await initialization
-  } finally {
-    initialization = null
-  }
-}
+export { duckQueryQueueStats } from './duckdb/queue'
+export type { DuckQueryOptions, DuckQueryPriority, DuckQueryReceipt, SerializedDuckDBConnection } from './duckdb/queue'
+export { getDuckDB, queryDuckDB } from './duckdb/connection'
 
 // ---------------------------------------------------------------------------
 // Harvest-computed desk signals
@@ -2971,61 +2914,6 @@ export interface ChangeFeedMetadata {
   sources?: Record<string, number | string>
   generated_at?: string
   change_feed_window_days?: number
-}
-
-// Column-flexible dataset reads: the ETL may add/drop projection fields; a
-// hard-coded SELECT list breaks with Binder Errors (e.g. oos_date only lands
-// when the OOS sub-resource is ingested). We resolve the real column surface
-// once per dataset and alias missing columns to NULL.
-
-function parquetSource(src: string): string {
-  // If the source is a registered file name (starts with omc_cache_), use it directly;
-  // otherwise wrap in read_parquet('url')
-  return src.startsWith('omc_cache_') ? `'${src}'` : `'${src}'`
-}
-
-const columnCache = new Map<string, Set<string>>()
-const columnTasks = new Map<string, Promise<Set<string>>>()
-// DESCRIBE types per returned column set, keyed by set identity so colExpr()
-// can tell an integer column from a text one without a second round trip.
-const columnTypes = new WeakMap<Set<string>, Map<string, string>>()
-
-/** DuckDB type family: integers carry the PlainSkip workaround, text does not. */
-function isIntegerType(type: string | undefined): boolean {
-  return !!type && /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|INT\d+|UINT\d+)/i.test(type.trim())
-}
-
-export async function availableColumns(conn: any, url: string): Promise<Set<string>> {
-  const hit = columnCache.get(url)
-  if (hit) return hit
-  const running = columnTasks.get(url)
-  if (running) return running
-  const fromClause = url.startsWith('omc_cache_') ? `'${url}'` : `'${url}'`
-  const task = queryDuckDB(`DESCRIBE SELECT * FROM ${fromClause}`).then((res: any) => {
-    const rows = res.toArray() as Array<{ column_name?: string; column_type?: string }>
-    const cols = new Set<string>(rows.map(r => String(r.column_name)))
-    const types = new Map<string, string>()
-    for (const row of rows) types.set(String(row.column_name), String(row.column_type ?? ''))
-    columnTypes.set(cols, types)
-    columnCache.set(url, cols)
-    return cols
-  }).finally(() => columnTasks.delete(url))
-  columnTasks.set(url, task)
-  return task
-}
-function colExpr(prefix: string, cols: Set<string>, name: string, alias?: string): string {
-  const as = alias ?? name
-  if (!cols.has(name)) return `NULL AS ${as}`
-  const qual = prefix ? `${prefix}.` : ''
-  // DuckDB-WASM throws "PlainSkip not implemented" when a filter skips rows of a
-  // PLAIN INT32 bipd_insurance_required. Adding zero makes the scan materialize
-  // the page. NULL + 0 is still NULL, and a stored integer is unchanged. The
-  // workaround only applies to an integer column: when the artifact stores this
-  // as VARCHAR, `+ 0` is a Binder Error that kills the whole profile query.
-  if (name === 'bipd_insurance_required' && isIntegerType(columnTypes.get(cols)?.get(name))) {
-    return `(${qual}${name} + 0) AS ${as}`
-  }
-  return alias ? `${qual}${name} AS ${alias}` : `${qual}${name}`
 }
 
 const DETAIL_COLUMNS: Array<[string, string?]> = [

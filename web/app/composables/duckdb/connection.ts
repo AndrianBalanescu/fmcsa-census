@@ -1,0 +1,68 @@
+// The one shared DuckDB-WASM engine and connection, and the query entry point.
+import type * as DuckDB from '@duckdb/duckdb-wasm'
+import {
+  serializeConnection,
+  type DuckQueryOptions,
+  type DuckQueryTable,
+  type SerializedDuckDBConnection
+} from './queue'
+
+let db: DuckDB.AsyncDuckDB | null = null
+let conn: SerializedDuckDBConnection | null = null
+let initialization: Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> | null = null
+
+/** Execute a serialized query on the shared DuckDB-WASM connection with optional lane priority and AbortSignal. */
+export async function queryDuckDB(sql: string, options: DuckQueryOptions = {}): Promise<DuckQueryTable> {
+  const { conn } = await getDuckDB()
+  if (options.priority === 'background') {
+    return conn.queryBackground(sql, options.signal)
+  }
+  return conn.queryWithSignal(sql, options.signal)
+}
+
+export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> {
+  if (import.meta.server) throw new Error('Carrier database is available only in the browser')
+  if (db && conn) return { db, conn: conn as SerializedDuckDBConnection }
+  // Search, feed rows and summaries can arrive together on a cold page.
+  // Publish only a fully connected engine, and share the in-flight initialization.
+  if (initialization) return initialization as Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }>
+  initialization = (async () => {
+    const duckdb = await import('@duckdb/duckdb-wasm')
+    const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles())
+    const workerUrl = URL.createObjectURL(
+      new Blob([`importScripts("${bundle.mainWorker!}");`], { type: 'text/javascript' })
+    )
+    let worker: Worker | null = null
+    let engine: DuckDB.AsyncDuckDB | null = null
+    try {
+      worker = new Worker(workerUrl)
+      engine = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
+      await engine.instantiate(bundle.mainModule, bundle.pthreadWorker)
+      // Browsers get 200 for a ranged HEAD from the data host. With the default
+      // HEAD-trusting probe DuckDB then downloads each Parquet whole; probing with
+      // a one-byte GET keeps it on range reads.
+      await engine.open({ filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true } })
+      const connection = await engine.connect()
+      const serialized = serializeConnection(connection)
+
+      db = engine
+      conn = serialized
+      return { db: engine, conn: serialized }
+    } catch (error) {
+      if (engine) {
+        try { await engine.terminate() } catch (cleanupError) {
+          console.warn('DuckDB initialization cleanup failed:', cleanupError)
+        }
+      }
+      worker?.terminate()
+      throw error
+    } finally {
+      URL.revokeObjectURL(workerUrl)
+    }
+  })() as Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }>
+  try {
+    return await initialization
+  } finally {
+    initialization = null
+  }
+}
