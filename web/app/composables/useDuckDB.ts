@@ -4345,23 +4345,30 @@ async function searchCarriersInner(
       const step = await boardStepClause('c.dot', filters.step)
       if (step) keyConditions.push(step)
       const safetyWhere = safetyClauses(predicates, '').join(' AND ')
-      const fastKeySql = buildOptimizedProfileQuery(
-        detailsUrl,
-        safetyUrl,
-        dcols,
-        scols,
-        `WHERE ${keyConditions.join(' AND ')}`,
-        '',
-        limit,
-        0,
-        false,
-        sort,
-        safetyWhere
-      )
 
       try {
-        const fastResult = await conn.query(fastKeySql)
-        const fastRows = fastResult.toArray().map(mapCarrierRow)
+        // Two steps on purpose. An OR over dot and mc defeats row-group pruning, so
+        // selecting the whole profile in one pass downloads nearly the entire file.
+        // Find the matching DOTs from the key columns, then read only those rows.
+        const keyResult = await conn.query(
+          `SELECT c.dot FROM '${detailsUrl}' c WHERE ${keyConditions.join(' AND ')}`
+        )
+        const keyDots = keyResult.toArray().map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
+        const fastRows = keyDots.length === 0
+          ? []
+          : (await conn.query(buildOptimizedProfileQuery(
+              detailsUrl,
+              safetyUrl,
+              dcols,
+              scols,
+              `WHERE c.dot IN (${keyDots.join(',')})`,
+              '',
+              limit,
+              0,
+              false,
+              sort,
+              safetyWhere
+            ))).toArray().map(mapCarrierRow)
         if (fastRows.length > 0) {
           return fastRows
         }
@@ -4621,12 +4628,33 @@ async function searchCarriersInner(
   assertPredicateColumns(predicates, dcols, scols)
   const safetyWhere = safetyClauses(predicates, '').join(' AND ')
   const withTotal = !!totalOut
-  const sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, whereClause, orderByClause, limit, offset, withTotal, sort, safetyWhere)
+  // Ranked text search reads in two steps: rank and count on the searched columns,
+  // then fetch the wide profile for the page's DOTs only. Column sorts and safety
+  // filters need the join before LIMIT, so they keep the single query.
+  const twoStep = !!orderByClause && !sort && !safetyWhere.trim()
+  let sql = ''
 
   try {
-    const arrowResult = await conn.query(sql)
-    const rawRows = arrowResult.toArray()
-    if (withTotal && totalOut) {
+    let pageWhere = whereClause
+    let pageOffset = offset
+    let skipPage = false
+    if (twoStep) {
+      const safeLimit = Math.max(1, Math.min(1000, Number.isFinite(limit) ? Math.floor(limit) : 50))
+      const safeOffset = Math.max(0, Number.isFinite(offset) ? Math.floor(offset) : 0)
+      sql = `SELECT c.dot${withTotal ? ', count(*) OVER () AS match_total' : ''} FROM '${detailsUrl}' c ${whereClause} ${orderByClause} LIMIT ${safeLimit} OFFSET ${safeOffset}`
+      const keyRows = (await conn.query(sql)).toArray()
+      if (withTotal && totalOut) totalOut.value = Number((keyRows[0] as any)?.match_total ?? 0)
+      const pageDots = keyRows.map((r: any) => Number(r.dot)).filter((n: number) => Number.isSafeInteger(n) && n > 0)
+      skipPage = pageDots.length === 0
+      pageWhere = `WHERE c.dot IN (${pageDots.join(',')})`
+      pageOffset = 0
+    }
+    let rawRows: any[] = []
+    if (!skipPage) {
+      sql = buildOptimizedProfileQuery(detailsUrl, safetyUrl, dcols, scols, pageWhere, orderByClause, limit, pageOffset, withTotal && !twoStep, sort, safetyWhere)
+      rawRows = (await conn.query(sql)).toArray()
+    }
+    if (withTotal && totalOut && !twoStep) {
       // match_total rides on every row of the page; 0 rows means an empty match set.
       const first = rawRows[0] as any
       const rawTotal = first?.match_total ?? first?.toJSON?.().match_total
