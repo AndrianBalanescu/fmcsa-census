@@ -78,22 +78,26 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
 }
 
 let prewarmStarted = false
-/** Warm the WASM worker, Parquet extension and file footer while the browser is idle. */
+/**
+ * Boot the WASM worker and connect while the page is idle, so the first search
+ * does not pay for engine start-up. Deliberately no Parquet query here: a footer
+ * read takes ~24 s of serial range requests on the single connection, and a
+ * search submitted during it would wait for it to finish (duckdb-wasm 1.5.4
+ * cannot interrupt a running statement).
+ */
 export function prewarmDuckDB(): void {
   if (prewarmStarted || import.meta.server) return
   prewarmStarted = true
   const run = async () => {
     try {
-      const { conn } = await getDuckDB()
-      const url = siteUrl('data/carriers_details.parquet').replace(/'/g, "''")
-      await conn.queryBackground(`SELECT dot FROM '${url}' WHERE dot = -1`)
+      await getDuckDB()
     } catch (error) {
       console.warn('DuckDB idle prewarm skipped:', error)
     }
   }
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(() => { void run() }, { timeout: 4000 })
+    window.requestIdleCallback(() => { void run() }, { timeout: 1500 })
   } else {
-    setTimeout(() => { void run() }, 1500)
+    setTimeout(() => { void run() }, 500)
   }
 }
