@@ -1,5 +1,23 @@
 # Measured receipts
 
+## Edge cache and harvest heartbeat rechecked — 2026-12-28 19:34 UTC
+
+- Generation `20261228T075339Z-d6c935b7edf6`. A `GET Range: bytes=0-1023` on
+  `carriers_details.parquet` returned `206`, `content-range: bytes 0-1023/249559485`,
+  `cache-control: public, max-age=31536000, immutable`, `age: 41997`,
+  `cf-cache-status: HIT` on three consecutive requests. An earlier `HEAD` probe
+  on the same range returned `cf-cache-status: DYNAMIC`; only the real range GET
+  hit edge. No `Timing-Allow-Origin` header was present on the response.
+- `harvest-status.json` at 19:28:38Z: `outcome: failed`, `stage: pipeline`,
+  `exit_code: 1`, `line: 322`, `failure_reason: upstream_unavailable`; last
+  published generation and `last_success_at` (`13:50:29Z`) unchanged from
+  `20261228T075339Z-d6c935b7edf6`. A direct Socrata probe at 19:33Z returned
+  HTTP 200 for the view metadata and HTTP 503 for a one-row resource query, so the
+  outage is a real upstream response, not a local failure.
+- `web` checks at 19:32-19:33Z: `bun run typecheck` exit 0, `bun run check:filters`
+  exit 0 ("filter guards hold"), `bun run generate` exit 0 (15 routes); `python3
+  scripts/doc_lint.py` exit 0.
+
 ## Address exact-path ZIP and formatting differential — 2026-12-28
 
 - 20,000 shared-address keys against normally concatenated `street city st zip country`:

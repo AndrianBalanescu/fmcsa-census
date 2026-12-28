@@ -5,6 +5,8 @@
 
 # Changelog
 
+- **Temporary FMCSA download outage copy:** when the last harvest stopped because the federal data server answered HTTP 503, the footer and `/status` now say that Socrata is temporarily unavailable and that the server resumes from its last saved checkpoint when it is back. The page keeps serving the complete last published snapshot; nothing half-downloaded is published. The raw reason stays in the technical detail line and `data/harvest-status.json`. No search result, carrier record, or count changes.
+
 - **Loading widget now shows the real search phase and download progress:** while a search runs, the old fixed sweep animation and the one-line "Reading the census file…" text are replaced by the current stage (starting the engine, reading the named dataset file, or scanning locally), a live elapsed timer, and actual bytes received against the file total when the browser knows it — plus the download rate. Completed search statistics now also show the first search of the tab, the average split into setup, files, and query time, and the last search's breakdown. The Load budget sheet lists the live downloads for the tab. Failed or superseded searches stay out of the averages, and results, order, and counts are unchanged.
 
 - **Footer statistics take less width:** Heap, CPU and Net stack in one small block and the search meters sit below them as a compact three-column grid (Searches, First, Last, Avg, Setup · Files · Query, Total; the phase split spans two columns). The footer menu keeps its full width. Numbers and wording are unchanged.

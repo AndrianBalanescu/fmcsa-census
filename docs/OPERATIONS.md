@@ -116,7 +116,7 @@ blocks from origin, so nearby reads hit edge). `data/generation.json` remains
 The pre-rule `DYNAMIC` notes below are kept for historical context.
 
 Before the rule:
-Generation objects returnedthe data host answers `cf-cache-status: DYNAMIC` — measured on 2026-12-28 for both a
+Before the rule, the data host answered `cf-cache-status: DYNAMIC` — measured on 2026-12-28 for both a
 plain GET of a `.json` object and a `Range: bytes=0-100` GET of a `.parquet`
 object. Cause, per Cloudflare's default cache behavior: Cloudflare only caches by
 file extension, and neither `.parquet` nor `.json` is on the default cached
