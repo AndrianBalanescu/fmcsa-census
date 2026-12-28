@@ -15,7 +15,11 @@ The first build of the day died in the MC audit before upload. Five USDOTs each 
 ## Open after the 2026-12-28 production QA run
 
 - A single USDOT search downloads ~465 MB and takes ~24 s on a fresh session (`carriers_details.parquet` 249.6 MB, `inspections_history.parquet` 162.2 MB). Measured in iBrowse QA `job_6623e5fb-1bb`, recorded in `docs/MEASUREMENTS.md`. That is the `d0e00d2` full-buffer read path; the smaller range-read numbers are a different engine configuration. Not a regression in the data — an open cost item for the shared-key slimming and inspection_pulse rollout, which the published generation `20261228T075339Z` does not yet carry (its `meta.json` has no `inspection_pulse` sha).
-- Mobile accessibility scan on the results view scored 66 with 24 violations; the 24 px touch-target and safe-area fixes shipped 2026-12-28 but have not been re-measured on production.
+- Mobile accessibility scan on the results view scored 66 with 24 violations; the 24 px touch-target and safe-area fixes shipped 2026-12-28. Confirmed on the fresh build at 21:56 UTC (`job_14b39c3f-bd5`): 20 touch-target violations remain, 19 of them the weekly diesel `button.fuel-candle` marks (6.1×73) and one `a.obs-desk-src` — the row buttons, expand, SAFER/census links and 22×22 buttons are no longer flagged; viewport score 74. The stats-key viewport overflow was clamped in `d0ab2af`, and the contrast colours darkened (`#047857` 5.48:1, `#586e7c` 5.14:1) — computed, not re-measured. Next: the candles are now non-interactive marks (see CHANGELOG); re-measure.
+- `/embed/53467` first load sat on "querying federal records…" for 45 s; a direct reload rendered the snapshot (`job_f9b2ab0d-9a2`, F3). `carriers_details.parquet` GET 54.9 s in that session. Not root-caused.
+- Still under 24 px on the 390×844 results view per the 21:47 run: `button.fuel-candle` 6.1×73 (decorative weekly chart), four 22×22 unnamed buttons, `button.row-explain` 22×22. Not fixed.
+- `/testpulse?dot=53467` shows the "FMCSA data server is temporarily unavailable" banner from `harvest-status.json` while the page renders the full history; the banner mirrors the harvest tick, not the page data (`job_f9b2ab0d-9a2`, F6).
+- The toolbar `More` summary on a 390 px touch session was reported to navigate to `/` and drop `?q=` (earlier a11y run); not root-caused, and not re-tested.
 
 ## Watch next
 

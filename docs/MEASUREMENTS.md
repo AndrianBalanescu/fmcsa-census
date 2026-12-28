@@ -568,3 +568,29 @@ errors, 0 warnings, 0 network failures, 7 cancelled requests. Screens: one
   clean. **Not verified:** `button.who-icon` size, row 3-dot buttons,
   `.workspace-tools-panel` scrollWidth (DOM measurement steps returned
   "unavailable"), and the `More` tap itself (forbidden in this run).
+
+## Phone results view confirmed on the fresh build — iBrowse QA `job_14b39c3f-bd5`, 2026-12-28 21:56 UTC
+
+Single-page run on `https://ohmycarrier.com/?q=53467&x=2&f=0` at 390×844 touch.
+Executed succeeded · QA `issues_found` · 5 findings · coverage 4/4 (100 %) · 0
+console errors, 0 warnings, 0 network failures.
+
+- **The 24 px work landed.** With the current shell loaded (`pages.C6SvUYSO.css`,
+  the `d0ab2af` build), the viewport inspector reports **20** `touch_target_too_small_aa`
+  violations, down from 27: **19 of them are `button.fuel-candle` (6.1×73 px, weekly
+  diesel chart)** and one is `a.obs-desk-src` (167.9×14 px). `button.more`,
+  `button.omc-expand.on-pulse`, `a.row-link`, `button.row-explain` and the
+  22×22 buttons are **no longer reported** — the 22 px sizes in the 21:47 run were
+  the stale `pages.4LQx5aPp.css` shell. Viewport score 74 (was 66, then 71 on stale).
+- **Still open on that page:** the fuel candles (no tap action — changed this
+  session to non-focusable marks in a `role="img"` plot, with an `sr-only` list of
+  every weekly value), `a.obs-desk-src` (min-height 24 px added), five
+  `touch_targets_overlapping_spacing` on the candles and a footer link, three
+  `safe_area_inset_missing` (`#tdot-mobile-drawer`, `.tdot-road--top`,
+  `.search-stack`) — the drawer and search-stack rules already carry the insets in
+  the inspected CSS and the top road bar got `env(safe-area-inset-top)` this
+  session, so the inspector may be reading the shorthand; not resolved either way.
+  One contrast finding: `li.note` 4.28:1 on `#627b8a` (changed to `#57707e`,
+  5.22:1 on white — computed).
+- **Bytes unchanged:** 454.7 MB in 159 requests; `carriers_details.parquet` 249.6 MB
+  (11.5 s), `inspections_history.parquet` 162.2 MB (8.6 s).

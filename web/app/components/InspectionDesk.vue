@@ -245,7 +245,7 @@ function minutes(n: number): string {
 .obs-desk li i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .obs-desk li b { font-size: 11.5px; font-weight: 700; }
 .obs-desk li small { display: inline; font-size: 10.5px; }
-.obs-desk li.note { display: block; margin-top: 4px; color: #627b8a; font-size: 10.5px; white-space: normal; }
+.obs-desk li.note { display: block; margin-top: 4px; color: #57707e; font-size: 10.5px; white-space: normal; }
 .obs-desk .oos { background: #be5061; }
 .obs-desk .rest { background: #d5e4ea; }
 .obs-desk .scale { background: var(--omc-accent); }
@@ -258,7 +258,7 @@ function minutes(n: number): string {
 .obs-desk-lines li:last-child { border-bottom: 0; }
 .obs-desk-lines b { margin-left: auto; }
 .obs-desk-lines small { color: var(--omc-accent); font-weight: 650; }
-.obs-desk-src { align-self: flex-end; font-size: 10px; color: var(--omc-faint); text-decoration: none; font-variant-numeric: tabular-nums; }
+.obs-desk-src { align-self: flex-end; display: inline-flex; align-items: center; min-height: 24px; font-size: 10px; color: var(--omc-faint); text-decoration: none; font-variant-numeric: tabular-nums; }
 @container (max-width: 720px) {
   .obs-desk-grid, .obs-desk-pair { grid-template-columns: 1fr; }
   .obs-desk-pair > div + div { border-left: 0; border-top: 1px solid var(--omc-chart-grid); }

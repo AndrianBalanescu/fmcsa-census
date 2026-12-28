@@ -319,21 +319,23 @@ function clearTip() {
         >
           <span>{{ priorYear.year }} avg {{ money(priorYear.price) }}</span>
         </div>
-        <div class="fuel-candles" role="list" :aria-label="chartLabel">
-          <button
+        <!-- Each week is a readable mark, not a control: the candles carry no
+             click action, so they stay non-focusable and the chart's summary
+             text names the series and the prior-year line. -->
+        <ul class="sr-only" :aria-label="chartLabel">
+          <li v-for="c in candles" :key="`sr-${c.key}`">{{ tip(c) }}</li>
+        </ul>
+        <div class="fuel-candles" role="img" :aria-label="chartLabel">
+          <span
             v-for="c in candles"
             :key="c.key"
-            type="button"
             class="fuel-candle"
             :class="{ up: (c.delta ?? 0) > 0, down: (c.delta ?? 0) < 0, on: hovered?.key === c.key }"
-            role="listitem"
             :title="tip(c)"
-            :aria-label="tip(c)"
             @mouseenter="place(c, $event)"
-            @focus="place(c, $event)"
           >
             <i :style="{ height: yBottom(c.price) }" />
-          </button>
+          </span>
         </div>
       </div>
       <div class="fuel-x" aria-hidden="true">

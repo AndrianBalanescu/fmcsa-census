@@ -550,7 +550,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   flex-wrap: nowrap;
-  padding: 3px 12px 3px;
+  padding: calc(3px + env(safe-area-inset-top, 0px)) 12px 3px;
   gap: 6px 18px;
 }
 
