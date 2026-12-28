@@ -811,6 +811,14 @@ button.ec-state:hover {
 .ec-lvl-5 { background: #0d9488 !important; }
 .ec-lvl-6 { background: #d97706 !important; }
 
+/* Phone tap targets: the compact chip and the address link keep a 24 px hit height. */
+.ec-chip.ec-compact {
+  min-height: 24px !important;
+}
+.ec-addr-main-link {
+  min-height: 24px !important;
+}
+
 /* Source Office */
 .ec-office {
   background: var(--omc-slate-50) !important;
