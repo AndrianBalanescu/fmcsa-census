@@ -28,6 +28,23 @@ mobile 390x844:
 - The transient loading-widget capture on desktop was not completed before the
   run budget ended; mobile captured it.
 
+## Cache multi-sample probe and Socrata 429 vs 503 — 2026-12-28 21:24 UTC
+
+- Generation `20261228T075339Z-d6c935b7edf6`. Three consecutive `GET Range:
+  bytes=0-1023` on `carriers_details.parquet` all returned `206`, `cf-cache-status:
+  HIT`, `age: 48572`. An adjacent first-read range on `safety.parquet`
+  (`bytes=2097152-2098175`, `content-range: bytes 2097152-2098175/7747973`)
+  returned `206`, `HIT`, `age: 48560`. No `Timing-Allow-Origin` header on any.
+  A fresh generation path still returned `HIT` on its first requested range.
+- Socrata, same minute, `$limit=1` on four resources: `az4n-8mr2` (census)
+  returned HTTP 429 with body `{"message":"Too many requests","errorCode":"too-many-requests"}`;
+  `p2mt-9ige` returned HTTP 503 `{"message":"Service unavailable","errorCode":"service-unavailable"}`;
+  `fx4q-ay7w` returned 200; `aayw-vxb3` returned 500. A repeat probe of `p2mt-9ige`
+  minutes later returned 200 — the 503 is transient, not a permanent outage.
+  The classifier in `pipeline.py` checks `" 429"` before `"503"`: the live
+  heartbeat at 21:20:30Z recorded `failure_reason: rate_limit`, so the two codes
+  reach different branches and the status copy separates busy from unavailable.
+
 ## Edge cache and harvest heartbeat rechecked — 2026-12-28 19:34 UTC
 
 - Generation `20261228T075339Z-d6c935b7edf6`. A `GET Range: bytes=0-1023` on

@@ -169,3 +169,30 @@ Carry receipts into exports/embeds; discourage spam/harassment and unsupported g
 - US Copyright Office §105: https://www.copyright.gov/title17/92chap1.html#105 — copyright restriction scope; not a blanket privacy or endorsement authorization.
 
 Some regulator/FTC/EUR-Lex pages returned 403/404/429 or empty responses. Those failed fetches are not treated as retrieved evidence; accessible official alternatives are identified above. Legal applicability and current configuration remain explicitly conditional.
+
+## Resolution status — rechecked 2026-12-28
+
+Added after the 2026-12-26 findings were re-read against the committed tree. This column records what the code now shows; it is not a certification that the operational proof exists.
+
+| ID | Status on 2026-12-28 | Evidence in tree / open proof |
+|---|---|---|
+| T1 | partially fixed | `/privacy` and `/report` exist in footer (`RoadBar.vue:36-37`); operator identity and funding facts still not on a page |
+| T2 | open | `hi@ohmycarrier.com` named on `/report`; inbound delivery still unproven |
+| T3 | fixed | FAQ says the page address leaves the browser; `DATA-SEMANTICS.md` Browser storage row |
+| T4 | fixed | Settings reports removal failure; `DATA-SEMANTICS.md` Browser storage row |
+| T5 | fixed | `settings.vue` `rememberKey = ref(false)` |
+| T6 | fixed | embed shows read-error state, not "No federal census record"; `DATA-SEMANTICS.md` Detached embed states |
+| T7 | fixed | embed prints snapshot date from unwrapped metadata; `DATA-SEMANTICS.md` Detached embed states |
+| T8 | fixed | CSV/JSON carry generation, snapshot time, export time, source label; unknown stays blank; formula guard (`DATA-SEMANTICS.md` Export receipt and cell safety) |
+| T9 | fixed | `MAX_DELTA_MERGES = 7` forces full download; `DATA-SEMANTICS.md` Delta reconciliation |
+| T10 | open | no external alert/dead-man monitor; recovery release `data-latest` still incomplete (14 assets, 2026-11-30) |
+| T11 | fixed | embed labels `nat_avg_year` 2009-2010 vintage; `benchmarkVintage` in `embed/[dot].vue` |
+| T12 | fixed | `useFilePoints.ts` returns null when numerator and rate are absent below the floor |
+| F1 | open | derived score presentation still green/red trophy style |
+| F2 | open | QCMobile observation age still tooltip-only |
+| F3 | fixed | "federal privacy law" copy removed from `stats.vue` |
+| F4 | open | keyboard access on receipt spans and tooltips not rechecked |
+| F5 | open | `web/public/_headers` still has no CSP |
+| F6 | open | jsDelivr bundle fetch still external and undisclosed |
+| F7 | open | license page still lacks icon license notices |
+| F8 | open | `bun-version: latest`, `wrangler@4`, `actions/checkout@v4` still mutable |
