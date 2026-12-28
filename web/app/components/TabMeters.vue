@@ -105,21 +105,21 @@ onUnmounted(() => {
 
 <style scoped>
 .tab-meters {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  flex-wrap: nowrap;
-  gap: 2px;
-  max-width: 300px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  justify-content: end;
+  align-items: baseline;
+  gap: 1px 8px;
+  max-width: 320px;
   font-variant-numeric: tabular-nums;
 }
 
 .tab-meters > span {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 3px;
   color: #d5e3e8;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 750;
   letter-spacing: 0.06em;
   line-height: 1.2;
@@ -130,10 +130,10 @@ onUnmounted(() => {
 
 .tab-meters > span b {
   color: var(--omc-mark);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 750;
   letter-spacing: 0;
   text-transform: none;
 }
-.search-summary { width: 100%; flex-basis: auto; }
+.search-summary { grid-column: 1 / -1; width: 100%; }
 </style>

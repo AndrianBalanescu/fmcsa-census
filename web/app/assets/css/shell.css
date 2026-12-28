@@ -784,11 +784,11 @@ html, body {
   container: road / inline-size;
   max-width: 1300px;
   margin: 0 auto;
-  padding: 8px 14px 9px;
+  padding: 7px 12px 8px;
   overflow: visible;
   display: flex;
   align-items: center;
-  gap: 8px 16px;
+  gap: 6px 12px;
   flex-wrap: wrap;
 }
 
@@ -798,8 +798,9 @@ html, body {
   gap: 9px;
   color: var(--omc-surface);
   text-decoration: none;
-  min-height: 36px;
-  flex-shrink: 0;
+  min-height: 32px;
+  flex: 0 1 auto;
+  min-width: 0;
   position: relative;
   z-index: 2;
 }
@@ -871,7 +872,10 @@ footer .tdot-road-brand {
 .omc-made {
   display: block;
   margin-top: 2px;
-  max-width: 28em;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #8eacb6;
   font-size: 10px;
   font-weight: 650;
@@ -912,13 +916,13 @@ footer .tdot-road-brand {
 .tdot-road-nav a {
   display: inline-flex;
   align-items: center;
-  min-height: 29px;
-  padding: 0 8px;
+  min-height: 27px;
+  padding: 0 6px;
   color: #d5e3e8;
   text-decoration: none;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.045em;
   text-transform: uppercase;
 }
 
@@ -939,9 +943,9 @@ footer .tdot-road-brand {
 }
 
 .tdot-road-gap {
-  width: 5px;
-  height: 5px;
-  margin: 0 7px;
+  width: 4px;
+  height: 4px;
+  margin: 0 4px;
   background: var(--omc-mark);
   transform: rotate(45deg);
   flex-shrink: 0;
@@ -962,10 +966,10 @@ footer .tdot-road-brand {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  gap: 1px;
   margin-left: auto;
   color: #9ec4be;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
