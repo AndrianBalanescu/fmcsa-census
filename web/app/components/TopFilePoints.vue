@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import StatsBoardModal from '~/components/StatsBoardModal.vue'
 import { getMeanFilePointsBoard, type StreakBoardRow } from '~/composables/useDuckDB'
-import { siteUrl } from '~/composables/useSiteUrl'
+import { siteHref } from '~/composables/useSiteUrl'
 
 const props = defineProps<{
   fromPlace?: number | null
@@ -19,11 +19,11 @@ const failed = ref(false)
 const shown = computed(() => (rows.value || []).slice(0, LIMIT))
 const searchHref = computed(() => {
   if (!shown.value.length) return ''
-  return siteUrl(`/?dots=${encodeURIComponent(shown.value.map(row => row.dot).join(','))}`)
+  return siteHref(`?dots=${encodeURIComponent(shown.value.map(row => row.dot).join(','))}`)
 })
 
 function href(dot: number): string {
-  return siteUrl(`/?dot=${dot}`)
+  return siteHref(`?dot=${dot}`)
 }
 
 function pointsText(value: number): string {

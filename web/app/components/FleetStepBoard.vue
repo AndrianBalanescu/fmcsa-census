@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
 import StatsBoardModal from '~/components/StatsBoardModal.vue'
 import { getFleetStepLeaders, type FleetStepLeader } from '~/composables/useDuckDB'
-import { siteUrl } from '~/composables/useSiteUrl'
+import { siteHref } from '~/composables/useSiteUrl'
 
 const trucks = ref<FleetStepLeader[]>([])
 const cdl = ref<FleetStepLeader[]>([])
@@ -39,12 +39,12 @@ function observed(value: string | null): string {
 }
 
 function href(dot: number): string {
-  return siteUrl(`/?dot=${dot}`)
+  return siteHref(`?dot=${dot}`)
 }
 
 function searchHref(rows: FleetStepLeader[]): string {
   const dots = rows.map(row => row.dot).join(',')
-  return siteUrl(`/?dots=${encodeURIComponent(dots)}`)
+  return siteHref(`?dots=${encodeURIComponent(dots)}`)
 }
 
 function rowTitle(row: FleetStepLeader): string {

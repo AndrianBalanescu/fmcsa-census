@@ -29,7 +29,7 @@ const description = computed(() =>
   flex: none;
   padding: 1px 0;
   background: none;
-  color: #c98400;
+  color: #8a5a10;
   font-size: 10px;
   font-weight: 750;
   letter-spacing: 0.01em;

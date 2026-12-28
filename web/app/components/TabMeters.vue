@@ -15,7 +15,7 @@ const netLabel = computed(() => !ready.value ? '…' : formatBytes(netBytes.valu
 
 const heapTitle = 'JavaScript heap of this page, from Chromium performance.memory. It is not the operating-system RAM of the tab. The DuckDB worker and its WASM memory sit outside this number. Other browsers do not publish a heap reading.'
 const threadTitle = 'Share of the last 1.5 seconds spent in main-thread tasks of 50 ms or longer (Long Tasks API). It is not an operating-system CPU reading. DuckDB work on its worker is outside this figure.'
-const netTitle = computed(() => `Bytes transferred for this page since it loaded (${netResponses.value.toLocaleString()} responses in Resource Timing). Cached and OPFS reads count as zero. A cross-origin file without Timing-Allow-Origin also counts as zero.`)
+const netTitle = computed(() => `Bytes transferred for this page since it loaded (${(ready.value ? netResponses.value : 0).toLocaleString()} responses in Resource Timing). Cached and OPFS reads count as zero. A cross-origin file without Timing-Allow-Origin also counts as zero.`)
 
 let timer = 0
 let busyMs = 0

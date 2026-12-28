@@ -13,7 +13,7 @@ import {
   Scale
 } from 'lucide-vue-next'
 import MapsMark from '~/components/MapsMark.vue'
-import { siteUrl } from '~/composables/useSiteUrl'
+import { siteHref } from '~/composables/useSiteUrl'
 import { navigateTo } from '#imports'
 import { googleMapsSearchUrl } from '~/utils/googleLinks'
 import { highlightMatch } from '~/composables/useCarrierPresentation'
@@ -93,18 +93,18 @@ const gmapsUrl = computed(() => {
 const resolvedHref = computed(() => {
   if (!props.interactive || !props.navigate) return null
   if (props.href) return props.href
-  if (props.kind === 'dot') return siteUrl(`?dot=${props.value}`)
+  if (props.kind === 'dot') return siteHref(`?dot=${props.value}`)
   if (props.kind === 'mc') {
-    return props.dot ? siteUrl(`?dot=${props.dot}`) : siteUrl(`?mc=${props.value}`)
+    return props.dot ? siteHref(`?dot=${props.dot}`) : siteHref(`?mc=${props.value}`)
   }
-  if (props.kind === 'company' && props.dot) return siteUrl(`?dot=${props.dot}`)
+  if (props.kind === 'company' && props.dot) return siteHref(`?dot=${props.dot}`)
   if (props.kind === 'phone') {
     const digits = String(props.value).replace(/\D/g, '')
     const cleanDigits = (digits.length === 11 && digits.startsWith('1')) ? digits.slice(1) : digits
-    return siteUrl(`?group=phone&key=${encodeURIComponent(cleanDigits)}`)
+    return siteHref(`?group=phone&key=${encodeURIComponent(cleanDigits)}`)
   }
-  if (props.kind === 'email') return siteUrl(`?group=email&key=${encodeURIComponent(String(props.value).trim().toLowerCase())}`)
-  if (props.kind === 'address') return siteUrl(`?group=address&key=${encodeURIComponent(String(props.value).trim().toUpperCase())}`)
+  if (props.kind === 'email') return siteHref(`?group=email&key=${encodeURIComponent(String(props.value).trim().toLowerCase())}`)
+  if (props.kind === 'address') return siteHref(`?group=address&key=${encodeURIComponent(String(props.value).trim().toUpperCase())}`)
   return null
 })
 
@@ -597,10 +597,10 @@ const contactTitle = computed(() => {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 16px !important;
-  height: 16px !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  min-height: 24px !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: 4px !important;

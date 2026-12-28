@@ -43,3 +43,11 @@ export function siteUrl(path = ''): string {
   }
   return new URL(clean, resolveBase()).href
 }
+
+/** Deterministic relative href for internal <a> links: identical during SSR and hydration. */
+export function siteHref(path = ''): string {
+  const clean = path.replace(/^\/+/, '')
+  const base = useRuntimeConfig().app.baseURL || '/'
+  const prefix = base.endsWith('/') ? base : `${base}/`
+  return `${prefix}${clean}`
+}

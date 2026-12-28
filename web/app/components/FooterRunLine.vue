@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { formatBytes, useTabMeters } from '~/composables/useTabMeters'
 import { useLoadBudget } from '~/composables/useLoadBudget'
 
 const { netBytes, netResponses } = useTabMeters()
 const { openSheet } = useLoadBudget()
+const mounted = ref(false)
+onMounted(() => { mounted.value = true })
 
-const netLabel = computed(() => formatBytes(netBytes.value))
-const netTitle = computed(() => `Network bytes transferred for this page since it loaded (${netResponses.value.toLocaleString()} responses). Cached and OPFS reads count as zero. Click for the load budget: which file started, and the widget → file gate.`)
+const netLabel = computed(() => formatBytes(mounted.value ? netBytes.value : 0))
+const netTitle = computed(() => `Network bytes transferred for this page since it loaded (${(mounted.value ? netResponses.value : 0).toLocaleString()} responses). Cached and OPFS reads count as zero. Click for the load budget: which file started, and the widget → file gate.`)
 </script>
 
 <template>
