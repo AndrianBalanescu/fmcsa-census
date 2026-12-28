@@ -243,3 +243,27 @@ during the run; one sample per scenario.
 - Fresh navigation `?dot=53467` (record open, cold profile): header
   `1 carrier · 1.56s` (wall 9.25 s from navigation), 62.7 MB Parquet `206` spans
   across 12 files (record panel auto-expansion dominates the transferred bytes).
+
+
+## Correction — idle prewarm Parquet query regressed real-world early searches (2026-12-28)
+
+`8417e03` prewarmed with `SELECT dot FROM carriers_details.parquet WHERE dot = -1`.
+That predicate is not true anywhere, so it still opens the Parquet footer and
+scans column chunks: measured ~24 s (144 serial range GETs, 6.94 MB) on the single
+serialized connection. A user pressing Enter during that window queued behind it:
+reproduced on live Chrome with `53467` submitted 2 s after page load, header
+`1 carrier · 26.79s` (worse than the 18.67 s pre-prewarm baseline). The CDP numbers
+in the table above (10.58s / 11.14s) were measured *after* prewarm had already
+finished, so they did not reflect a visitor searching immediately.
+
+`0e21f49` removed the Parquet query from `prewarmDuckDB()`: prewarm now only boots
+the worker/WASM/`engine.open()` connection, which never touches the query queue.
+Re-verified on live production (`https://ohmycarrier.com/`) with the same 2 s delay:
+header `1 carrier · 18.87s` (510 Parquet GETs, 63.2 MB, 0 full-file 200s).
+
+Text searches like `radio` or `WERNER` in All fields are not in an infinite loop;
+they issue ~1,200+ sequential HTTP Range reads (16 KB → 64 KB → 256 KB → 1 MB
+column-chunk pairs per row group across 9 text columns and repeated passes for
+WHERE + rank CASE + window count + 73-column profile fetch). Each round trip to
+`data.ohmycarrier.com` (`cf-cache-status: DYNAMIC`) takes 80–400 ms, and duckdb-wasm
+1.5.4 issues them one synchronous XHR at a time, producing 80–100 s totals.
