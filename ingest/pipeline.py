@@ -385,7 +385,7 @@ def _write_soda_state(path, state):
     os.replace(temporary, path)
 
 
-def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, where=None):
+def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, where=None, expected_version=None):
     """Download a Socrata dataset through the paginated SODA API.
 
     The old export endpoint is deprecated with a 22 Dec 2026 sunset and answers
@@ -402,8 +402,17 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
     os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
     temporary = target_path + ".part"
     state_path = temporary + ".soda.json"
+    version = _soda_source_version(dataset_id) if expected_version is None else expected_version
+    if version is None:
+        # A blind download during a 429 on metadata is never allowed: without a
+        # version we cannot tell two vintages apart on resume or at completion.
+        raise RuntimeError(f"SODA source version for {name} is unreadable; refusing to download without a pinned version")
+    if expected_version is not None:
+        live_version = _soda_source_version(dataset_id)
+        if live_version is not None and live_version != expected_version:
+            print(f"    [soda] {name}: public version moved {expected_version} -> {live_version} before download; using the live version")
+            version = live_version
     total = _soda_total_rows(dataset_id, where)
-    version = _soda_source_version(dataset_id)
     where_key = where or ""
     select = _soda_select(name)
 
@@ -417,8 +426,9 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
         and state.get("dataset_id") == dataset_id
         and state.get("total") == total
         # A resume across a source edit would append pages of a different vintage
-        # to the ones already on disk, under one stamped version. Unknown metadata
-        # (None) never matches a recorded version, so it restarts instead.
+        # to the ones already on disk, under one stamped version. Version is never
+        # None here, so an unread checkpoint without a version never matches.
+        and state.get("source_version") is not None
         and state.get("source_version") == version
         # Page boundaries carry no meaning: rows are fetched in a stable :id
         # order for one source version, so a part written with a larger page
@@ -467,6 +477,16 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             })
 
         while records < total:
+            # Fail fast the moment Socrata swaps the dataset mid-download. Otherwise
+            # we only notice at the end (or never, if total stayed the same), and a
+            # mutated edit that keeps the same row count shifts :id offsets so
+            # whole pages would repeat or skip rows before the version check runs.
+            if records % (page_size * 8) == 0 and records > 0:
+                mid_version = _soda_source_version(dataset_id)
+                if mid_version is not None and mid_version != version:
+                    raise RuntimeError(
+                        f"SODA source {name} changed mid-download ({version} -> {mid_version}) at {records:,}/{total:,} rows; restarting cleanly on next run"
+                    )
             expected = min(page_size, total - records)
             names, payload = _fetch_soda_page(name, dataset_id, records, page_size, expected, where, select)
             if header_names is None:
@@ -817,8 +837,13 @@ def refresh_sources(force=False):
         if spec and os.path.exists(target) and _refresh_change_date(name, dataset_id, target, spec, current[name]):
             continue
         print(f"  [source] Downloading {name} ({current[name]}) ...")
-        _download_soda(name, dataset_id, target)
-        _write_source_stamp(target, name, current[name])
+        _download_soda(name, dataset_id, target, expected_version=current[name])
+        # Stamp the version the file was actually verified against (which can be
+        # newer than `current[name]` if Socrata updated during our fetch).
+        actual_version = _soda_source_version(dataset_id)
+        if actual_version is None:
+            raise RuntimeError(f"SODA version for {name} unreadable after download; refusing to stamp an unverified version")
+        _write_source_stamp(target, name, actual_version)
 
     return True, current
 
