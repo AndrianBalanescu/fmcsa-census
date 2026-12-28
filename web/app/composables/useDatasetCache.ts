@@ -158,8 +158,70 @@ async function probeParquet(url: string): Promise<ParquetProbe> {
     : 'absent'
 }
 
+
+const PREFETCHABLE_FILES = new Set<string>(['carriers_details.parquet', 'safety.parquet'])
+const prefetchedNames = new WeakMap<DuckDB.AsyncDuckDB, Set<string>>()
+const prefetchTasks = new Map<string, Promise<string>>()
+
+function prefetchedSet(db: DuckDB.AsyncDuckDB): Set<string> {
+  let set = prefetchedNames.get(db)
+  if (!set) { set = new Set<string>(); prefetchedNames.set(db, set) }
+  return set
+}
+
+/**
+ * Start downloading a Parquet over async fetch and register it directly inside
+ * DuckDB-WASM under its exact remote URL, so later SQL on that URL reads local
+ * memory and never issues a second HTTP request. Concurrent callers share the
+ * single in-flight download. Used to warm the main search file as soon as the
+ * user starts typing — before they press Enter — without occupying the
+ * serialized SQL queue (unlike a warmup SQL query, this cannot block search).
+ */
+export function prefetchMainParquet(filename: 'carriers_details.parquet' | 'safety.parquet'): Promise<string> {
+  const remote = siteUrl(`data/${filename}`)
+  const existing = prefetchTasks.get(remote)
+  if (existing) return existing
+  const task = (async () => {
+    const { db } = await import('./duckdb/connection').then(m => m.getDuckDB())
+    if (prefetchedSet(db).has(remote)) return remote
+    const res = await fetch(remote)
+    if (!res.ok) throw new Error(`Prefetch ${filename} failed: ${res.status}`)
+    const buf = new Uint8Array(await res.arrayBuffer())
+    await db.registerFileBuffer(remote, buf)
+    prefetchedSet(db).add(remote)
+    // Route this XHR/fetch size into the tab's NET meter as well.
+    try { (await import('./useTabMeters')).addNetBytes(buf.byteLength) } catch { /* optional */ }
+    return remote
+  })().catch((err) => {
+    console.warn(`Prefetch of ${filename} skipped:`, err)
+    prefetchTasks.delete(remote)
+    return ''
+  })
+  prefetchTasks.set(remote, task)
+  return task
+}
+
+/**
+ * Signal that the user is actively searching (typing or pressing Enter in the
+ * search box). Kicks off the main file download once per tab and never throws.
+ */
+export function signalSearchIntent(): void {
+  if (import.meta.server) return
+  void prefetchMainParquet('carriers_details.parquet')
+}
+
 export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
   const remote = siteUrl(`data/${filename}`)
+  if (PREFETCHABLE_FILES.has(filename)) {
+    // If a prefetch is already in flight, wait on that same download instead
+    // of letting DuckDB start a second full GET of the file.
+    const inflight = prefetchTasks.get(remote)
+    if (inflight) {
+      const ready = await inflight
+      if (ready) return ready
+    }
+    if (prefetchedSet(db).has(remote)) return remote
+  }
   const files = registrations(db)
   try {
     const { markDatasetResolve } = await import('./useLoadBudget')

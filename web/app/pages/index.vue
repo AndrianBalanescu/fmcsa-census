@@ -10,6 +10,7 @@ import {
 import { formatInsurance, highlightMatch as highlightCarrierText } from '~/composables/useCarrierPresentation'
 import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
 import { prewarmDuckDB } from '~/composables/duckdb/connection'
+import { signalSearchIntent } from '~/composables/useDatasetCache'
 import { refreshCategoryHits } from '~/composables/useCategoryGaps'
 import { HISTORY_QUICK_LISTS, publishedList, publishedListFromHash, publishedListPage } from '~/composables/usePublishedLists'
 import { DESK_MIX, DESK_MIX_NOTE, isDeskMix } from '~/data/desk-mix'
@@ -2471,6 +2472,8 @@ async function loadMoreCarriers() {
                 :placeholder="searchField === 'officer' ? 'Officer name' : (searchField === 'phone' ? 'Phone' : (searchField === 'email' ? 'Email on filing' : (searchField === 'dot' ? 'USDOT number' : (searchField === 'mc' ? 'MC number' : (searchField === 'vehicle' ? 'VIN or plate' : 'USDOT, MC, name, phone…')))))"
                 class="search-query"
                 autofocus
+                @input="signalSearchIntent()"
+                @pointerdown="signalSearchIntent()"
                 @keydown.enter.prevent="handleSearch()"
               />
               <span v-if="searchMeter" class="search-meter" role="status" :title="searchStatusTitle">{{ searchMeter }}</span>
