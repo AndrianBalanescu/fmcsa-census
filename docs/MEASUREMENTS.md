@@ -1,5 +1,32 @@
 # Measured receipts
 
+## Search range-read regression and full-buffer restore — 2026-12-28
+
+- Production build with `filesystem.forceFullHTTPReads: false` (no block cache
+  between queries): 3 searches reported 712,291 KB transferred over 2,375
+  requests in Chrome's Network tab, while the in-page NET meter showed 579 KB
+  and the search meter showed Last 51.56s, Avg 64.20s (searches were typed on
+  separate runs; the meter's 62–70s average also included waiting behind an
+  uninterruptible prior query).
+- Cause 1 (bytes & time): without full-buffer caching, every query re-read
+  Parquet columns over serial synchronous XHR range requests, including the
+  list's per-row pulse (`inspections_history`) batches. Cause 2 (meter): the
+  page's Resource Timing does not observe the WASM worker's sync XHRs (and the
+  data host sends no `Timing-Allow-Origin`).
+- Hotfix (`d0e00d2`): removed `engine.open({ filesystem })` so DuckDB-WASM uses
+  its default full-buffer file read; added a worker prelude that broadcasts
+  completed XHR byte counts on a separate `BroadcastChannel` into `netBytes`;
+  moved list pulse / run-length / place-rank reads to the background queue lane
+  and removed the 4s background starvation jump ahead of foreground queries.
+- Post-fix live check on `https://ohmycarrier.com/` (headless Chrome, cold
+  profile, generation `20261228T013056Z-c3b98d561b88`, three sequential
+  all-field searches):
+  - `WERNER`: 18.6 s (meter 18.41 s), cumulative NET 249 MB (one whole
+    `carriers_details.parquet` download).
+  - `RADIO`: 14.2 s (meter 14.02 s), cumulative NET 421 MB (background
+    `inspections_history` read once; search meter 14.02 s).
+  - `SCHNEIDER`: 6.6 s (meter 6.20 s), cumulative NET 422 MB (~1 MB added).
+
 A number here is a receipt for one generation, not a rule. The rule lives in the
 linked `DATA-SEMANTICS.md` row; this file keeps the measurement that justified it.
 Add a section when a rule is written or checked against real artifacts, and leave
