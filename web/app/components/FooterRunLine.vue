@@ -58,6 +58,7 @@ const netTitle = computed(() => `Network bytes transferred for this page since i
 .run-line button.net {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   gap: 0.28em;
   margin: 0;
   padding: 0;

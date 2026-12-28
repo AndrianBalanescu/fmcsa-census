@@ -594,3 +594,35 @@ console errors, 0 warnings, 0 network failures.
   5.22:1 on white — computed).
 - **Bytes unchanged:** 454.7 MB in 159 requests; `carriers_details.parquet` 249.6 MB
   (11.5 s), `inspections_history.parquet` 162.2 MB (8.6 s).
+
+## Fresh shell verified by chunk name — iBrowse QA `job_03e0a6f5-155`, 2026-12-28 22:03 UTC
+
+`https://ohmycarrier.com/?q=53467&v=3&f=0`, 390×844 touch, service worker + Cache
+Storage cleared before the first navigation. Executed succeeded · QA
+`issues_found` · 4 findings · coverage 9/10 (90 %) · 0 console errors, 0 warnings,
+0 network failures.
+
+- **Chunks loaded:** `entry.PE9Felc8.css`, `pages.C6SvUYSO.css`,
+  `CarrierIdentity.OQND8B-T.css`, `BxTqFagA.js` — the `8a5d5c8` build. No
+  stale-shell ambiguity this time.
+- **Touch targets:** 2 violations, `a` 41.3×18.2 and `button.net` 65.2×18.2 (the
+  footer "Status" link and the network meter). The 19 `button.fuel-candle` marks
+  are gone: the non-interactive `<span>` marks with the `sr-only` value list
+  replaced them. No overlap findings.
+- **Overflow still present:** `div.stats-key-host.stats-key` right edge 627 px and
+  `button.desk-dex.desk-label-switch` 398 px at 390 px — the `d0ab2af` clamp
+  (`statsKeyInset`) did not hold because the host is still laid out inside a
+  non-wrapping `.view-row`; the row now wraps at ≤720 px and the inset is 0 on a
+  phone (this commit).
+- **Safe-area flags:** `#tdot-mobile-drawer` (bottom), `div.tdot-road--top` (top),
+  `div.search-stack` (left). The drawer already sets `padding-bottom:
+  env(safe-area-inset-bottom, 0px)`; top bar got `env(safe-area-inset-top)` and
+  the search stack left/right insets in this commit; the drawer flag is
+  unexplained (the detector may not accept the shorthand).
+- **Bytes:** 454.7 MB in 160 requests; `carriers_details.parquet` 249.6 MB (22.4 s),
+  `inspections_history.parquet` 162.2 MB (10.4 s), `roadside_units.parquet` 8.3 s.
+  In this log `carriers_details.parquet` is fetched **once** (`GET` at t=4111 ms,
+  22.4 s) plus HEADs for freshness; the next `GET`s are `safety.parquet` 676 ms and
+  the history file once. The 454.7 MB is the size of the files themselves, not a
+  duplicate download — the earlier double-fetch hypothesis is not supported by this
+  session.

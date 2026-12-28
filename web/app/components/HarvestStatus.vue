@@ -415,7 +415,7 @@ const compactReady = computed(() =>
   font-size: 13.5px;
   line-height: 1.35;
 }
-.harvest-compact a { color: var(--omc-ink); font-weight: 700; text-decoration: none; }
+.harvest-compact a { display: inline-flex; align-items: center; min-height: 24px; color: var(--omc-ink); font-weight: 700; text-decoration: none; }
 .harvest-compact a:hover { text-decoration: underline; }
 .harvest-compact .hb { cursor: help; }
 .harvest-compact .tone-ok { color: var(--omc-muted); }

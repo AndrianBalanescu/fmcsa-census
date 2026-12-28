@@ -459,6 +459,14 @@ function placeStatsKey() {
   // past the viewport (627 px on a 390 px phone). Keep the row layout flush
   // with the viewport instead, and never let the inset exceed the viewport.
   const viewport = document.documentElement.clientWidth || window.innerWidth || 0
+  // On a phone the tools, tabs and marks buttons together are wider than the
+  // row: any inset lands the host off-screen (627 px right edge measured at
+  // 390 px). Drop the alignment and let the row wrap instead.
+  if (viewport > 0 && viewport <= 720) {
+    statsKeyRow.value = true
+    statsKeyInset.value = 0
+    return
+  }
   const hostWidth = host.getBoundingClientRect().width
   const maxInset = viewport > 0 ? Math.max(0, Math.floor(viewport - hostWidth - rowLeft)) : Infinity
   const origin = row ? rowLeft : naturalLeft
