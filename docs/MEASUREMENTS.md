@@ -688,3 +688,32 @@ QA `issues_found`, coverage 8/12 (67 %), 27 console errors, 22 network failures.
   `carriers_details.parquet` 249.6 MB in 38.3 s.
 - Nothing about the compact pulse (DOM, focus, Enter toggle, 390 px overflow)
   was verified: the results row never rendered.
+
+## Settled-build compact-pulse mobile check — iBrowse `job_d2e3f97b-4f0`, 2026-12-28 22:29 UTC
+
+`https://ohmycarrier.com/?q=53467&f=0`, mobile 390×844, one fresh results
+session. Executed succeeded · QA `issues_found` · 15/15 steps · 0 console errors,
+0 warnings, 0 failed requests (5 cancelled) · viewport score 76.
+
+- **Keyboard/pointer behavior verified:** DOT 53467 row and `.row-pulse` became
+  visible. Pressing Enter while `.pulse-slot` was focused expanded the row;
+  URL remained `https://ohmycarrier.com/?q=53467&f=0`. Clicking `.pulse-stage`
+  collapsed the row; URL stayed unchanged.
+- **Not verified by this run:** the role/label, `.candle` count and attributes,
+  hidden list, focusable descendant dimensions, CSS bundle names, overflow
+  edges, and the `aria-expanded` value before Enter. The extraction returned
+  empty fields while the pulse still showed "Loading inspection history…".
+  Do not claim these checks passed.
+- **Measured transfer:** 715.5 MB / 208 requests in the session. Largest files:
+  `carriers_details.parquet` 249.6 MB (37.955 s), `inspections_history.parquet`
+  162.2 MB (13.437 s), `inspection_violations.parquet` 134.9 MB (13.532 s),
+  `violations.parquet` 54.5 MB (5.710 s), `vin_plate_index.parquet` 33.3 MB;
+  `roadside_units.parquet` GET 33.001 s. Unlike the 22:24 run, all application
+  assets loaded; the 22:25 network log identifies `entry.iMQoJQlI.css`,
+  `pages.CFsQtsQt.css`, `InspectionPulse.wvpcIYNo.css` (these names are from the
+  QA network log, not the failed DOM extraction).
+- **Mobile findings remain:** 15 close/overlapping touch-target pairs, 3
+  safe-area flags (`#tdot-mobile-drawer`, `.tdot-road--top`, `.search-stack`),
+  and 9 occluded-control warnings; no `touch_target_too_small_aa` violations
+  or contrast warnings. The automated inspector marked no accessibility
+  violations, but those separate geometry findings are still open.
