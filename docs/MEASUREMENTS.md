@@ -1,5 +1,24 @@
 # Measured receipts
 
+## Local generated build browser check — iBrowse `job_14a433b2-9d5`, 2026-12-28
+
+Served `web/.output/public` locally on port 3100 (its bundled `data/` is the
+2026-11-24 local fixture, not the published generation). Desktop 1440x900 and
+mobile 390x844:
+
+- USDOT `53467` search: `1 carrier · 5.82s` on desktop, WERNER ENTERPRISES INC;
+  mobile footer meters showed `Searches 1 · First 4.32s · Last 4.32s · Avg 4.32s`
+  and a loading-widget phase/elapsed state was captured.
+- `/testpulse`: rendered the lab pulse with 133 history rows, 5 OOS, candle chart,
+  2010 vs 2026 table, EIA diesel block and footer; mobile accessibility scan 65
+  (39 items, mostly small touch targets and muted contrast in the lab chart).
+- Console errors: 0 from the run story; the reported failures were HTTP 404 for
+  files absent from the older local fixture (`snapshot_stats.json`,
+  `generation.json`, `harvest-status.json`, `carrier_signals.parquet`,
+  `category_pool.json`, `roadside_units.parquet`). Not app errors.
+- The transient loading-widget capture on desktop was not completed before the
+  run budget ended; mobile captured it.
+
 ## Edge cache and harvest heartbeat rechecked — 2026-12-28 19:34 UTC
 
 - Generation `20261228T075339Z-d6c935b7edf6`. A `GET Range: bytes=0-1023` on
