@@ -139,6 +139,11 @@ session or an account token with Zone:Rulesets edit):
 After applying either rule, confirm the effect with a `curl -I` on a generation
 object: `cf-cache-status` should change from `DYNAMIC` to `HIT`/`MISS`, and a
 second request must be `HIT`. Until then, treat the edge-cache diagnosis as open.
+Known caveat: there are community reports (2025-2026) of Cache Rules having no
+effect on R2 custom domains, with every response staying `DYNAMIC`. Treat the
+`curl` probe as the deciding measurement, not the rule's presence — if a matching
+rule still yields `DYNAMIC`, the fallback is a Worker with the Cache API in front
+of the bucket.
 
 The artifact host must allow the actual app origins through CORS, permit GET and
 range access/preflight, and expose headers needed by browser range consumers
