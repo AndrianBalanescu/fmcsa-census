@@ -1,5 +1,7 @@
 // The one shared DuckDB-WASM engine and connection, and the query entry point.
 import type * as DuckDB from '@duckdb/duckdb-wasm'
+import workerPrelude from './worker_prelude.js?raw'
+import { addNetBytes } from '../useTabMeters'
 import {
   serializeConnection,
   type DuckQueryOptions,
@@ -30,21 +32,30 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
     const duckdb = await import('@duckdb/duckdb-wasm')
     const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles())
     const workerUrl = URL.createObjectURL(
-      new Blob([`importScripts("${bundle.mainWorker!}");`], { type: 'text/javascript' })
+      new Blob([workerPrelude, `\nimportScripts("${bundle.mainWorker!}");`], { type: 'text/javascript' })
     )
     let worker: Worker | null = null
     let engine: DuckDB.AsyncDuckDB | null = null
     try {
       worker = new Worker(workerUrl)
+      // The worker's synchronous XHR reads bypass the page's Resource Timing
+      // buffer (and data.ohmycarrier.com has no Timing-Allow-Origin), so the
+      // meter saw 579 KB while the Network tab showed 712 MB. The prelude
+      // broadcasts completed response sizes on an isolated channel.
+      try {
+        const channel = new BroadcastChannel('omc-db-net-bytes')
+        channel.onmessage = (event: MessageEvent) => {
+          const bytes = Number(event.data)
+          if (Number.isFinite(bytes) && bytes > 0) addNetBytes(bytes)
+        }
+      } catch { /* BroadcastChannel unavailable: meter stays on Resource Timing */ }
       engine = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
       await engine.instantiate(bundle.mainModule, bundle.pthreadWorker)
-      // Browsers get 200 for a ranged HEAD from the data host. With the default
-      // HEAD-trusting probe DuckDB then downloads each Parquet whole; probing with
-      // a one-byte GET keeps it on range reads. forceFullHTTPReads must be stated
-      // explicitly: duckdb-wasm emits it as true whenever the option is unset.
-      await engine.open({
-        filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true, forceFullHTTPReads: false }
-      })
+      // Keep DuckDB-WASM's default filesystem config: it reads each Parquet
+      // into the worker's RAM once (forceFullHTTPReads is true when unset).
+      // Overriding it with forceFullHTTPReads: false made every query re-read
+      // columns over serial sync XHR with no block cache between queries —
+      // 712 MB across 2,375 requests for three searches, and a 62–70 s average.
       const connection = await engine.connect()
       const serialized = serializeConnection(connection)
       // Cache Parquet footers and HTTP file handles across queries on this

@@ -54,20 +54,17 @@ export function serializeConnection(connection: DuckDB.AsyncDuckDBConnection): S
   const foreground: Task[] = []
   const background: Task[] = []
   let drainRunning = false
-  const BACKGROUND_STARVATION_MS = 4000
 
   const drain = async () => {
     if (drainRunning) return
     drainRunning = true
     try {
       while (foreground.length || background.length) {
-        let task: Task | undefined
-        const oldestBgWaitMs = background.length ? performance.now() - background[0]!.enqueuedAt : 0
-        if (foreground.length && (!background.length || oldestBgWaitMs < BACKGROUND_STARVATION_MS)) {
-          task = foreground.shift()
-        } else if (background.length) {
-          task = background.shift()
-        }
+        // Foreground always drains first. A background pulse/summary batch must
+        // never start ahead of a user search just because it waited (the old
+        // 4 s starvation rule let a history scan slip in front of the search
+        // that enqueued right after it). Idle time still drains the background.
+        const task: Task | undefined = foreground.shift() || background.shift()
         if (!task) continue
         queriesQueued = foreground.length + background.length
 

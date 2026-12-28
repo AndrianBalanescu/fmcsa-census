@@ -28,7 +28,7 @@ async function readPulses(dots: number[]): Promise<Map<number, InspectionPulseDa
   return withDatasetCacheFallback(async () => {
     const { db, conn } = await getDuckDB()
     const source = await resolveDataSource(db, 'inspections_history.parquet')
-    const result = await conn.query(`
+    const result = await conn.queryBackground(`
       SELECT dot::INTEGER AS dot, date::INTEGER AS date, count(*)::INTEGER AS inspections,
         sum(CASE WHEN coalesce(oos,0)>0 OR coalesce(v_oos,0)>0 OR coalesce(d_oos,0)>0 THEN 1 ELSE 0 END)::INTEGER AS oos_events
       FROM '${source.replace(/'/g, "''")}'

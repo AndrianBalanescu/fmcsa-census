@@ -19,8 +19,14 @@ function take(entry: PerformanceResourceTiming | PerformanceNavigationTiming) {
   const key = `${entry.entryType}|${entry.name}|${entry.startTime}`
   if (seen.has(key)) return
   seen.add(key)
+  addNetBytes(entry.transferSize > 0 ? entry.transferSize : 0)
+}
+
+/** Add bytes observed outside Resource Timing (e.g. sync XHR inside the WASM worker). */
+export function addNetBytes(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return
   netResponses.value += 1
-  if (entry.transferSize > 0) netBytes.value += entry.transferSize
+  netBytes.value += bytes
 }
 
 /** Start once, as early as the client plugin runs, so later files are not dropped. */

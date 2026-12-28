@@ -1323,7 +1323,7 @@ async function readHistoryRunLengths(dots: number[]): Promise<Map<number, Histor
     FROM best
     GROUP BY dot
   `
-  const bestRows = (await conn.query(sql)).toArray() as Array<Record<string, unknown>>
+  const bestRows = (await conn.queryBackground(sql)).toArray() as Array<Record<string, unknown>>
   const nowRes = await queryDuckDB(`
     WITH ordered AS (
       SELECT dot::INTEGER AS dot,
@@ -1346,7 +1346,7 @@ async function readHistoryRunLengths(dots: number[]): Promise<Map<number, Histor
     LEFT JOIN first_vehicle v ON v.dot = o.dot
     LEFT JOIN first_driver d ON d.dot = o.dot
     GROUP BY o.dot
-  `)
+  `, { priority: 'background' })
   const nowByDot = new Map<number, { vclear_now?: number; dclear_now?: number }>()
   for (const row of nowRes.toArray() as Array<{ dot?: number; vclear_now?: number; dclear_now?: number }>) {
     const dot = Number(row.dot)
@@ -1954,7 +1954,7 @@ async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunP
       FROM (VALUES ${values}) AS x(dot)
       LEFT JOIN v ON v.dot = x.dot
       LEFT JOIN d ON d.dot = x.dot
-    `)
+    `, { priority: 'background' })
     return mapClearRunPlaces(res.toArray() as Array<Record<string, unknown>>, dots)
   }
   if (!await ensureHistoryRuns()) {
@@ -1981,7 +1981,7 @@ async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunP
     FROM (VALUES ${values}) AS x(dot)
     LEFT JOIN v ON v.dot = x.dot
     LEFT JOIN d ON d.dot = x.dot
-  `)
+  `, { priority: 'background' })
   return mapClearRunPlaces(res.toArray() as Array<Record<string, unknown>>, dots)
 }
 
