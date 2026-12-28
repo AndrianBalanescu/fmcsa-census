@@ -171,14 +171,15 @@ COMPANION_FILES = (
 
 
 _SODA_BASE_URL = "https://data.transportation.gov/resource"
-# Measured on 2026-12-28: 100,000-row pages (~46 MB) moved ~15k rows/min while
-# 25,000-row pages (~11.6 MB) moved ~5k rows/min because 4x the requests meant
-# 4x the 429/503 chance. The page size therefore adapts: start at 50,000, halve
-# on a throttle response down to 25,000, and grow back toward 100,000 after a
-# clean streak. The learned size is saved in the checkpoint so a resume keeps it.
+# Measured 2026-12-28 on the VM: Socrata answers HTTP 503 even to $limit=1 while
+# the metadata endpoint returns 200, so throttle/outage responses are not about
+# page size. Fewer, larger requests are therefore strictly better: start at
+# 100,000 rows (proven to work), grow toward 200,000 after a clean streak, and
+# remember the size in the checkpoint. A server that caps $limit lower simply
+# returns fewer rows, which the loop accepts and adopts as the new size.
 _SODA_PAGE_FLOOR = 25_000
-_SODA_PAGE_CEILING = 100_000
-_SODA_PAGE_SIZE = 50_000
+_SODA_PAGE_CEILING = 200_000
+_SODA_PAGE_SIZE = 100_000
 _SODA_PAGE_GROW_AFTER = 8
 _SODA_USER_AGENT = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"
 _SODA_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
@@ -346,39 +347,41 @@ def _count_csv_file(handle):
 
 
 def _fetch_soda_page(name, dataset_id, offset, remaining, limit, where=None, select=None):
-    """Fetch one complete page, shrinking the page on a throttle response.
+    """Fetch one complete page and report how many rows the server returned.
 
-    Returns ``(names, payload, limit_used)``. A 429/503 at page size L retries
-    the same offset at L/2 (down to ``_SODA_PAGE_FLOOR``) instead of burning
-    three identical large requests against a server that just said stop.
+    Returns ``(names, payload, rows_returned)``. An error at this size is
+    retried at the same size: measured 2026-12-28, Socrata returned 503 even
+    for a one-row request, so shrinking the page does not avoid it. If a
+    complete response carries fewer rows than requested, the server capped
+    ``$limit``; the rows are still valid consecutive rows from ``offset``, so
+    they are accepted and the caller adopts the smaller size.
     """
     last_error = None
-    try_limit = limit
     for attempt in range(1, 6):
-        params = {"$limit": str(try_limit), "$offset": str(offset), "$order": ":id"}
+        params = {"$limit": str(limit), "$offset": str(offset), "$order": ":id"}
         if where:
             params["$where"] = where
         if select:
             params["$select"] = select
         url = _soda_url(f"{dataset_id}.csv", params)
-        expected = min(try_limit, remaining)
+        expected = min(limit, remaining)
         try:
             body = _soda_request(url, timeout=300, max_retries=1)
             names, payload = _split_csv_header(body)
             records, _width = _count_csv_page(body)
-            if records != expected:
+            if records > expected:
                 raise ValueError(
-                    f"SODA page at offset {offset} returned {records} records; expected {expected}"
+                    f"SODA page at offset {offset} returned {records} records; expected at most {expected}"
                 )
-            return names, payload, try_limit
+            if records == 0 and expected > 0:
+                raise ValueError(
+                    f"SODA page at offset {offset} returned no records; expected up to {expected}"
+                )
+            if records < expected:
+                print(f"    [soda] {name}: server returned {records:,} rows for a {limit:,}-row request; adopting that page size")
+            return names, payload, records
         except urllib.error.HTTPError as error:
             last_error = error
-            if error.code in (429, 503) and try_limit > _SODA_PAGE_FLOOR:
-                shrunken = max(_SODA_PAGE_FLOOR, try_limit // 2)
-                print(f"    [soda] {name}: HTTP {error.code} at offset {offset} with a {try_limit:,}-row page; retrying with {shrunken:,} rows")
-                try_limit = shrunken
-                time.sleep(5)
-                continue
             if attempt >= 5:
                 break
             print(f"    [soda] incomplete page for {name} at offset {offset} (attempt {attempt}/5): {error}")
@@ -492,6 +495,14 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
         # Keep the size the previous run settled on instead of probing upward again.
         limit = state["page_size"]
     clean_streak = 0
+    # Set when the server returns fewer rows than requested for a full-size
+    # request: that is its effective $limit, so growth stops there instead of
+    # probing the same cap every 8 pages. Persisted across a resume.
+    server_cap = state.get("server_cap") if resumable and isinstance(state, dict) else None
+    if not isinstance(server_cap, int) or server_cap < _SODA_PAGE_FLOOR:
+        server_cap = None
+    if server_cap is not None:
+        limit = min(limit, server_cap)
 
     with open(temporary, "ab") as output:
         if total == 0 and header_names is None:
@@ -504,6 +515,7 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             bytes_written = output.tell()
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": limit,
+                "server_cap": server_cap,
                 "source_version": version, "api_names": names, "where": where_key,
                 "select": select,
                 "records": 0, "bytes": bytes_written, "header_names": header_names,
@@ -524,8 +536,8 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
                         f"SODA source {name} changed mid-download ({version} -> {mid_version}) at {records:,}/{total:,} rows; restarting cleanly on next run"
                     )
             remaining = total - records
-            names, payload, limit_used = _fetch_soda_page(name, dataset_id, records, remaining, limit, where, select)
-            used = min(limit_used, remaining)
+            names, payload, rows_got = _fetch_soda_page(name, dataset_id, records, remaining, limit, where, select)
+            used = rows_got
             if header_names is None:
                 header_names = _soda_export_names(dataset_id, names)
                 state_names = names
@@ -543,18 +555,23 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
             os.fsync(output.fileno())
             records += used
             bytes_written = output.tell()
-            if limit_used < limit:
-                # The server just throttled this size; keep the smaller one.
-                limit = limit_used
+            if rows_got < min(limit, remaining):
+                # The server capped $limit below what we asked for. Its rows are
+                # still consecutive from this offset, so the file stays correct.
+                limit = rows_got
+                server_cap = rows_got
                 clean_streak = 0
             else:
                 clean_streak += 1
-                if clean_streak >= _SODA_PAGE_GROW_AFTER and limit < _SODA_PAGE_CEILING:
-                    limit = min(_SODA_PAGE_CEILING, limit * 2)
+                grow_to = limit * 2 if server_cap is None else min(server_cap, limit * 2)
+                grow_to = min(_SODA_PAGE_CEILING, grow_to)
+                if clean_streak >= _SODA_PAGE_GROW_AFTER and grow_to > limit:
+                    limit = grow_to
                     clean_streak = 0
                     print(f"    [soda] {name}: {_SODA_PAGE_GROW_AFTER} clean pages in a row; growing page to {limit:,} rows")
             _write_soda_state(state_path, {
                 "dataset_id": dataset_id, "total": total, "page_size": limit,
+                "server_cap": server_cap,
                 "source_version": version, "api_names": names, "where": where_key,
                 "select": select,
                 "records": records, "bytes": bytes_written, "header_names": header_names,
