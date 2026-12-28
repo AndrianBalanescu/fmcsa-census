@@ -224,3 +224,22 @@ Receipts and limits of that comparison:
   error), but does **not** stop HTTP range reads already executing inside the
   running statement (measured: after replacing `WERNER` with `33418` at 2.5 s,
   `carriers_details` GETs continued for ~36 s before `33418` completed).
+
+
+## Live production verification after deploy of `8417e03` — 2026-12-28
+
+Same fixed CDP script, fresh headless Chrome profile against
+`https://ohmycarrier.com/` (generation `20261228T013056Z-c3b98d561b88`), no pushes
+during the run; one sample per scenario.
+
+- Idle before first search: prewarm fetched the worker/wasm/extension and 144
+  Parquet `206` GETs totaling 6.94 MB unique spans on `carriers_details.parquet`
+  (0 full-file `200` GETs).
+- Cold DOT `53467` after idle prewarm: header `1 carrier · 11.14s`; 59.75 MB of
+  Parquet `206` spans (476 GETs, 12 files), zero WASM or extension bytes inside
+  the search window — matching the local-preview result (`10.58s`, 59.75 MB).
+- Warm DOT `33418`: header `1 carrier · 2.08s`, 16.85 MB Parquet spans.
+- Warm repeat DOT `53467`: header `1 carrier · 506ms`, 0 Parquet GETs.
+- Fresh navigation `?dot=53467` (record open, cold profile): header
+  `1 carrier · 1.56s` (wall 9.25 s from navigation), 62.7 MB Parquet `206` spans
+  across 12 files (record panel auto-expansion dominates the transferred bytes).
