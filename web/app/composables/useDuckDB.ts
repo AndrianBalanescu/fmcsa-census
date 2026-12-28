@@ -1,4 +1,5 @@
 import type * as DuckDB from '@duckdb/duckdb-wasm'
+import { duckQueryQueueStats, serializeConnection, type DuckQueryOptions, type DuckQueryPriority, type DuckQueryReceipt, type DuckQueryTable, type SerializedDuckDBConnection } from './duckdb/queue'
 import { siteUrl } from './useSiteUrl'
 import { onPublishedArtifactGenerationChange, readDatasetMeta, readPublishedJson } from './usePublishedArtifact'
 import {
@@ -28,35 +29,8 @@ let db: DuckDB.AsyncDuckDB | null = null
 let conn: SerializedDuckDBConnection | null = null
 let initialization: Promise<{ db: DuckDB.AsyncDuckDB; conn: SerializedDuckDBConnection }> | null = null
 
-export type DuckQueryPriority = 'foreground' | 'background'
-type DuckQueryTable = Awaited<ReturnType<DuckDB.AsyncDuckDBConnection['query']>>
-export interface DuckQueryOptions {
-  priority?: DuckQueryPriority
-  signal?: AbortSignal
-}
-export interface SerializedDuckDBConnection extends DuckDB.AsyncDuckDBConnection {
-  queryBackground(sql: string, signal?: AbortSignal): Promise<DuckQueryTable>
-  queryWithSignal(sql: string, signal?: AbortSignal): Promise<DuckQueryTable>
-}
-interface QueueMeasurement { priority: DuckQueryPriority; queuedMs: number; queryMs: number; sql: string }
-export interface DuckQueryReceipt { priority: DuckQueryPriority; queuedMs: number; queryMs: number; source: string; operation: string }
-const queryMeasurements: QueueMeasurement[] = []
-let queriesQueued = 0
-let queriesRunning = 0
-export function duckQueryQueueStats(): { queued: number; running: number; recent: DuckQueryReceipt[] } {
-  return {
-    queued: queriesQueued,
-    running: queriesRunning,
-    recent: queryMeasurements.map(({ priority, queuedMs, queryMs, sql }) => {
-      const source = /FROM\s+(?:read_parquet\()?'(?:https?:\/\/[^']*\/|omc_cache_[^']*_)?([^'/]+\.parquet)'/i.exec(sql)?.[1]
-        || (/\bDESCRIBE\b/i.test(sql) ? 'schema' : 'query')
-      const operation = /count\(\*\)\s+OVER\s*\(\)/i.test(sql) ? 'search+count'
-        : /\bDESCRIBE\b/i.test(sql) ? 'describe'
-        : /^\s*SELECT\b/i.test(sql) ? 'select' : 'other'
-      return { priority, queuedMs, queryMs, source, operation }
-    })
-  }
-}
+export { duckQueryQueueStats }
+export type { DuckQueryOptions, DuckQueryPriority, DuckQueryReceipt, SerializedDuckDBConnection }
 
 /** Execute a serialized query on the shared DuckDB-WASM connection with optional lane priority and AbortSignal. */
 export async function queryDuckDB(sql: string, options: DuckQueryOptions = {}): Promise<DuckQueryTable> {
@@ -90,88 +64,7 @@ export async function getDuckDB(): Promise<{ db: DuckDB.AsyncDuckDB; conn: Seria
       // a one-byte GET keeps it on range reads.
       await engine.open({ filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true } })
       const connection = await engine.connect()
-      // duckdb-wasm connections do not tolerate concurrent query() calls: worker
-      // tokens interleave and losing queries fail or silently return nothing
-      // (observed 2026-11-25: an eager dashboard loaded 5 queries at once and the
-      // inspection docket rendered "no events" for a carrier with 17,886 federal
-      // rows). Serialize every query on this shared connection through one
-      // promise chain; callers keep using conn.query(sql) unchanged.
-      // Only one query enters duckdb-wasm at a time. User-visible foreground
-      // queries drain first without mid-burst interruption; background queries
-      // run when the foreground queue is idle, or once the oldest queued
-      // background query exceeds BACKGROUND_STARVATION_MS so it cannot starve.
-      const rawQuery = connection.query.bind(connection)
-      type Task = {
-        sql: string
-        resolve: (value: DuckQueryTable) => void
-        reject: (reason: unknown) => void
-        enqueuedAt: number
-        priority: DuckQueryPriority
-        signal?: AbortSignal
-      }
-      const foreground: Task[] = []
-      const background: Task[] = []
-      let drainRunning = false
-      const BACKGROUND_STARVATION_MS = 4000
-
-      const drain = async () => {
-        if (drainRunning) return
-        drainRunning = true
-        try {
-          while (foreground.length || background.length) {
-            let task: Task | undefined
-            const oldestBgWaitMs = background.length ? performance.now() - background[0]!.enqueuedAt : 0
-            if (foreground.length && (!background.length || oldestBgWaitMs < BACKGROUND_STARVATION_MS)) {
-              task = foreground.shift()
-            } else if (background.length) {
-              task = background.shift()
-            }
-            if (!task) continue
-            queriesQueued = foreground.length + background.length
-
-            if (task.signal?.aborted) {
-              task.reject(new DOMException('Query aborted before execution', 'AbortError'))
-              continue
-            }
-
-            const queuedMs = performance.now() - task.enqueuedAt
-            const started = performance.now()
-            queriesRunning = 1
-            try {
-              const result = await rawQuery(task.sql) as DuckQueryTable
-              task.resolve(result)
-            } catch (error) {
-              task.reject(error)
-            } finally {
-              queriesRunning = 0
-              queryMeasurements.push({ priority: task.priority, queuedMs, queryMs: performance.now() - started, sql: task.sql })
-              if (queryMeasurements.length > 200) queryMeasurements.shift()
-            }
-          }
-        } finally {
-          drainRunning = false
-          queriesQueued = foreground.length + background.length
-          if (foreground.length || background.length) void drain()
-        }
-      }
-
-      const enqueue = (sql: string, priority: DuckQueryPriority, signal?: AbortSignal): Promise<DuckQueryTable> =>
-        new Promise<DuckQueryTable>((resolve, reject) => {
-          if (signal?.aborted) {
-            reject(new DOMException('Query aborted before execution', 'AbortError'))
-            return
-          }
-          queriesQueued++
-          const bucket = priority === 'background' ? background : foreground
-          bucket.push({ sql, resolve, reject, enqueuedAt: performance.now(), priority, signal })
-          void drain()
-        })
-
-      const serialized = Object.assign(connection, {
-        query: (sql: string) => enqueue(sql, 'foreground'),
-        queryWithSignal: (sql: string, signal?: AbortSignal) => enqueue(sql, 'foreground', signal),
-        queryBackground: (sql: string, signal?: AbortSignal) => enqueue(sql, 'background', signal)
-      }) as SerializedDuckDBConnection
+      const serialized = serializeConnection(connection)
 
       db = engine
       conn = serialized

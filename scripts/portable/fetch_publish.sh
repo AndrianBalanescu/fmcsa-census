@@ -381,6 +381,8 @@ STAGE="fuel_price"
 cp "$STATE_DIR/export/fuel_latest.json" "$STATE_DIR/export/fuel_history.json" "$PROJECT_DIR/web/public/data/"
 STAGE="verify_publication"
 "$PYTHON" "$PROJECT_DIR/scripts/verify_publication.py" "$STATE_DIR/export"
+STAGE="parity_gate"
+"$PYTHON" "$PROJECT_DIR/scripts/parity_gate.py" "$STATE_DIR/export"
 rc=0
 # Live QCMobile lookups run after publication, paced, in a separate job.
 export QCMOBILE_DEFER=1

@@ -252,6 +252,7 @@ jobs:
           cp web/public/data/footer_stats.json data/export/
           cp web/public/data/inspection_analytics.json data/export/
           python scripts/verify_publication.py data/export
+          python scripts/parity_gate.py data/export
 
       - name: Run integrity and parity audit after complete staging
         env:

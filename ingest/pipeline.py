@@ -2317,10 +2317,16 @@ def write_dataset_meta(out_dir, source_versions=None):
         "source_catalog": source_catalog(),
     }
     if source_versions:
-        meta["sources"] = {
-            key: {"socrata_rows_updated_at": version}
-            for key, version in sorted(source_versions.items())
-        }
+        meta["sources"] = {}
+        for key, version in sorted(source_versions.items()):
+            entry = {"socrata_rows_updated_at": version}
+            # When the raw body used by this build was last written. A rebuild
+            # from disk keeps the old time; it is not a new download.
+            raw = SOURCE_PATHS.get(key)
+            if raw and os.path.exists(raw):
+                entry["raw_file_written_at"] = datetime.fromtimestamp(
+                    os.path.getmtime(raw), timezone.utc).isoformat()
+            meta["sources"][key] = entry
     # Atomic replace: a crash mid-write must not leave a truncated meta.json that
     # clients and verify_publication.py then reject as a corrupt publication.
     meta_path = os.path.join(out_dir, "meta.json")
