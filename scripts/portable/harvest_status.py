@@ -81,6 +81,7 @@ def main() -> None:
     parser.add_argument("--stage", default="")
     parser.add_argument("--exit-code", type=int, default=0)
     parser.add_argument("--line", type=int)
+    parser.add_argument("--reason", default="")
     parser.add_argument("--sources-file")
     parser.add_argument("--changed-sources")
     parser.add_argument("--upload", action="store_true")
@@ -142,6 +143,8 @@ def main() -> None:
             "exit_code": args.exit_code,
             "line": args.line,
         }
+        if args.reason:
+            doc["failure_reason"] = args.reason
     else:
         doc["last_success_at"] = now
         if args.outcome == "published" and generation:

@@ -31,6 +31,7 @@ interface HarvestFailure {
   line?: number
 }
 interface HarvestHeartbeat {
+  failure_reason?: string
   schema?: string
   updated_at?: string
   last_check_at?: string
@@ -190,10 +191,18 @@ const generationMs = computed(() => {
 })
 
 const stale = computed(() => heartbeatState.value === 'ok' && heartbeatMs.value != null && (now.value - heartbeatMs.value) > STALE_AFTER_MS)
+const isUpstreamPause = computed(() => {
+  const hb = heartbeat.value
+  if (hb?.outcome !== 'failed') return false
+  return hb.failure_reason === 'rate_limit' || hb.failure_reason === 'upstream_unavailable' || hb.stage === 'pipeline'
+})
+
 const tone = computed<'ok' | 'warn' | 'bad' | 'muted'>(() => {
   if (heartbeatState.value !== 'ok') return 'muted'
   if (stale.value) return 'warn'
-  if (heartbeat.value?.outcome === 'failed') return 'bad'
+  // An interrupted upstream download does not harm the published files; show it
+  // as a calm catch-up warning, while publish/verification failures stay alerts.
+  if (heartbeat.value?.outcome === 'failed') return isUpstreamPause.value ? 'warn' : 'bad'
   return 'ok'
 })
 
@@ -203,23 +212,39 @@ const genAge = computed(() => generationMs.value == null ? '' : fmtAge(now.value
 const heartbeatAge = computed(() => heartbeatMs.value == null ? '' : fmtAge(now.value - heartbeatMs.value))
 
 function outcomeText(hb: HarvestHeartbeat): string {
-  const stage = hb.stage ? ` at ${hb.stage}` : ''
   switch (hb.outcome) {
-    case 'no_change': return `no change; last published ${hb.last_published?.generation ?? 'generation unknown'}`
-    case 'deferred': return `change deferred to a later tick; last published ${hb.last_published?.generation ?? 'generation unknown'}`
-    case 'published': return `published ${hb.last_published?.generation ?? 'a new generation'}`
-    case 'unchanged': return `content unchanged; last published ${hb.last_published?.generation ?? 'generation unknown'}`
-    case 'harvested': return 'harvest complete'
-    case 'failed': return `failed${stage}`
-    default: return hb.outcome || 'unknown'
+    case 'no_change': return 'sources checked, no new updates'
+    case 'deferred': return 'new source data queued for the next update window'
+    case 'published': return 'new snapshot published'
+    case 'unchanged': return 'checked, published data unchanged'
+    case 'harvested': return 'update downloaded and checked'
+    case 'failed':
+      if (hb.failure_reason === 'rate_limit') return 'FMCSA data server is busy — retrying automatically'
+      if (hb.failure_reason === 'upstream_unavailable') return 'FMCSA data server is temporarily unavailable — retrying automatically'
+      if (hb.stage === 'pipeline') return 'source download paused — retrying automatically'
+      return 'scheduled update hit an error — published data unaffected'
+    default: return 'latest check recorded'
   }
 }
 
 const heartbeatText = computed(() => {
   const hb = heartbeat.value
   if (!hb) return ''
-  const stalePrefix = stale.value ? 'stale — ' : ''
+  const stalePrefix = stale.value ? 'updates delayed (no check for ' + heartbeatAge.value + ') — ' : ''
   return `${stalePrefix}${outcomeText(hb)}`
+})
+
+const failureExplanation = computed(() => {
+  const hb = heartbeat.value
+  if (hb?.outcome !== 'failed') return ''
+  const snap = cutMs.value != null ? fmtUtc(cutMs.value) : 'the last published cut'
+  if (hb.failure_reason === 'rate_limit') {
+    return `FMCSA's data server (Socrata) asked us to slow down (rate limit, HTTP 429) while downloading fresh records. Every search result, carrier record, and export on this site comes from the complete snapshot cut ${snap} — half-downloaded data is never published. Our server saves its progress, resumes where it left off, and now fetches smaller batches to avoid the rate limit.`
+  }
+  if (isUpstreamPause.value) {
+    return `Downloading updated source files from FMCSA did not finish on the last check. Nothing incomplete is ever published: this site keeps serving the complete snapshot cut ${snap}, and the timer retries from the last saved checkpoint.`
+  }
+  return `The last update stopped before publishing (${hb.stage || 'unknown step'}). Nothing incomplete went live: the site keeps serving the complete snapshot cut ${snap} until a new snapshot passes every publication and parity check.`
 })
 
 const failure = computed<HarvestFailure | null>(() => {
@@ -285,10 +310,10 @@ const compactReady = computed(() =>
       Snapshot {{ meta.dataset_version }} · cut {{ cutMs != null ? fmtUtc(cutMs, false) : '—' }}<template v-if="cutAge"> ({{ cutAge }})</template>
     </span>
     <span v-if="heartbeatState === 'ok'" class="hb" :class="`tone-${tone}`" :title="heartbeatTitle">
-      harvest check {{ heartbeatAge }}: {{ heartbeatText }}
+      Data check {{ heartbeatAge }}: {{ heartbeatText }}
     </span>
-    <span v-else-if="heartbeatState === 'absent'" class="hb" :title="heartbeatTitle">harvest heartbeat not published</span>
-    <span v-else-if="heartbeatState === 'error'" class="hb tone-bad" :title="`${heartbeatTitle} ${heartbeatError}`">harvest heartbeat unreadable</span>
+    <span v-else-if="heartbeatState === 'absent'" class="hb" :title="heartbeatTitle">live update check not available — snapshot date above is exact</span>
+    <span v-else-if="heartbeatState === 'error'" class="hb tone-warn" :title="`${heartbeatTitle} ${heartbeatError}`">update status temporarily unreadable — snapshot data is unchanged</span>
     <NuxtLink to="/status">Status</NuxtLink>
   </p>
 
@@ -330,17 +355,19 @@ const compactReady = computed(() =>
     </div>
 
     <p v-if="heartbeatState === 'absent'" class="note">
-      No <code>data/harvest-status.json</code> heartbeat is published for this deployment, so the timer's live state is not shown. The cut above is the last published snapshot.
+      Live update monitoring is not enabled for this deployment. The snapshot cut date above is exact and every dataset matches that published cut.
     </p>
-    <p v-else-if="heartbeatState === 'error'" class="note bad">
-      The harvest heartbeat could not be read ({{ heartbeatError }}). The cut above is the last published snapshot; a failed read is not "no changes".
+    <p v-else-if="heartbeatState === 'error'" class="note warn">
+      We could not read the live update status right now ({{ heartbeatError }}). That is a monitoring read error, not a data problem — every record on this site still comes from the snapshot cut above.
     </p>
     <p v-else-if="stale" class="note warn">
-      The VM timer has not checked sources for {{ heartbeatAge }} (more than 15 minutes, three missed five-minute ticks). The published snapshot may be behind FMCSA.
+      Our server has not reported an update check for {{ heartbeatAge }} (checks normally run every 5 minutes). Published data remains complete and unchanged, and may simply be behind the newest federal filings until the next check reports in.
     </p>
-    <p v-else-if="heartbeat?.outcome === 'failed'" class="note bad">
-      The last timer tick failed{{ heartbeat.stage ? ` at ${heartbeat.stage}` : '' }} (exit {{ heartbeat.exit_code ?? '?' }}).{{ failure?.line ? ` Line ${failure.line}.` : '' }}
-    </p>
+    <div v-else-if="heartbeat?.outcome === 'failed'" class="note calm" :class="{ bad: !isUpstreamPause }" role="status">
+      <p class="calm-lead">{{ heartbeatText }}</p>
+      <p>{{ failureExplanation }}</p>
+      <small class="tech-detail">Technical detail: exit {{ heartbeat.exit_code ?? '?' }}<template v-if="heartbeat.stage">, step {{ heartbeat.stage }}</template><template v-if="heartbeat.failure_reason">, reason {{ heartbeat.failure_reason }}</template><template v-if="failure?.line">, line {{ failure.line }}</template>. Raw status in <code>data/harvest-status.json</code>.</small>
+    </div>
 
     <div v-if="meta && sourceRows.length" class="sources">
       <h3>FMCSA source updates at this cut <span class="count">{{ sourceRows.length }} sources</span></h3>
@@ -413,6 +440,11 @@ const compactReady = computed(() =>
 .note { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; background: #f4f8f6; color: var(--omc-muted); }
 .note.warn { background: #fff4d6; color: #7a5200; }
 .note.bad { background: #fff1f3; border: 1px solid #f0c2c8; color: #8d2434; }
+.note.calm { background: #f4f8f6; border: 1px solid #cfe5dc; color: #243b46; }
+.note.calm.bad { background: #fff1f3; border-color: #f0c2c8; }
+.note.calm p { margin: 0 0 6px; }
+.calm-lead { font-weight: 700; color: #142d3b; }
+.tech-detail { display: block; margin-top: 6px; font-size: 11.5px; color: var(--omc-muted); }
 .sources { margin-top: 16px; }
 .sources h3 { margin: 0; font-size: 15px; letter-spacing: -0.02em; }
 .sources .count { margin-left: 8px; font-size: 11px; font-weight: 700; color: var(--omc-muted); }

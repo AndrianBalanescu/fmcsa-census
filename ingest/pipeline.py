@@ -170,7 +170,9 @@ COMPANION_FILES = (
 
 
 _SODA_BASE_URL = "https://data.transportation.gov/resource"
-_SODA_PAGE_SIZE = 100_000
+# 25,000 census rows is about 11.6 MB on the wire. A 100,000-row page
+# (~46 MB) regularly ran into Socrata 429/503 responses on the VM.
+_SODA_PAGE_SIZE = 25_000
 _SODA_USER_AGENT = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)"
 _SODA_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 # 876r-jsdb also publishes part numbers, unit ids, citation numbers and defect
@@ -213,7 +215,10 @@ def _soda_request(url, timeout=300, max_retries=5):
             last_error = error
             if error.code not in _SODA_RETRYABLE_STATUS or attempt >= max_retries:
                 raise
-            delay = min(120, 5 * (2 ** (attempt - 1)))
+            # A 429 means our own read rate is too high; waiting longer than the
+            # generic 5 s step is what lets the next page through.
+            base = 20 if error.code == 429 else 5
+            delay = min(180, base * (2 ** (attempt - 1)))
             retry_after = error.headers.get("Retry-After") if error.headers else None
             if retry_after and str(retry_after).strip().isdigit():
                 delay = min(300, int(str(retry_after).strip()))
@@ -415,7 +420,9 @@ def _download_soda(name, dataset_id, target_path, page_size=_SODA_PAGE_SIZE, whe
         # to the ones already on disk, under one stamped version. Unknown metadata
         # (None) never matches a recorded version, so it restarts instead.
         and state.get("source_version") == version
-        and state.get("page_size") == page_size
+        # Page boundaries carry no meaning: rows are fetched in a stable :id
+        # order for one source version, so a part written with a larger page
+        # size resumes cleanly at the recorded row offset with the current size.
         and (state.get("where") or "") == where_key
         and (state.get("select") or "") == select
         and isinstance(state.get("records"), int)
@@ -2682,4 +2689,23 @@ def main():
     print("\n✨ FMCSA datasets and 30-day change ledger generated.")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        # Record a short, non-secret reason code so harvest_status.py can publish
+        # a calm, accurate explanation instead of a bare "failed at pipeline".
+        msg = str(exc)
+        code = "other"
+        if " 429" in msg or "HTTP Error 429" in msg:
+            code = "rate_limit"
+        elif "503" in msg or "Service Unavailable" in msg:
+            code = "upstream_unavailable"
+        try:
+            os.makedirs(OUT_DIR, exist_ok=True)
+            _reason_path = os.path.join(OUT_DIR, "harvest-failure-reason.json")
+            with open(_reason_path + ".tmp", "w", encoding="utf-8") as _f:
+                json.dump({"code": code, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}, _f)
+            os.replace(_reason_path + ".tmp", _reason_path)
+        except Exception:
+            pass
+        raise

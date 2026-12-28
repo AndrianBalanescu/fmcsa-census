@@ -127,7 +127,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | `/stats` company OOS rescind share and days to rescind | live | `/stats?tab=oos` under Recent | `oos_recent.json` `rescind_pace`. Horizons count only orders old enough to observe. |
 | `/violations` SMS code census | experimental | `/violations`, off the main menu; docket and Status still link | `violation_codes.json`, `violation_code_tops.json` |
 | `/status` sources, hashes, download | live | `/status` | `meta.json` |
-| `/status` harvest heartbeat and source freshness | live | `/status` | `data/harvest-status.json`, `meta.json` |
+| `/status` harvest heartbeat and source freshness (plain-language status; raw codes in details) | live | `/status` | `data/harvest-status.json`, `meta.json` |
 | `/settings` OPFS copies, QC key, desk defaults | live | `/settings` | this browser |
 | Footer diesel, pooled OOS, 2010 literals | live | footer | fuel JSON, `footer_stats.json` |
 | Footer harvest freshness line | live | footer | `data/harvest-status.json`, `meta.json` |

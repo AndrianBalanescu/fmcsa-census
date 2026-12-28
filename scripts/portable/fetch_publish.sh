@@ -22,6 +22,14 @@ write_harvest_status() {
     local outcome="$1" stage="${2:-${STAGE:-unknown}}" exit_code="${3:-0}" line="${4:-}" sources_file="${5:-}" changed="${6-__unset__}"
     local args=(--state-dir "$STATE_DIR" --outcome "$outcome" --mode "$MODE" --stage "$stage" --exit-code "$exit_code")
     [[ -n "$line" ]] && args+=(--line "$line")
+    if [[ -z "${FAIL_REASON_FILE:-}" && -s "$STATE_DIR/export/harvest-failure-reason.json" ]]; then
+        FAIL_REASON_FILE="$STATE_DIR/export/harvest-failure-reason.json"
+    fi
+    local fail_reason=""
+    if [[ -n "$FAIL_REASON_FILE" && -f "$FAIL_REASON_FILE" ]]; then
+        fail_reason="$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("code",""))' "$FAIL_REASON_FILE" 2>/dev/null || true)"
+    fi
+    [[ -n "$fail_reason" ]] && args+=(--reason "$fail_reason")
     [[ -n "$sources_file" && -s "$sources_file" ]] && args+=(--sources-file "$sources_file")
     [[ "$changed" != "__unset__" ]] && args+=(--changed-sources "$changed")
     if [[ "$MODE" != harvest && -n "${CLOUDFLARE_ACCOUNT_ID:-}" && -n "${CLOUDFLARE_R2_ACCESS_KEY_ID:-}" && -n "${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-}" && -n "${R2_BUCKET:-}" ]]; then
@@ -308,12 +316,14 @@ if [[ "$MODE" == "rebuild" ]]; then
     log "FMCSA changed=true (rebuild)"
 else
     STAGE="pipeline"
+    rm -f "$STATE_DIR/export/harvest-failure-reason.json"
     FRESHNESS_OUTPUT="$(mktemp "$STATE_DIR/freshness.XXXXXX")"
     trap 'rm -f "$FRESHNESS_OUTPUT"' EXIT
     GITHUB_OUTPUT="$FRESHNESS_OUTPUT" "$PYTHON" "$PROJECT_DIR/ingest/pipeline.py" --check-freshness
     changed="$(sed -n 's/^changed=//p' "$FRESHNESS_OUTPUT")"
     case "$changed" in true|false) ;; *) log 'Missing/invalid pipeline changed output'; exit 1;; esac
     log "FMCSA changed=$changed"
+    rm -f "$STATE_DIR/export/harvest-failure-reason.json"
 fi
 vin_needs_decode=0
 STAGE="vin_decode"
