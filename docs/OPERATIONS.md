@@ -99,6 +99,13 @@ and checks **all seven** Parquets for HTTP `206`, exact four-byte `PAR1` body,
 and a matching `Content-Range` total. These probes do not replace checking the
 actual deployed browser app and browser CORS behavior.
 
+Parquet responses carry `Cache-Control: public, max-age=31536000, immutable`, but
+Cloudflare does not cache `.parquet` by extension (`cf-cache-status: DYNAMIC` on
+`data.ohmycarrier.com` was measured on 2026-12-28), so every browser range read hits
+R2 origin and concurrent browsers slow each other down. A Cloudflare Cache Rule
+on the data hostname matching `/generations/*` with „Cache eligibility: Eligible
+for cache” is required to put generation Parquets on edge.
+
 The artifact host must allow the actual app origins through CORS, permit GET and
 range access/preflight, and expose headers needed by browser range consumers
 (such as `Content-Range` and `Accept-Ranges`). Review allowed origins when adding

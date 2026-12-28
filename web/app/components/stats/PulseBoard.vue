@@ -262,10 +262,11 @@ watch([packedGroups, colCount, () => props.rows], () => {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: baseline;
+  align-items: center;
   column-gap: 4px;
   min-width: 0;
-  padding: 0 12px 0 1px;
+  min-height: 24px;
+  padding: 2px 12px 2px 4px;
   border-radius: 3px;
   color: inherit;
   text-decoration: none;

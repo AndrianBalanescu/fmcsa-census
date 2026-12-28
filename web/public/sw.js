@@ -7,7 +7,7 @@
  *  - cross-origin requests (jsDelivr DuckDB bundles): the browser HTTP cache
  *    already handles them and opaque responses are unreliable to validate.
  */
-const CACHE = 'tdot-shell-v1'
+const CACHE = 'tdot-shell-v2'
 // Only caches this worker OWNS may be evicted. The stats module keeps its own
 // verified cache, `tdot-stats-scope-v1` (useStats.ts), which this worker never
 // reads or writes. The previous delete-everything-else rule wiped it on every
@@ -45,16 +45,20 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
   if (url.pathname.includes('/data/')) return
 
-  // Page navigations: network-first so deploys show up immediately.
+  // Page navigations: network-first. Do NOT fall back to the prerendered './'
+  // cached at install: after a deploy it references chunk hashes Cloudflare has
+  // already removed, producing 404s and broken hydration on flaky connections.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone()
-          caches.open(CACHE).then((cache) => cache.put(request, copy))
+          if (response.ok) {
+            const copy = response.clone()
+            caches.open(CACHE).then((cache) => cache.put(request, copy))
+          }
           return response
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match('./')))
+        .catch(() => caches.match(request))
     )
     return
   }
