@@ -123,3 +123,28 @@ Measured 2026-12-26 with the same engine the browser runs: `@duckdb/duckdb-wasm@
 - Fix: `colExpr` now applies `+ 0` only when `DESCRIBE` reports an integer type for that column (`availableColumns` keeps a per-set type map in a `WeakMap`). A synthetic INTEGER column still takes the `+ 0` path (`SELECT (x + 0)` over `(5),(NULL)` returns `5, null`), so the PlainSkip workaround stays for older generations that stored `cargo_req` as INT32.
 - Checks run after the fix: `bun run typecheck` (tsc --build) exit 0; `bun run check:filters` "filter guards hold" exit 0; `bun run generate` exit 0 (23 routes prerendered); the regenerated bundle contains `bipd_insurance_required\`&&ri(ni.get(t)?.get(n))?\`(${a}${n} + 0) AS ${i}\`:r?\`${a}${n}`.
 - Rule: `DATA-SEMANTICS.md` → Insurance flags.
+
+## Browser parquet reads over HTTP Range — generation `20261228T013056Z-c3b98d561b88`, measured 2026-12-28
+
+Measured in one iBrowse session (`job_acf63eb3-8ff`, 1440×900 desktop, production
+`https://ohmycarrier.com/`, 2026-12-28T04:48:59Z–04:49:52Z) at bundle deploy for
+`62c3b93`, opened to `/?q=53467`. The network log is the run timeline
+(`network.request` / `network.response` by `requestId`), not Resource Timing.
+
+- Parquet requests with a URL on the data host: 523. `GET` 467 — **every one `206`**
+  (462 DuckDB worker `xhr`, 5 app `fetch` probes). `HEAD` 56: 45 `200` (a HEAD has no
+  body), 11 `206`. **No parquet `GET` returned `200`**; no full-file download.
+- `GET 206` per file: `carrier_signals` 194, `carriers_details` 156, `changes` 25,
+  `inspections_history` 22, `roadside_units` 14, `inspection_violations` 12,
+  `carrier_shippers` 10, `violations` 10, `safety` 9, `vin_decode` 9, `trailer_seen` 6.
+- The worker's first probe on each opened file is a `HEAD` (200 or 206), then range
+  `GET`s. Before commit `62c3b93` the same site answered every opened file with a full
+  `GET 200` (`carriers_details` 9.9 s, `inspections_history` 7.5 s,
+  `roadside_units` 6.4 s in the 2026-12-27 session).
+- Cause of the old full reads: `duckdb-wasm` reports `forceFullHTTPReads` as `true`
+  when the option is unset (`WriteFileInfo`, `value_or(true)`). `connection.ts` now
+  states `forceFullHTTPReads: false` beside `allowFullHTTPReads: true`.
+- Not measured here: transferred bytes (timeline events carry no body size) and
+  end-to-end search time. The run's own planner read 0 `.parquet` entries from
+  Resource Timing, consistent with `Timing-Allow-Origin` being absent (owner action).
+- Rule: `FEATURES.md` → DuckDB-WASM search in the browser; `CHANGELOG.md` top bullet.
