@@ -2624,7 +2624,7 @@ async function loadMoreCarriers() {
                 v-if="displayedCarriers.length > 0"
                 type="button"
                 @click="exportTableToCsv(displayedCarriers, activeTab === 'favorites' ? 'watchlist' : 'search-results')"
-                title="Export displayed rows as CSV — 81 columns. Allowed To Operate stays blank until that row has been compared with your QCMobile key. Blank match counts mean this snapshot did not publish them."
+                title="Export displayed rows as CSV — 200 columns, including the census company fields. Allowed To Operate stays blank until that row has been compared with your QCMobile key. Blank match counts mean this snapshot did not publish them."
               >
                 Export CSV ({{ displayedCarriers.length }})
               </button>
