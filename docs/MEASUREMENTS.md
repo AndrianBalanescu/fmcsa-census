@@ -626,3 +626,35 @@ Storage cleared before the first navigation. Executed succeeded · QA
   the history file once. The 454.7 MB is the size of the files themselves, not a
   duplicate download — the earlier double-fetch hypothesis is not supported by this
   session.
+
+## Post-wrap run did not verify the overflow fix — iBrowse QA `job_f250ff4a-bd1`, 2026-12-28 22:11 UTC
+
+`https://ohmycarrier.com/?q=53467&z=5&f=0`, 390×844 touch, service worker and
+Cache Storage cleared, loaded after deploy `014fcae` (run `52395500217`).
+Executed succeeded · QA `issues_found` · 4 findings · coverage 7/7 (100 %) · 0
+console errors, 0 warnings, 0 network failures.
+
+- **The stylesheet and overflow DOM probe returned empty arrays and zero
+  bytes**; the viewport inspector emitted no `touch_target_too_small_aa` result.
+  The report says so under "Not verified". So the row-wrap overflow fix and the
+  24 px footer targets from `014fcae` are **not confirmed in the browser** on
+  this run — missing evidence, not a pass.
+- Measured: 454.7 MB in 159 requests; `carriers_details.parquet` 10,277 ms,
+  `inspections_history.parquet` 7,829 ms, `roadside_units.parquet` 6,411 ms
+  (`roadside_units.parquet` GET aborted, `carrier_signals.parquet` HEAD aborted,
+  `vin_decode.parquet` HEAD aborted).
+- `safe_area_inset_missing` again on `#tdot-mobile-drawer` (bottom),
+  `div.tdot-road.tdot-road--top` (top), `div.search-stack` (left) even though
+  the deployed `entry.B9gu3MqO.css` carries `padding-top: env(safe-area-inset-top,0)`
+  on `.tdot-road--top` and `padding: 4px calc(12px + env(safe-area-inset-right,0px)) 2px
+  calc(12px + env(safe-area-inset-left,0px))` on `.search-stack`, and the drawer
+  has `padding-bottom: env(safe-area-inset-bottom,0px)`. Detector appears to
+  ignore the shorthand; unresolved.
+- 2 `touch_targets_overlapping_spacing` on unlabeled `a` elements (previously
+  reported on the footer links); which anchors is not identified.
+
+Earlier the same afternoon, `job_1e08d76a-3ac` (resumed after the server reload,
+16/18 steps) inspected the `8a5d5c8` build and reported 20 compact
+`div.candle.has-oos` marks at 2.1×28 px as `touch_target_too_small_aa`
+(`5c54740` makes compact pulse candles non-focusable chart marks with a hidden
+per-slice list; unmeasured after deploy).
