@@ -1172,6 +1172,21 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   `safety.parquet`) over 153 requests for the record panels after the server
   row returned, and `carrier_fleet_summary.parquet` returned 404 (absent from
   the published generation; two console errors).
+- **Paired production comparison on the live generation**
+  (`20261229T032350Z-a264cb1b3855`): local `desk_search.search_carriers`
+  against `/opt/fmcsa-census/data/export` copied from the VM (same files the
+  pinned service reads) vs live `https://srv.ohmycarrier.com/api/search` with a
+  browser User-Agent and `Origin: https://ohmycarrier.com`. 8 queries: `MC
+  653914` (total 1), `53467` (1), `TRUCK & st.in=TX` (41 410), `TRUCK &
+  preset=unrated` (300 620), `TRUCK sort=filepoints desc` (310 424),
+  `WERNER` offset 25 (433), `NIKO sort=fleet asc` (1299), `st.in=TX &
+  power_units.gte=10 & TRUCK` (982). All 8 returned the same `total` and the
+  same dot sequence as the local engine (`dots_match: true`), and every server
+  response carried `publication.generation = 20261229T032350Z-a264cb1b3855`.
+  Server latency through Cloudflare: 324, 464, 1403, 3555, 7663, 2797, 3929,
+  1549 ms. Two of the eight (`sort=filepoints` 7663 ms, `NIKO sort=fleet asc`
+  3929 ms) sit at or over the client's 4000 ms timeout, so the browser would
+  have fallen back on those two despite the server answering correctly.
 - **Still open.** Cold-cache and multi-minute sustained throughput through the
   real proxy; trimming the post-search browser Parquet reads on a server-served
   row.
