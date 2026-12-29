@@ -1,5 +1,7 @@
 # Changelog
 
+- **Typing in the search box no longer starts the carrier download on a server-configured build:** the prefetch gate read a flag that only flips after the first server call, so the first keystroke still fetched `carriers_details.parquet` (191 MB) before the shared server answered. The gate now reads the build config directly.
+
 - **Compact result rows no longer pull the carrier file for places they never show:** the inspection pulse read clear-run places whenever the history signal was ready, even in compact rows that render no place label. That read resolved `carriers_details.parquet` (191 MB) right after a server-served single match. Places are now loaded only by the expanded chart. No visible field changes.
 
 - **A server-answered one-carrier search no longer pulls the whole record dataset in the background:** a single match opens the record panel automatically, and the docket/fleet block used to start reading the local Parquet files immediately even when the search came from the shared server. It now waits for "Load full record details" (or an explicit row expand), so a one-carrier search no longer downloads ~350 MB of inspection and fleet files before you ask for them. Fields already returned by the search are unchanged.

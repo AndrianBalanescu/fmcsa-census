@@ -193,6 +193,14 @@ function isEnabled(): boolean {
   return !!base
 }
 
+/** True when the build embeds a shared server URL. Safe to call before the
+ * first search, unlike the `serverConfigured` ref which only fills in on the
+ * first `searchServerFirst`. */
+export function serverSearchConfigured(): boolean {
+  if (import.meta.server) return false
+  return !!baseUrl()
+}
+
 let loadTask: Promise<ServerLoad | null> | null = null
 let loadFetchedAt = 0
 

@@ -15,7 +15,10 @@ import { signalSearchIntent } from '~/composables/useDatasetCache'
 // shared server is configured the server answers first, so the prefetch only
 // fires if the search actually falls back locally (see resolveDataSource).
 function onSearchIntent() {
-  if (!serverConfigured.value) signalSearchIntent()
+  // serverConfigured only flips on the first searchServerFirst call, so read
+  // the build config directly here; otherwise the first keystroke on a
+  // server-configured build still kicked off the 191 MB prefetch.
+  if (!serverSearchConfigured()) signalSearchIntent()
 }
 import { refreshCategoryHits } from '~/composables/useCategoryGaps'
 import { HISTORY_QUICK_LISTS, publishedList, publishedListFromHash, publishedListPage } from '~/composables/usePublishedLists'
@@ -42,7 +45,7 @@ import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult 
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { useDeskSettings } from '~/composables/useDeskSettings'
-import { searchServerFirst, serverConfigured, serverLoad, serverFallbackReason, fetchServerLoad, type SearchSource } from '~/composables/useServerSearch'
+import { searchServerFirst, serverConfigured, serverSearchConfigured, serverLoad, serverFallbackReason, fetchServerLoad, type SearchSource } from '~/composables/useServerSearch'
 import { beginMainSearch, cancelMainSearch, finishMainSearch, recordSearchDuration } from '~/composables/useTabMeters'
 import { expireWorkerTransfers, resetTransferHighWater } from '~/composables/useLoadBudget'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
@@ -1254,7 +1257,7 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   beginMainSearch(startTime, searchSignal)
   resetTransferHighWater()
   results.value = []
-  serverPending.value = !!serverConfigured.value
+  serverPending.value = serverSearchConfigured()
 
   showSharedGroupModal.value = false
   if (query.value.trim() && !isAuto) saveHistory(query.value)
