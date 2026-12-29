@@ -1267,3 +1267,12 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
 - **Diagnostic residue check:** grep of all 54 production `_nuxt/*.js` chunks for
   `dataTrace` / `hsTrace` found none; both temporary diagnostics are absent
   from the deployed build (source also clean).
+
+- **Slow-sort repeat measurement and 20 s timeout (2026-12-29 09:15–09:17 UTC).**
+  `GET /api/search?q=TRUCK&sort=filepoints&order=desc&limit=25&offset=0` with a
+  browser User-Agent and site Origin, three back-to-back calls on the live
+  proxy: 15 185 ms, 14 094 ms, 7 502 ms (all 200). Together with the earlier
+  14 276 ms pass, that sort sits above the 12 s client budget most of the time,
+  so the browser discarded correct server answers and ran the ~90 s fallback.
+  `SEARCH_TIMEOUT_MS` is now 20 s (commit `617afba`, Pages run succeeded);
+  `identityTimer` stays 4 s and the busy cooldown stays 30 s.
