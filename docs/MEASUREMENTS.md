@@ -1159,6 +1159,19 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   inside observed real-proxy latency for the slow sort, and `max_per_ip: 2`
   refuses a third concurrent request from one address before the queue is
   reached. Still no cold-cache or multi-minute sustained run.
+- **Production hybrid enabled and verified on ohmycarrier.com** (2026-12-29
+  08:03 UTC commit `b7c5aba`; Pages deploy run 52478083982 succeeded; VM
+  `fmcsa-query.service` pinned to generation `20261229T032350Z-a264cb1b3855`
+  with `QUERY_CORS` for apex + www and the publication-identity build).
+  iBrowse QA `job_11ca6f22-c24`: deep link `/?mc=653914` auto-searched on the
+  shared server — meter `1 carrier · 986ms · server`, pill `Shared server
+  ready`, no fallback sentence, row DOT 1797219 / MC 653914; query service log
+  records `GET /api/search?q=653914&search_field=mc&limit=50&offset=0` 200 at
+  08:05:01Z. The session still pulled 228.7 MB of Parquet (191.2 MB
+  `carriers_details.parquet`, 18.0 MB `carrier_signals.parquet`, 7.7 MB
+  `safety.parquet`) over 153 requests for the record panels after the server
+  row returned, and `carrier_fleet_summary.parquet` returned 404 (absent from
+  the published generation; two console errors).
 - **Still open.** Cold-cache and multi-minute sustained throughput through the
-  real proxy; the healthy shared-server browser path was not part of these
-  staging runs.
+  real proxy; trimming the post-search browser Parquet reads on a server-served
+  row.
