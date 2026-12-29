@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useDeskSettings } from '~/composables/useDeskSettings'
 import { useCopyFlash } from '~/composables/useCopyFlash'
-import { observeSharedResize } from '~/composables/useSharedResize'
 import { getHistoryMix, type CarrierSearchResult, type HistoryMix, type MeanFilePointPlace, type SnapshotOosMarket } from '~/composables/useDuckDB'
 import EntityChip from '~/components/EntityChip.vue'
 import CarrierOosBadge from '~/components/CarrierOosBadge.vue'
@@ -134,14 +133,9 @@ const officers = computed(() => {
   return rows
 })
 
-const crowHost = ref<HTMLElement | null>(null)
-const toolsHost = ref<HTMLElement | null>(null)
 const pulseHost = ref<HTMLElement | null>(null)
 const pulseSeen = ref(false)
-const expandOnPulse = ref(false)
-const expandStyle = ref<Record<string, string> | undefined>(undefined)
 let pulseObserver: IntersectionObserver | undefined
-let fitStops: Array<() => void> = []
 
 function armPulse(el: HTMLElement | null) {
   pulseObserver?.disconnect()
@@ -157,78 +151,8 @@ function armPulse(el: HTMLElement | null) {
 
 watch(pulseHost, () => armPulse(pulseHost.value))
 
-function toolsNeededWidth(tools: HTMLElement): number {
-  const kids = [...tools.children] as HTMLElement[]
-  if (!kids.length) return 0
-  const style = getComputedStyle(tools)
-  const gap = Number.parseFloat(style.columnGap || style.gap || '0') || 0
-  const measure = (kid: HTMLElement): number => {
-    if (kid.classList.contains('insp-block') || kid.classList.contains('row-tools-left') || kid.classList.contains('row-tools-right')) {
-      const last = kid.querySelector('.last-insp')
-      const mix = kid.querySelector('.history-mix')
-      const inner = [...kid.children] as HTMLElement[]
-      const innerGap = Number.parseFloat(getComputedStyle(kid).columnGap || getComputedStyle(kid).gap || '0') || 0
-      const innerWidth = inner.reduce((sum, child) => {
-        if (child.classList.contains('insp-block')) {
-          const childLast = child.querySelector('.last-insp')
-          const childMix = child.querySelector('.history-mix')
-          return sum + Math.max(childLast?.scrollWidth ?? 0, childMix?.scrollWidth ?? 0)
-        }
-        return sum + child.offsetWidth
-      }, 0) + innerGap * Math.max(0, inner.length - 1)
-      return Math.max(innerWidth, Math.max(last?.scrollWidth ?? 0, mix?.scrollWidth ?? 0))
-    }
-    return kid.offsetWidth
-  }
-  return kids.reduce((sum, kid) => sum + measure(kid), 0) + gap * (kids.length - 1)
-}
-
-function placeExpand() {
-  const crow = crowHost.value
-  const tools = toolsHost.value
-  const pulse = pulseHost.value
-  if (!crow || !tools) return
-  const fits = toolsNeededWidth(tools) <= tools.clientWidth + 1
-  expandOnPulse.value = !fits
-  if (fits || !pulse) {
-    expandStyle.value = undefined
-    return
-  }
-  const chart = pulse.querySelector('.inspection-pulse') ?? pulse
-  const crowBox = crow.getBoundingClientRect()
-  const chartBox = chart.getBoundingClientRect()
-  expandStyle.value = {
-    position: 'absolute',
-    left: `${chartBox.left - crowBox.left + chartBox.width / 2}px`,
-    top: `${chartBox.top - crowBox.top + chartBox.height / 2}px`,
-    transform: 'translate(-50%, -50%)',
-    zIndex: '4',
-  }
-}
-
-function armFit() {
-  for (const stop of fitStops) stop()
-  fitStops = []
-  const crow = crowHost.value
-  const tools = toolsHost.value
-  if (!crow || !tools) {
-    placeExpand()
-    return
-  }
-  const cb = () => { placeExpand() }
-  fitStops.push(observeSharedResize(crow, cb))
-  fitStops.push(observeSharedResize(tools, cb))
-  if (pulseHost.value) fitStops.push(observeSharedResize(pulseHost.value, cb))
-  placeExpand()
-}
-
-watch([crowHost, toolsHost, pulseHost, pulseSeen, historyMix, () => props.open], () => {
-  void nextTick(() => armFit())
-})
 onBeforeUnmount(() => {
   pulseObserver?.disconnect()
-  for (const stop of fitStops) stop()
-  fitStops = []
   clearTimeout(copyTimer)
 })
 
@@ -239,7 +163,7 @@ const censusUrl = computed(() =>
 </script>
 
 <template>
-  <div ref="crowHost" class="crow omc-list" :class="{ open, 'expand-on-pulse': expandOnPulse }">
+  <div class="crow omc-list" :class="{ open }">
     <div class="who-wrap">
       <div class="who">
         <span class="who-name">
@@ -318,7 +242,7 @@ const censusUrl = computed(() =>
       <CategoryGapChips size="compact" :carrier="carrier" :market="market" />
       <InspectionPulse v-if="pulseSeen && detailsEnabled !== false" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
     </span>
-    <div ref="toolsHost" class="row-tools" @click.stop>
+    <div class="row-tools" @click.stop>
       <div class="row-tools-left">
         <slot name="watch" />
         <div class="insp-block">
@@ -335,8 +259,6 @@ const censusUrl = computed(() =>
       <button
         type="button"
         class="omc-expand"
-        :class="{ 'on-pulse': expandOnPulse }"
-        :style="expandStyle"
         :aria-expanded="open"
         :aria-label="open ? 'Collapse this carrier record' : 'Open this carrier record'"
         @click="emit('toggle')"
@@ -605,17 +527,34 @@ const censusUrl = computed(() =>
   }
 }
 @container desk (max-width: 720px) {
+  .row-tools {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    justify-items: stretch;
+  }
   .row-tools-left,
-  .row-tools-right { flex-wrap: wrap; }
+  .row-tools-right {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .row-tools .omc-expand { justify-self: start; }
   .insp-block :deep(.last-insp) {
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
   }
   .history-mix { white-space: normal; }
+  .stack.contact {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
   .facts .cell.phone,
   .facts .cell.email {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
@@ -640,7 +579,7 @@ const censusUrl = computed(() =>
   .officer-name { white-space: normal; overflow: visible; text-overflow: clip; }
   .facts .cell.phone,
   .facts .cell.email {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;

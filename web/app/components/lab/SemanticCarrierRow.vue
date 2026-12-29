@@ -1693,7 +1693,7 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-footer{padding:3px 10px}.scr-footer-vintage,.scr-footer-src{font-size:10px;color:#778592}.scr-crash-cats{display:flex;flex-direction:row;gap:10px;flex-wrap:wrap}.scr-crash-cat{gap:4px}.scr-crash-last{flex-basis:100%}
 .scr-recent{border-top:1px solid var(--scr-border);background:var(--omc-surface);padding:4px 10px 6px}
 .scr-recent header{display:flex;justify-content:space-between;align-items:baseline;gap:4px 8px;flex-wrap:wrap;margin-bottom:4px}.scr-recent header>span{display:flex;align-items:center;gap:5px;color:#536371;font-size:11px;font-weight:600}.scr-recent header small{font-size:10px;color:#7a8793}.scr-recent p{font-size:11px;color:#697987;margin:4px 0}
-@media(max-width:720px){.scr-header{flex-wrap:wrap}.scr-region{border-bottom:1px solid var(--scr-border)}}
+@media(max-width:720px){.scr-header{flex-wrap:wrap}.scr-region{border-bottom:1px solid var(--scr-border)}.scr-contact-line{order:1;flex-wrap:wrap}.scr-contact-line .scr-pair:has(.ec-phone),.scr-contact-line .scr-pair:has(.ec-email){flex:0 1 auto}.scr-address-line{order:2}}
 .scr-shippers{display:grid;gap:5px;border-top:1px solid var(--scr-border);padding-top:7px;margin-top:3px}
 .scr-shipper-chips{display:flex;flex-wrap:wrap;gap:4px}.scr-shipper-chip{font-size:10px;line-height:1.5;background:var(--omc-surface);border:1px solid #dce5e9;border-radius:4px;padding:1px 5px;color:#536371}.scr-shipper-chip b{color:#243c32;margin-left:3px;font-variant-numeric:tabular-nums}
 .scr-address-line :deep(.ec-addr-street),

@@ -285,7 +285,7 @@ const VIOLATION_CATEGORY_FIELDS: { key: string; field: string; label: string }[]
 ]
 
 // Newest rows in the three-year window. Older rows of a carrier past this count stay in the file.
-const FLEET_MAX_ROWS = 5000
+const FLEET_MAX_ROWS = 25000
 
 const RBKJ_MONTHS: Record<string, string> = {
   JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
@@ -336,11 +336,18 @@ async function fetchAllFleetRows(dot: number): Promise<any[] | null> {
   if (!located) return null
   const { conn, source } = located
   const columns = await unitSelect(conn, source)
+  const all = await availableColumns(conn, source)
+  const tie = [
+    all.has('report_state') ? 'report_state' : '',
+    all.has('report_number') ? 'report_number' : '',
+    'vin',
+    all.has('vin2') ? 'vin2' : ''
+  ].filter(Boolean).join(', ')
   const res = await conn.query(`
     SELECT ${columns}
     FROM '${source}'
     WHERE dot = ${dot} AND ymd >= ${fleetYearCutoff()}
-    ORDER BY ymd DESC
+    ORDER BY ymd DESC${tie ? ', ' + tie : ''}
     LIMIT ${FLEET_MAX_ROWS}
   `)
   return res.toArray()
@@ -733,11 +740,30 @@ async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA |
     const yearCounts: Record<string, number> = {}
     const distinctVins = new Set<string>()
     const records: RoadsideTractorRecord[] = []
+    const typeCounts: Record<'roadside' | 'vehicle' | 'body', Record<string, number>> = { roadside: {}, vehicle: {}, body: {} }
+    const bumpType = (kind: 'roadside' | 'vehicle' | 'body', label: string) => {
+      const text = label.trim()
+      if (!text) return
+      typeCounts[kind][text] = (typeCounts[kind][text] || 0) + 1
+    }
+    const toTypeList = (kind: 'roadside' | 'vehicle' | 'body'): FleetTypeBreakdown[] =>
+      Object.entries(typeCounts[kind])
+        .map(([label, count]) => ({ label, count }))
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
 
     const hits = await decodeHitsForRows(data)
     fleetDecodeHits = hits
     for (const r of data) {
       const rec = mapFleetRow(r, hits)
+      bumpType('roadside', String(r.unit_type_desc || ''))
+      bumpType('roadside', String(r.unit_type_desc2 || ''))
+      const hit1 = hits.get(vinPattern(String(r.vin || '').trim().toUpperCase()))
+      const hit2 = hits.get(vinPattern(String(r.vin2 || '').trim().toUpperCase()))
+      for (const hit of [hit1, hit2]) {
+        if (!hit) continue
+        bumpType('vehicle', hit.vehicleType)
+        bumpType('body', hit.bodyClass)
+      }
       makeCounts[rec.make] = (makeCounts[rec.make] || 0) + 1
       if (rec.vin.length === 17) distinctVins.add(rec.vin)
       if (rec.year) yearCounts[String(rec.year)] = (yearCounts[String(rec.year)] || 0) + 1
@@ -784,6 +810,9 @@ async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA |
       makes,
       models,
       vintage,
+      roadsideTypes: toTypeList('roadside'),
+      decodedVehicleTypes: toTypeList('vehicle'),
+      decodedBodyClasses: toTypeList('body'),
       records,
       units: groupFleetUnits(records, 'power'),
       seconds: groupFleetUnits(records, 'second')

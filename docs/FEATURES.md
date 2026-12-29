@@ -86,7 +86,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 
 | Feature | Status | Where | Artifact |
 |---|---|---|---|
-| Fleet type summary | live when a verified summary is available | `/` opened record | Separate roadside-recorded unit types and NHTSA-decoded vehicle types and body classes; counts are unit-slot sightings. Full roadside equipment remains a separate drilldown: Equipment opens full fleet unit cards, and the docket has its own “Load unit details” control for unit rows. Neither reads `roadside_units.parquet` on its own when the record opens or the docket expands; an unavailable summary shows unavailable and waits for that control. |
+| Fleet type summary | live when a verified summary is available | `/` opened record | Separate roadside-recorded unit types and NHTSA-decoded vehicle types and body classes; counts are unit-slot sightings. The full roadside drilldown computes the same three lists, so an undecoded VIN with a readable NHTSA vehicle type or body class (make blank) still contributes its type, and only genuinely blank fields stay unavailable. Full roadside equipment remains a separate drilldown: Equipment opens full fleet unit cards, and the docket has its own “Load unit details” control for unit rows. Neither reads `roadside_units.parquet` on its own when the record opens or the docket expands; an unavailable summary shows unavailable and waits for that control. |
 | Filing: name, DBA, address, phone, email, officers | live | list row, opened record | `carriers_details.parquet` |
 | Authority letters and commodity checks | live | opened record, filing sheet | `carriers_details.parquet` |
 | Insurance filings and broker bonds | live | opened record | `insurance_filings.parquet`, `broker_bonds.parquet` |

@@ -82,6 +82,7 @@ def verify_fleet_summary(summary: str, roadside: str, decode: str) -> None:
 
 def build_fleet_summary(roadside: str, decode: str, output: str) -> None:
     """Aggregate the same capped power-unit observations used by the browser."""
+    max_rows = 25000
     cutoff = (datetime.date.today().year - 2) * 10000 + 101
     temporary = output + '.part'
     roadside_sha256, roadside_bytes, decode_sha256, decode_bytes = _input_receipt(roadside, decode)
@@ -92,15 +93,17 @@ def build_fleet_summary(roadside: str, decode: str, output: str) -> None:
         has_roadside_types = {'unit_type_desc', 'unit_type_desc2'} <= columns
         type1 = "trim(coalesce(unit_type_desc, ''))" if 'unit_type_desc' in columns else "''"
         type2 = "trim(coalesce(unit_type_desc2, ''))" if 'unit_type_desc2' in columns else "''"
+        order_state = "report_state" if 'report_state' in columns else "''"
+        order_report = "report_number" if 'report_number' in columns else "''"
         con.execute(f"""
         COPY (
           WITH ranked AS (
             SELECT dot, ymd, upper(trim(coalesce(vin, ''))) vin, upper(trim(coalesce(vin2, ''))) vin2,
                    {type1} roadside_type, {type2} roadside_type2,
                    upper(trim(coalesce(unit_make, ''))) recorded,
-                   row_number() OVER (PARTITION BY dot ORDER BY ymd DESC) seq
+                   row_number() OVER (PARTITION BY dot ORDER BY ymd DESC, {order_state}, {order_report}, vin, vin2) seq
             FROM read_parquet('{road}') WHERE dot > 0 AND ymd >= {cutoff}
-          ), selected AS (SELECT * FROM ranked WHERE seq <= 5000), decoded AS (
+          ), selected AS (SELECT * FROM ranked WHERE seq <= {max_rows}), decoded AS (
             SELECT s.*, trim(coalesce(d.make, '')) decoded_make,
               trim(coalesce(d.model, '')) decoded_model,
               coalesce(nullif(trim(coalesce(d.engine_model, '')), ''),
@@ -113,7 +116,7 @@ def build_fleet_summary(roadside: str, decode: str, output: str) -> None:
               ON length(s.vin) = 17 AND d.pattern = substr(s.vin, 1, 8) || substr(s.vin, 10, 1)
             LEFT JOIN read_parquet('{dec}') d2
               ON length(s.vin2) = 17 AND d2.pattern = substr(s.vin2, 1, 8) || substr(s.vin2, 10, 1)
-            WHERE seq <= 5000
+            WHERE seq <= {max_rows}
           ), labeled AS (
             SELECT *, CASE WHEN decoded_make <> '' THEN decoded_make
               WHEN recorded IN ('FRHT','FREIGHTLIN','FREIG','FRTL','FRTV') THEN 'Freightliner'

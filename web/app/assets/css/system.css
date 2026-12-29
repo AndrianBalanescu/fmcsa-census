@@ -385,7 +385,13 @@ mark.omc-hit {
     min-width: min(100%, 240px);
     max-width: 100%;
     overflow: visible;
+    order: 1;
   }
+  .omc-list-scroll .crow .cell.addr { order: 2; }
+  .omc-list-scroll .crow > .facts { order: 3; }
+  .omc-list-scroll .crow .omc-counts { order: 4; }
+  .omc-list-scroll .crow .row-pulse { order: 5; }
+  .omc-list-scroll .crow > .row-tools { order: 6; }
   .omc-list-scroll .crow .who,
   .omc-list-scroll .crow .cell.addr,
   .omc-list-scroll .crow .stack,
@@ -414,8 +420,10 @@ mark.omc-hit {
   }
   .omc-list-scroll .crow > .facts > .stack {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
     min-width: 0;
   }
   .omc-list-scroll .crow .cell.addr { flex: 1 1 100%; }
@@ -468,7 +476,12 @@ mark.omc-hit {
 
 @container desk (max-width: 720px) {
   .omc-list-scroll .crow > .facts .cell.phone,
-  .omc-list-scroll .crow > .facts .cell.email { flex: 1 1 100%; }
+  .omc-list-scroll .crow > .facts .cell.email { flex: 1 1 auto; }
+  .omc-list-scroll .crow > .facts > .stack.contact {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    width: 100%;
+  }
 }
 
 @container desk (max-width: 560px) {

@@ -155,15 +155,23 @@ async function loadInspectionStates() {
     inspectionStatesError.value = error instanceof Error ? error.message : String(error)
   }
 }
+let summaryStarted = false
+function startSummary() {
+  if (summaryStarted) return
+  summaryStarted = true
+  // The fleet summary is one small per-USDOT range read; the docket, roadside
+  // and history files stay behind the explicit details request below.
+  void loadFleetSummary()
+}
 async function start() {
+  startSummary()
   if (started) return
   // A server-served single match opens this row before the visitor asks for
-  // details; reading fleet and docket Parquet then would pull ~350 MB for a
-  // record whose fields already arrived in the search answer.
+  // details; reading the docket Parquet then would pull ~350 MB for a record
+  // whose fields already arrived in the search answer.
   if (!props.detailsEnabled) return
   started = true
   const generation = carrierGeneration
-  void loadFleetSummary()
   // Queue the summary first; DuckDB work remains serialized on the shared connection.
   try {
     await loadInspections(null, 1)
@@ -227,6 +235,7 @@ watch(() => props.carrier.dot, () => {
   fleetLoading.value = false
   fleetDetailsLoading.value = false
   started = false
+  summaryStarted = false
   secondaryStarted.value = false
   void start()
 })
