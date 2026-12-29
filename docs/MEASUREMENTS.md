@@ -1383,3 +1383,17 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   (`useCarrierFleet.ts:687`), introduced by the concurrent fleet-summary work
   now that the file exists in the new generation; not from this session's
   changes.
+
+- **Fleet summary read is gated, and the byte gap source narrowed (2026-12-29
+  17:12 UTC).** `CarrierRecordRow.vue` (commit `cddb9f3` by the concurrent
+  session) calls `startSummary()` unconditionally when the row mounts, which
+  is what pulls `carrier_fleet_summary.parquet` (23.1 MB) on an opened
+  single-match record even before `detailsEnabled`; the docket/roadside/history
+  reads stay behind `detailsEnabled`. Not changed by this session. For the
+  remaining NET meter gap: the worker prelude broadcasts each XHR `done` size
+  once per request, and `connection.ts` adds every `data.bytes` where
+  `!data.done` as progress, so a range scan reports the same bytes twice in one
+  message shape; also `responseText.length` is used when `responseType` is
+  empty. The gap stayed ~20 MB before and after Timing-Allow-Origin, so it is
+  not a main-thread Resource Timing double count — it is in the worker
+  accounting path. Open.
