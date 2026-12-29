@@ -1326,3 +1326,33 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   reads of the same parquet, each counts. That is consistent with the observed
   51 MB meter over a 29.8 MB browser panel sum, but it has not been proven by a
   captured request list; it stays open.
+
+- **Cloudflare zone setup audit and header fixes (2026-12-29 16:53–17:01 UTC).**
+  Where `Timing-Allow-Origin` comes from: it is a Cloudflare **Transform Rule →
+  Modify Response Header** on `data.ohmycarrier.com`; S3/R2 object metadata cannot
+  set it, and the bucket (`transparentdot`) CORS policy only exposes
+  `ETag, Content-Length, Content-Range, Accept-Ranges` for origins
+  `ohmycarrier.com`, `www.ohmycarrier.com`, `transparentdot.pages.dev`,
+  `andrianbalanescu.github.io`, `localhost:3000`. Applied via the Zone Rulesets
+  API (`http_response_headers_transform`, PUT succeeded):
+  `(http.host eq "data.ohmycarrier.com" and (starts_with(http.request.uri.path, "/generations/") or starts_with(http.request.uri.path, "/data/")))`
+  set `Timing-Allow-Origin: https://ohmycarrier.com https://www.ohmycarrier.com`
+  (space-separated per spec; a first comma-separated attempt was corrected).
+  Verified: generation `meta.json` 200/HIT, parquet range GET 206/HIT and MISS,
+  `/data/generation.json` 200/DYNAMIC all carry the header; CORS still echoes
+  only the two site origins.
+  Also applied: `always_use_https: on` (plain HTTP now 301 for apex, www, data,
+  srv; checked after), `min_tls_version: 1.2`, HSTS via
+  `security_header` (`max_age 15552000, includeSubdomains false, preload false,
+  nosniff true`) — note the live apex already returns
+  `strict-transport-security: max-age=31536000; includeSubDomains; preload`
+  from the Pages app, so the zone value is only a floor. Not changed: `ssl` is
+  already `full`, `tls_1_3 on`, `security_level medium`, `cache_level
+  aggressive`, `brotli on`, `development_mode off`.
+  Cache rules: one Cache Rule exists for `data.ohmycarrier.com/generations*`
+  (`cache: true`, origin range requests on) and range GETs return HIT; no cache
+  rule exists for `srv.ohmycarrier.com` and none should — `/api/*` answers
+  `cache-control: no-store` and `cf-cache-status: DYNAMIC`, and caching live
+  search/load responses would serve stale quota state. The query server itself
+  has no result cache (only a per-process Parquet schema cache); there is no
+  server-side response caching today.
