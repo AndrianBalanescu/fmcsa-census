@@ -1366,3 +1366,20 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   Resource Timing now exposes `transferSize` for data fetches; the remaining gap
   is not yet explained (aborted/partial transfers and any page fetch also
   counted via `addNetBytes` are candidates). Open.
+
+- **HSTS correction and QA-404 attribution (2026-12-29 17:10–17:12 UTC).** The
+  zone-level `security_header` I set earlier (`max_age 15552000`,
+  `include_subdomains false`, `preload false`) replaced the apex Pages header
+  (`max-age=31536000; includeSubDomains; preload`) — verified emitted values:
+  all four hosts served `max-age=15552000`. Corrected to the stronger value
+  (`max_age 31536000`, `include_subdomains true`, `preload true`) and re-verified
+  on `ohmycarrier.com`, `www`, `data`, `srv`: all four now serve
+  `strict-transport-security: max-age=31536000; includeSubDomains; preload`.
+  The 9 failed requests in blocked QA `job_62266d31-def` were nine `_nuxt/*.js`
+  chunks fetched during a Pages deploy transition; all nine now answer 200 and
+  the current HTML references them — a deploy-propagation window, not a broken
+  build. The 53.0 MB baseline includes a new 23.1 MB
+  `carrier_fleet_summary.parquet` read that starts when the record opens
+  (`useCarrierFleet.ts:687`), introduced by the concurrent fleet-summary work
+  now that the file exists in the new generation; not from this session's
+  changes.
