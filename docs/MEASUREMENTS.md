@@ -1313,3 +1313,16 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   `ohmycarrier.com` still embeds `serverSearchUrl:"https://srv.ohmycarrier.com"`.
   The repin hook is now proven once end-to-end. The 15:25:15 timer tick saw
   `changed=true` inside the 6 h publish interval and deferred, as designed.
+
+- **Footer NET meter vs browser-measured bytes, code evidence (2026-12-29 15:26
+  UTC).** `useTabMeters` sums `PerformanceResourceTiming.transferSize` and the
+  worker's BroadcastChannel XHR byte counts. The data host
+  (`data.ohmycarrier.com`) sends no `Timing-Allow-Origin` header for the current
+  generation (`carpet_signals`, `inspection_pulse`, `trailer_seen` all lack it),
+  so cross-origin resource timing entries expose transferSize 0 and `take()`
+  contributes nothing for data files; the meter's data bytes come from the
+  worker XHR `done` broadcasts plus the explicit prefetch `addNetBytes`. Neither
+  path de-duplicates repeated range reads: if DuckDB issues overlapping range
+  reads of the same parquet, each counts. That is consistent with the observed
+  51 MB meter over a 29.8 MB browser panel sum, but it has not been proven by a
+  captured request list; it stays open.
