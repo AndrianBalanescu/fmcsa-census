@@ -1449,3 +1449,15 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   close the meter question, sum `performance.getEntriesByType('resource')`
   transferSize per name in the browser and compare with the footer number; no
   more code reading will settle it.
+
+- **Parity re-run on the live generation `20261229T152240Z-04894c80833b`
+  (2026-12-29 17:31 UTC).** Local `desk_search.search_carriers` against the VM
+  export of the same generation vs live `https://srv.ohmycarrier.com/api/search`
+  with a browser User-Agent and site Origin, 10 queries: `MC 653914` (1),
+  `1797219` dot (1), `NIKO` offset 0 and offset 10 (1316), `TRUCK & st.in=TX`
+  (41 762), `TRUCK & preset=unrated` (296 865), `TRUCK sort=filepoints desc`
+  (306 727), `NIKO sort=last_insp asc` (1316), `NIKO sort=mcs150 asc` (1316),
+  `NIKO sort=fleet desc` (1316). **10/10 match** — same totals, same dot
+  sequence, every response carries the live generation. Server latency
+  534, 572, 3156, 2961, 2003, 3299, 9060, 4806, 4868, 4958 ms; the filepoints
+  sort is 9.1 s this pass, inside the new 20 s client timeout.
