@@ -1212,3 +1212,21 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   hostnames are NXDOMAIN. Cloudflare account tunnels: `pocketflare` healthy
   (the VM tunnel, ingress `srv.ohmycarrier.com`→18788, `loadeta.com`→8090, else
   404), `checkago-homelab` healthy (separate homelab), four others down/inactive.
+
+- **Deep-link shape decides the 191 MB pull (2026-12-29 09:03–09:05 UTC).**
+  iBrowse QA `job_78210e58-52f` on `https://ohmycarrier.com/?q=653914`: one
+  `/api/search` 200 at t=1200 ms (363 ms), then only `carrier_signals.parquet`
+  (206 partial), `trailer_seen.parquet`, `inspection_pulse.parquet`,
+  `category_pool.json` and small JSON — **no `carriers_details.parquet` and no
+  `safety.parquet` request in the session**. The earlier trace run
+  `job_7c6db9b2-ebb` on `?mc=653914&dataTrace=1` (same build family) logged
+  `[dataTrace] resolve carriers_details` with stack
+  `searchCarriersInner` ← `searchCarriersWithTotal` ← `handleSearch`, and the
+  session fetched `carriers_details.parquet` three times (191.2 MB each, 716.1 MB
+  total in 420 requests) even though `/api/search` answered 200 at t=1195 ms.
+  So the residual pull is on the `mc`/`dot` deep-link path only: `handleSearch`
+  reaches the local branch (`serverAnswer` null) after the first server answer.
+  The `?mc=` path rewrites the URL (`updateUrlParams` keeps `mc` and adds `q`),
+  which re-fires the `route.query` watcher; the second `applyUrlState` →
+  `handleSearch` is where the local branch runs. Which field makes that second
+  `searchServerFirst` return null is not yet logged.
