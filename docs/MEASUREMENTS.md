@@ -1276,3 +1276,11 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   so the browser discarded correct server answers and ran the ~90 s fallback.
   `SEARCH_TIMEOUT_MS` is now 20 s (commit `617afba`, Pages run succeeded);
   `identityTimer` stays 4 s and the busy cooldown stays 30 s.
+
+- **Daily harvest now actually runs (2026-12-29 13:59 UTC).** After
+  `FAIL_REASON_FILE` was guarded under `set -u` and deployed to the VM, the
+  11:50 UTC run is still `activating` at 3.6M of 4,548,058 census records, with
+  repeated Socrata HTTP 429 retries at offsets 1800000 / 2600000 / 3600000.
+  `generation.json` in `/opt/fmcsa-census/data/export` is still
+  `20261229T032350Z-a264cb1b3855` (03:23 UTC), so the published generation has
+  not advanced yet — expected until this run completes and publishes.
