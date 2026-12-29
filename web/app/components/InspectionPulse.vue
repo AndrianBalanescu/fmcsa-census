@@ -322,7 +322,10 @@ async function load() {
     vehicleNow.value = v.vehicleClearNow
     driverNow.value = v.driverClearNow
   })
-  if (!props.compact || historyRunsReady()) void loadPlaces()
+  // Clear-run places are only rendered by the expanded chart. A compact row
+  // (including the single-match record panel) never shows them, so reading
+  // them would pull the carrier file for nothing.
+  if (!props.compact) void loadPlaces()
 }
 async function loadPlaces() {
   if (!historyRunsReady()) return
@@ -333,7 +336,7 @@ async function loadPlaces() {
   placeState.value = 'ready'
 }
 const stopRunWatch = whenHistoryRunsReady(() => {
-  if (placeState.value !== 'ready') void loadPlaces()
+  if (!props.compact && placeState.value !== 'ready') void loadPlaces()
 })
 onBeforeUnmount(() => stopRunWatch())
 watch(() => props.dot, () => { void load() }, { immediate: true })
