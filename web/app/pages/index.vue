@@ -1294,9 +1294,11 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
       sort: currentSort(),
       signal: searchSignal,
     })
-    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('dataTrace')) {
-      console.log('[hsTrace]', JSON.stringify({ seq: thisSeq, q: query.value, field: filters.searchField, server: !!serverAnswer, reason: serverFallbackReason.value, aborted: searchSignal.aborted }))
-    }
+    // A superseded search (another handleSearch aborted this one) must stop
+    // here. searchServerFirst returns null on abort, and without this check
+    // the local branch below would start resolving the large Parquet files
+    // for a search whose answer nobody will render.
+    if (searchSignal.aborted || thisSeq !== currentSearchSeq) return
     if (thisSeq === currentSearchSeq) {
       searchSource.value = serverAnswer ? 'server' : (serverConfigured.value ? 'local' : null)
       searchFallbackNote.value = serverAnswer || !serverConfigured.value ? null : serverFallbackReason.value

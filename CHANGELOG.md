@@ -1,5 +1,7 @@
 # Changelog
 
+- **A superseded search no longer starts the big carrier download:** on an `?mc=` deep link two `handleSearch` calls race; the first is aborted and its server answer is null, and it used to fall through into the local DuckDB branch, pulling `carriers_details.parquet` (191 MB, three times in one session). An aborted or superseded search now stops before the local branch. Result rows and the server-answered path are unchanged.
+
 - **Typing in the search box no longer starts the carrier download on a server-configured build:** the prefetch gate read a flag that only flips after the first server call, so the first keystroke still fetched `carriers_details.parquet` (191 MB) before the shared server answered. The gate now reads the build config directly.
 
 - **Compact result rows no longer pull the carrier file for places they never show:** the inspection pulse read clear-run places whenever the history signal was ready, even in compact rows that render no place label. That read resolved `carriers_details.parquet` (191 MB) right after a server-served single match. Places are now loaded only by the expanded chart. No visible field changes.
