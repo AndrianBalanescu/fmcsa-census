@@ -1398,3 +1398,19 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   is that the meter counts every completed XHR's `byteLength` including
   requests the QA network panel may not count (aborted/cancelled ones), which is
   not proven. Open.
+
+- **Two-load meter check and duplicate parquet reads (2026-12-29 17:13–17:17
+  UTC).** iBrowse QA `job_501bfd47-394` on `/?mc=653914`, two loads in one tab
+  (second reload): footer NET read **72 MB** with counter `1 · 0` on both
+  loads (does not reset or grow), while the browser measured **106.1 MB in
+  289 requests** for the first load and 106.1 MB in 293 for the reload — i.e.
+  the reload was mostly served from cache and the meter neither tracks the
+  real transfer nor resets. The network log lists
+  `carrier_fleet_summary.parquet` (23.1 MB) **twice** and
+  `carrier_signals.parquet` (18.0 MB) **twice** at full size in one load.
+  Recorded anomalies include aborted HEAD requests for both files. Cause of the
+  duplicate full reads is not yet identified (both are non-prefetchable files
+  read through DuckDB's HTTP filesystem; the `forceFullHTTPReads` comment in
+  `connection.ts` predicted one read per file per worker). Footer also shows
+  `SERVER - BROWSER -` with `1 · 0` after the reload (minor UI finding).
+  Not fixed.
