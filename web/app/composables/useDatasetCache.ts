@@ -233,7 +233,13 @@ export function prefetchMainParquet(filename: 'carriers_details.parquet' | 'safe
     prefetchedSet(db).add(remote)
     completedPrefetch.add(remote)
     // Route this fetch size into the tab's NET meter as well.
-    try { (await import('./useTabMeters')).addNetBytes(buf.byteLength) } catch { /* optional */ }
+    // Count these bytes once: mark the URL so Resource Timing skips the same
+    // fetch when Timing-Allow-Origin exposes its transferSize.
+    try {
+      const meters = await import('./useTabMeters')
+      meters.markNetUrlCounted(remote)
+      meters.addNetBytes(buf.byteLength)
+    } catch { /* optional */ }
     return remote
   })().catch((err) => {
     noteTransferFailed(filename, 'prefetch')

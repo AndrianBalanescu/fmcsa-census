@@ -40,11 +40,22 @@ let searchDetailAccum: SearchDurationDetail = { engineMs: 0, datasetMs: 0, query
 const seen = new Set<string>()
 let netStarted = false
 
+const explicitUrls = new Set<string>()
+
 function take(entry: PerformanceResourceTiming | PerformanceNavigationTiming) {
   const key = `${entry.entryType}|${entry.name}|${entry.startTime}`
   if (seen.has(key)) return
   seen.add(key)
+  // A download the code already counted through addNetBytes (the prefetch
+  // fetch) would otherwise be counted twice once a cross-origin response
+  // carries Timing-Allow-Origin and exposes a real transferSize.
+  if (explicitUrls.has(entry.name)) return
   addNetBytes(entry.transferSize > 0 ? entry.transferSize : 0)
+}
+
+/** Mark a URL whose bytes are counted explicitly, so Resource Timing skips it. */
+export function markNetUrlCounted(url: string) {
+  if (url) explicitUrls.add(url)
 }
 
 /** Add bytes observed outside Resource Timing (e.g. sync XHR inside the WASM worker). */
