@@ -157,6 +157,10 @@ async function loadInspectionStates() {
 }
 async function start() {
   if (started) return
+  // A server-served single match opens this row before the visitor asks for
+  // details; reading fleet and docket Parquet then would pull ~350 MB for a
+  // record whose fields already arrived in the search answer.
+  if (!props.detailsEnabled) return
   started = true
   const generation = carrierGeneration
   void loadFleetSummary()
@@ -178,6 +182,7 @@ async function startSecondary() {
   })
 }
 watch(() => [props.detailsEnabled, inspectionLoading.value] as const, () => { void startSecondary() })
+watch(() => props.detailsEnabled, (enabled) => { if (enabled) void start() })
 watch(() => props.focusQuery, async (query) => {
   if (!started || inspectionLoading.value) return
   const generation = carrierGeneration
