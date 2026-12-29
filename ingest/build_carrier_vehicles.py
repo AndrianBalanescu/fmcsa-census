@@ -138,30 +138,38 @@ def build_fleet_summary(roadside: str, decode: str, output: str) -> None:
             SELECT dot, count(*) total, count(DISTINCT vin) FILTER (WHERE length(vin) = 17) distinct_vins
             FROM labeled GROUP BY dot
           ), makes AS (
-            SELECT dot, make, count(*) count, min(seq) first_seen FROM labeled GROUP BY dot, make
+            SELECT dot, make, count(*) count,
+              count(DISTINCT CASE WHEN length(vin) = 17 THEN vin END) vins,
+              min(seq) first_seen
+            FROM labeled GROUP BY dot, make
           ), models AS (
-            SELECT dot, make, model, count(*) count, min(seq) first_seen FROM labeled GROUP BY dot, make, model
+            SELECT dot, make, model, count(*) count,
+              count(DISTINCT CASE WHEN length(vin) = 17 THEN vin END) vins,
+              min(seq) first_seen
+            FROM labeled GROUP BY dot, make, model
           ), years AS (
             SELECT dot, vehicle_year, count(*) count FROM labeled WHERE vehicle_year IS NOT NULL GROUP BY dot, vehicle_year
           ), type_sightings AS (
-            SELECT dot, 'roadside' kind, roadside_type label FROM labeled UNION ALL
-            SELECT dot, 'roadside', roadside_type2 FROM labeled UNION ALL
-            SELECT dot, 'vehicle', vehicle_type FROM labeled UNION ALL
-            SELECT dot, 'vehicle', vehicle_type2 FROM labeled UNION ALL
-            SELECT dot, 'body', body_class FROM labeled UNION ALL
-            SELECT dot, 'body', body_class2 FROM labeled
+            SELECT dot, 'roadside' kind, roadside_type label, vin FROM labeled UNION ALL
+            SELECT dot, 'roadside', roadside_type2, vin2 FROM labeled UNION ALL
+            SELECT dot, 'vehicle', vehicle_type, vin FROM labeled UNION ALL
+            SELECT dot, 'vehicle', vehicle_type2, vin2 FROM labeled UNION ALL
+            SELECT dot, 'body', body_class, vin FROM labeled UNION ALL
+            SELECT dot, 'body', body_class2, vin2 FROM labeled
           ), type_counts AS (
-            SELECT dot, kind, label, count(*) count FROM type_sightings WHERE label <> '' GROUP BY dot, kind, label
+            SELECT dot, kind, label, count(*) count,
+              count(DISTINCT CASE WHEN length(vin) = 17 THEN vin END) vins
+            FROM type_sightings WHERE label <> '' GROUP BY dot, kind, label
           )
           SELECT t.dot, {cutoff} cutoff, t.total, t.distinct_vins,
             '{roadside_sha256}' roadside_sha256, {roadside_bytes} roadside_bytes,
             '{decode_sha256}' decode_sha256, {decode_bytes} decode_bytes,
-            (SELECT to_json(list(struct_pack(make := m.make, count := m.count) ORDER BY m.first_seen)) FROM makes m WHERE m.dot=t.dot) makes,
-            (SELECT to_json(list(struct_pack(make := m.make, model := m.model, count := m.count) ORDER BY m.first_seen)) FROM models m WHERE m.dot=t.dot) models,
+            (SELECT to_json(list(struct_pack(make := m.make, count := m.count, vins := m.vins) ORDER BY m.first_seen)) FROM makes m WHERE m.dot=t.dot) makes,
+            (SELECT to_json(list(struct_pack(make := m.make, model := m.model, count := m.count, vins := m.vins) ORDER BY m.first_seen)) FROM models m WHERE m.dot=t.dot) models,
             coalesce((SELECT to_json(list(struct_pack(year := y.vehicle_year, count := y.count) ORDER BY y.vehicle_year DESC)) FROM years y WHERE y.dot=t.dot), '[]') AS "years",
-            CASE WHEN {str(has_roadside_types).lower()} THEN coalesce((SELECT to_json(list(struct_pack(label := c.label, count := c.count) ORDER BY c.count DESC, c.label)) FROM type_counts c WHERE c.dot=t.dot AND c.kind='roadside'), '[]') ELSE NULL END roadside_types,
-            coalesce((SELECT to_json(list(struct_pack(label := c.label, count := c.count) ORDER BY c.count DESC, c.label)) FROM type_counts c WHERE c.dot=t.dot AND c.kind='vehicle'), '[]') decoded_vehicle_types,
-            coalesce((SELECT to_json(list(struct_pack(label := c.label, count := c.count) ORDER BY c.count DESC, c.label)) FROM type_counts c WHERE c.dot=t.dot AND c.kind='body'), '[]') decoded_body_classes
+            CASE WHEN {str(has_roadside_types).lower()} THEN coalesce((SELECT to_json(list(struct_pack(label := c.label, count := c.count, vins := c.vins) ORDER BY c.vins DESC, c.count DESC, c.label)) FROM type_counts c WHERE c.dot=t.dot AND c.kind='roadside'), '[]') ELSE NULL END roadside_types,
+            coalesce((SELECT to_json(list(struct_pack(label := c.label, count := c.count, vins := c.vins) ORDER BY c.vins DESC, c.count DESC, c.label)) FROM type_counts c WHERE c.dot=t.dot AND c.kind='vehicle'), '[]') decoded_vehicle_types,
+            coalesce((SELECT to_json(list(struct_pack(label := c.label, count := c.count, vins := c.vins) ORDER BY c.vins DESC, c.count DESC, c.label)) FROM type_counts c WHERE c.dot=t.dot AND c.kind='body'), '[]') decoded_body_classes
           FROM totals t ORDER BY t.dot
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD)
         """)

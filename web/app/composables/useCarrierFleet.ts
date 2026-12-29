@@ -11,7 +11,10 @@ import { getPublishedArtifactGeneration, readPublishedJson } from './usePublishe
 
 export interface FleetMakeBreakdown {
   make: string
+  /** Roadside sightings for this make in the selected window. One VIN counts at every stop. */
   count: number
+  /** Distinct 17-character power-unit VINs seen under this make. Null on a summary written before this field existed, not zero. */
+  vins: number | null
   percent: number
   color: string
 }
@@ -21,7 +24,10 @@ export interface FleetModelBreakdown {
   model: string
   /** Four characters of the VIN, positions 4–7, when the label came from that code. */
   series: string
+  /** Roadside sightings for this model in the selected window. One VIN counts at every stop. */
   count: number
+  /** Distinct 17-character power-unit VINs seen under this model. Null on a summary written before this field existed, not zero. */
+  vins: number | null
   percent: number
 }
 
@@ -33,7 +39,10 @@ export interface FleetVintageBreakdown {
 
 export interface FleetTypeBreakdown {
   label: string
+  /** Nonblank unit-slot sightings carrying this label in the selected window. */
   count: number
+  /** Distinct 17-character VINs behind those sightings. Null on a summary written before this field existed, not zero. */
+  vins: number | null
 }
 
 export interface RoadsideTractorRecord {
@@ -618,17 +627,18 @@ export async function fetchTopTractorModels(dotNumber: number, limit = 3): Promi
     if (!rows.length) return []
     const hits = await decodeHitsForRows(rows)
     fleetDecodeHits = hits
-    const counts = new Map<string, { make: string; model: string; count: number }>()
+    const counts = new Map<string, { make: string; model: string; count: number; vins: Set<string> }>()
     for (const r of rows) {
       const rec = mapFleetRow(r, hits)
       const key = `${rec.make}::${rec.model}`
-      const b = counts.get(key)
-      if (b) b.count++
-      else counts.set(key, { make: rec.make, model: rec.model, count: 1 })
+      let b = counts.get(key)
+      if (!b) { b = { make: rec.make, model: rec.model, count: 0, vins: new Set() }; counts.set(key, b) }
+      b.count++
+      if (rec.vin.length === 17) b.vins.add(rec.vin)
     }
     return [...counts.values()]
-      .map(m => ({ ...m, series: seriesCode(m.model), percent: Math.round((m.count / rows.length) * 100) }))
-      .sort((a, b) => b.count - a.count)
+      .map(m => ({ make: m.make, model: m.model, count: m.count, vins: m.vins.size, series: seriesCode(m.model), percent: Math.round((m.count / rows.length) * 100) }))
+      .sort((a, b) => b.vins - a.vins || b.count - a.count)
       .slice(0, limit)
   } catch (err) {
     console.warn(`Could not fetch top tractor models for DOT ${cleanDot}:`, err)
@@ -703,16 +713,16 @@ async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetS
     const total = Number(row.total)
     // A tie on the cutoff date may pick different rows in the two query plans.
     if (total >= FLEET_MAX_ROWS) return { kind: 'unavailable', reason: 'capped' }
-    const makes = (JSON.parse(String(row.makes)) as { make: string; count: number }[])
-      .map(m => ({ make: m.make, count: Number(m.count), percent: Math.round(Number(m.count) / total * 100), color: getBrandColor(m.make) }))
-      .sort((a, b) => b.count - a.count)
-    const models = (JSON.parse(String(row.models)) as { make: string; model: string; count: number }[])
-      .map(m => ({ make: m.make, model: m.model, series: seriesCode(m.model), count: Number(m.count), percent: Math.round(Number(m.count) / total * 100) }))
-      .sort((a, b) => b.count - a.count)
+    const makes = (JSON.parse(String(row.makes)) as { make: string; count: number; vins?: number }[])
+      .map(m => ({ make: m.make, count: Number(m.count), vins: m.vins == null ? null : Number(m.vins), percent: Math.round(Number(m.count) / total * 100), color: getBrandColor(m.make) }))
+      .sort((a, b) => (b.vins ?? -1) - (a.vins ?? -1) || b.count - a.count)
+    const models = (JSON.parse(String(row.models)) as { make: string; model: string; count: number; vins?: number }[])
+      .map(m => ({ make: m.make, model: m.model, series: seriesCode(m.model), count: Number(m.count), vins: m.vins == null ? null : Number(m.vins), percent: Math.round(Number(m.count) / total * 100) }))
+      .sort((a, b) => (b.vins ?? -1) - (a.vins ?? -1) || b.count - a.count)
     const vintage = (JSON.parse(String(row.years)) as { year: number; count: number }[])
       .map(y => ({ year: Number(y.year), count: Number(y.count), percent: Math.round(Number(y.count) / total * 100) }))
       .sort((a, b) => b.year - a.year)
-    const parseTypes = (value: unknown): FleetTypeBreakdown[] | null => value == null ? null : (JSON.parse(String(value)) as FleetTypeBreakdown[]).map(item => ({ label: String(item.label), count: Number(item.count) }))
+    const parseTypes = (value: unknown): FleetTypeBreakdown[] | null => value == null ? null : (JSON.parse(String(value)) as { label: string; count: number; vins?: number }[]).map(item => ({ label: String(item.label), count: Number(item.count), vins: item.vins == null ? null : Number(item.vins) }))
     return { kind: 'summary', data: { dot, totalUnitsInspected: total, distinctVins: Number(row.distinct_vins), makes, models, vintage, roadsideTypes: parseTypes(row.roadside_types), decodedVehicleTypes: parseTypes(row.decoded_vehicle_types), decodedBodyClasses: parseTypes(row.decoded_body_classes), records: null, units: null, seconds: null } }
   }, 32)
 }
@@ -736,42 +746,53 @@ async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA |
     if (!data.length) return null
 
     const makeCounts: Record<string, number> = {}
+    const makeVins: Record<string, Set<string>> = {}
     const modelCounts: Record<string, { make: string; model: string; count: number }> = {}
+    const modelVins: Record<string, Set<string>> = {}
     const yearCounts: Record<string, number> = {}
     const distinctVins = new Set<string>()
     const records: RoadsideTractorRecord[] = []
     const typeCounts: Record<'roadside' | 'vehicle' | 'body', Record<string, number>> = { roadside: {}, vehicle: {}, body: {} }
-    const bumpType = (kind: 'roadside' | 'vehicle' | 'body', label: string) => {
+    const typeVins: Record<'roadside' | 'vehicle' | 'body', Record<string, Set<string>>> = { roadside: {}, vehicle: {}, body: {} }
+    const bumpType = (kind: 'roadside' | 'vehicle' | 'body', label: string, vin: string) => {
       const text = label.trim()
       if (!text) return
       typeCounts[kind][text] = (typeCounts[kind][text] || 0) + 1
+      const clean = vin.trim().toUpperCase()
+      if (clean.length === 17) (typeVins[kind][text] ||= new Set()).add(clean)
     }
     const toTypeList = (kind: 'roadside' | 'vehicle' | 'body'): FleetTypeBreakdown[] =>
       Object.entries(typeCounts[kind])
-        .map(([label, count]) => ({ label, count }))
-        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+        .map(([label, count]) => ({ label, count, vins: typeVins[kind][label]?.size ?? 0 }))
+        .sort((a, b) => b.vins - a.vins || b.count - a.count || a.label.localeCompare(b.label))
 
     const hits = await decodeHitsForRows(data)
     fleetDecodeHits = hits
     for (const r of data) {
       const rec = mapFleetRow(r, hits)
-      bumpType('roadside', String(r.unit_type_desc || ''))
-      bumpType('roadside', String(r.unit_type_desc2 || ''))
-      const hit1 = hits.get(vinPattern(String(r.vin || '').trim().toUpperCase()))
-      const hit2 = hits.get(vinPattern(String(r.vin2 || '').trim().toUpperCase()))
-      for (const hit of [hit1, hit2]) {
+      const vin1 = String(r.vin || '').trim().toUpperCase()
+      const vin2 = String(r.vin2 || '').trim().toUpperCase()
+      bumpType('roadside', String(r.unit_type_desc || ''), vin1)
+      bumpType('roadside', String(r.unit_type_desc2 || ''), vin2)
+      const hit1 = hits.get(vinPattern(vin1))
+      const hit2 = hits.get(vinPattern(vin2))
+      for (const [hit, vin] of [[hit1, vin1], [hit2, vin2]] as const) {
         if (!hit) continue
-        bumpType('vehicle', hit.vehicleType)
-        bumpType('body', hit.bodyClass)
+        bumpType('vehicle', hit.vehicleType, vin)
+        bumpType('body', hit.bodyClass, vin)
       }
       makeCounts[rec.make] = (makeCounts[rec.make] || 0) + 1
-      if (rec.vin.length === 17) distinctVins.add(rec.vin)
+      if (rec.vin.length === 17) {
+        distinctVins.add(rec.vin)
+        ;(makeVins[rec.make] ||= new Set()).add(rec.vin)
+      }
       if (rec.year) yearCounts[String(rec.year)] = (yearCounts[String(rec.year)] || 0) + 1
       const modelKey = `${rec.make}::${rec.model}`
       if (!modelCounts[modelKey]) {
         modelCounts[modelKey] = { make: rec.make, model: rec.model, count: 0 }
       }
       modelCounts[modelKey].count++
+      if (rec.vin.length === 17) (modelVins[modelKey] ||= new Set()).add(rec.vin)
       records.push(rec)
     }
 
@@ -780,20 +801,22 @@ async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA |
       .map(([m, cnt]) => ({
         make: m,
         count: cnt,
+        vins: makeVins[m]?.size ?? 0,
         percent: Math.round((cnt / total) * 100),
         color: getBrandColor(m)
       }))
-      .sort((a, b) => b.count - a.count)
+      .sort((a, b) => b.vins - a.vins || b.count - a.count)
 
-    const models: FleetModelBreakdown[] = Object.values(modelCounts)
-      .map(m => ({
+    const models: FleetModelBreakdown[] = Object.entries(modelCounts)
+      .map(([key, m]) => ({
         make: m.make,
         model: m.model,
         series: seriesCode(m.model),
         count: m.count,
+        vins: modelVins[key]?.size ?? 0,
         percent: Math.round((m.count / total) * 100)
       }))
-      .sort((a, b) => b.count - a.count)
+      .sort((a, b) => b.vins - a.vins || b.count - a.count)
 
     const vintage: FleetVintageBreakdown[] = Object.entries(yearCounts)
       .map(([yr, cnt]) => ({

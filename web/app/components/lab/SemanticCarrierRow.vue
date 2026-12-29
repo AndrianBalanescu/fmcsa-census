@@ -393,6 +393,17 @@ function equipmentMatch(text: string): boolean {
 }
 
 const drawerModels = computed(() => (props.fleet?.models ?? []).filter(model => equipmentMatch(`${model.make} ${model.model} ${model.series}`)))
+
+/** Compact "LABEL 2 VIN · 3×" line. VINs lead because they are the vehicles; sightings trail. */
+function typeLine(list: { label: string; count: number; vins: number | null }[] | null | undefined): string {
+  if (list == null) return 'not in this summary'
+  if (!list.length) return 'none'
+  return list
+    .map(x => x.vins == null
+      ? `${x.label} ${x.count}×`
+      : `${x.label} ${x.vins}${x.count !== x.vins ? ` · ${x.count}×` : ''}`)
+    .join('  ·  ')
+}
 const drawerUnits = computed(() => (props.fleet?.units ?? []).filter(unit => equipmentMatch(`${unitLine(unit)} ${unit.vin} ${unit.recordedMake}`)))
 const drawerSeconds = computed(() => (props.fleet?.seconds ?? []).filter(unit => equipmentMatch(`${unitLine(unit)} ${unit.vin} ${unit.recordedMake}`)))
 
@@ -725,7 +736,7 @@ const CENSUS_JSON_URL = computed(() =>
                 :key="m.make"
                 class="scr-makes-seg"
                 :style="{ width: m.percent + '%', backgroundColor: m.color }"
-                :title="`${m.make}: ${m.count} sightings of ${fleet.totalUnitsInspected} (${m.percent}%). Same VIN counted at each stop.`"
+                :title="`${m.make}: ${m.vins} distinct VINs, ${m.count} sightings of ${fleet.totalUnitsInspected} (${m.percent}%). Same VIN counted at each stop.`"
               />
             </div>
             <div class="scr-makes-legend">
@@ -733,10 +744,10 @@ const CENSUS_JSON_URL = computed(() =>
                 v-for="m in fleet.makes.slice(0, 4)"
                 :key="'lg-' + m.make"
                 class="scr-makes-item"
-                :title="`${m.make}: ${m.count} roadside sightings`"
+                :title="m.vins == null ? `${m.make}: ${m.count} roadside sightings` : `${m.make}: ${m.vins} distinct VIN${m.vins === 1 ? '' : 's'} across ${m.count} roadside sighting${m.count === 1 ? '' : 's'}. Same VIN counted at each stop.`"
               >
                 <i :style="{ backgroundColor: m.color }" />
-                {{ m.make }} <b>{{ m.count }}</b>
+                {{ m.make }} <b>{{ m.vins ?? m.count }}</b><small v-if="m.vins != null && m.count !== m.vins"> · {{ m.count }}×</small><small v-else-if="m.vins == null"> sightings</small>
               </span>
             </div>
           </div>
@@ -765,10 +776,9 @@ const CENSUS_JSON_URL = computed(() =>
           </div>
 
           <template v-if="fleet">
-            <div class="scr-fleet-note" title="Counts are unit-slot sightings in selected roadside rows, not distinct vehicles or ownership. Blanks are omitted. Federal recorded types and NHTSA VIN-decoded fields are separate sources.">
-              <div>Federal roadside unit types: <template v-if="fleet.roadsideTypes == null">not in this summary</template><template v-else-if="!fleet.roadsideTypes.length">none recorded</template><template v-else>{{ fleet.roadsideTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
-              <div>NHTSA decoded vehicle types: <template v-if="fleet.decodedVehicleTypes == null">not in this summary</template><template v-else-if="!fleet.decodedVehicleTypes.length">none decoded</template><template v-else>{{ fleet.decodedVehicleTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
-              <div>NHTSA decoded body classes: <template v-if="fleet.decodedBodyClasses == null">not in this summary</template><template v-else-if="!fleet.decodedBodyClasses.length">none decoded</template><template v-else>{{ fleet.decodedBodyClasses.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+            <div class="scr-fleet-types" title="Distinct 17-character VINs, then unit-slot sightings where they differ. Roadside is the federal recorded field; NHTSA body class is the VIN decode. NHTSA vehicle type is the coarse parent of body class (TRUCK/TRAILER) and stays in the equipment drawer. Blanks are omitted.">
+              <div class="scr-ft-row"><span>Roadside</span><b>{{ typeLine(fleet.roadsideTypes) }}</b></div>
+              <div class="scr-ft-row"><span>NHTSA body</span><b>{{ typeLine(fleet.decodedBodyClasses) }}</b></div>
             </div>
             <button
               type="button"
@@ -968,7 +978,7 @@ const CENSUS_JSON_URL = computed(() =>
       <SideListDrawer
         :open="listDrawer === 'models'"
         title="Equipment on those sightings"
-        note="One row per model, power-unit VIN, or second-unit VIN in this carrier's loaded window. A count is stops, not trucks held, and it is not the 24-month inspection total or the filed fleet. The same truck counts again at every stop."
+        note="Distinct VINs first; the × count is stops for the same VIN. Not ownership and not the filed fleet."
         @close="listDrawer = null"
       >
         <input v-model="equipmentQuery" type="search" class="scr-drawer-search" placeholder="Filter models and VINs" aria-label="Filter models and VINs">
@@ -986,6 +996,12 @@ const CENSUS_JSON_URL = computed(() =>
             <b>{{ hit.sightings.toLocaleString('en-US') }}</b>
           </NuxtLink>
         </div>
+        <p class="scr-units-title">Types</p>
+        <div class="scr-fleet-types scr-fleet-types--drawer">
+          <div class="scr-ft-row"><span>Roadside</span><b>{{ typeLine(fleet?.roadsideTypes) }}</b></div>
+          <div class="scr-ft-row"><span>NHTSA type</span><b>{{ typeLine(fleet?.decodedVehicleTypes) }}</b></div>
+          <div class="scr-ft-row"><span>NHTSA body</span><b>{{ typeLine(fleet?.decodedBodyClasses) }}</b></div>
+        </div>
         <p class="scr-units-title">Models</p>
         <div class="scr-drawer-list">
           <div v-for="m in drawerModels" :key="m.make + '--' + m.model" class="scr-drawer-row">
@@ -996,7 +1012,7 @@ const CENSUS_JSON_URL = computed(() =>
             >{{ m.make }} {{ m.model }}</a>
             <span class="scr-drawer-actions">
               <button v-if="m.series" type="button" @click="openSeries(m)">Carriers</button>
-              <b>{{ m.count }}</b>
+              <b :title="m.vins == null ? `${m.count} roadside sightings` : `${m.vins} distinct VIN${m.vins === 1 ? '' : 's'} · ${m.count} roadside sighting${m.count === 1 ? '' : 's'}`">{{ m.vins ?? m.count }}<small v-if="m.vins != null && m.count !== m.vins"> · {{ m.count }}×</small></b>
             </span>
           </div>
         </div>
@@ -1509,6 +1525,19 @@ const CENSUS_JSON_URL = computed(() =>
 }
 .scr-makes-item i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
 .scr-makes-item b { color: var(--scr-text); }
+.scr-makes-item small { font-size: 10px; color: var(--scr-faint); font-variant-numeric: tabular-nums; }
+.scr-fleet-types {
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 11px; line-height: 1.3; color: var(--scr-muted);
+}
+.scr-ft-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px; align-items: baseline; }
+.scr-ft-row > span {
+  font-size: 10px; font-weight: 650; letter-spacing: 0.02em;
+  text-transform: uppercase; color: var(--scr-faint);
+  white-space: nowrap;
+}
+.scr-ft-row > b { font-weight: 600; color: var(--scr-text); min-width: 0; overflow-wrap: anywhere; }
+.scr-fleet-types--drawer { margin: 2px 0 6px; }
 
 .scr-models { display: flex; flex-direction: column; gap: 3px; }
 .scr-models-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
