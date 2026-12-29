@@ -1356,3 +1356,13 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   search/load responses would serve stale quota state. The query server itself
   has no result cache (only a per-process Parquet schema cache); there is no
   server-side response caching today.
+
+- **Post-Timing-Allow-Origin meter check (2026-12-29 17:09 UTC).** iBrowse QA
+  `job_d7675cc6-8c3` on `/?mc=653914` (new generation, includes the other
+  session's fleet-summary read): browser measured **53.0 MB in 145 requests**,
+  led by `carrier_fleet_summary.parquet` 23.1 MB and `carrier_signals.parquet`
+  18.0 MB; footer NET meter showed **73 MB** — still above the measured total
+  (was 51 vs 29.8 before). `Timing-Allow-Origin` is live on the data host, so
+  Resource Timing now exposes `transferSize` for data fetches; the remaining gap
+  is not yet explained (aborted/partial transfers and any page fetch also
+  counted via `addNetBytes` are candidates). Open.
