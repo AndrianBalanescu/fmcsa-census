@@ -159,17 +159,16 @@ let summaryStarted = false
 function startSummary() {
   if (summaryStarted) return
   summaryStarted = true
-  // The fleet summary is one small per-USDOT range read; the docket, roadside
-  // and history files stay behind the explicit details request below.
+  // Resolve the summary only after the visitor requests details.
   void loadFleetSummary()
 }
 async function start() {
-  startSummary()
   if (started) return
   // A server-served single match opens this row before the visitor asks for
-  // details; reading the docket Parquet then would pull ~350 MB for a record
-  // whose fields already arrived in the search answer.
+  // details; reading the fleet summary or docket Parquet then pulls large
+  // files for data that was not requested.
   if (!props.detailsEnabled) return
+  startSummary()
   started = true
   const generation = carrierGeneration
   // Queue the summary first; DuckDB work remains serialized on the shared connection.
