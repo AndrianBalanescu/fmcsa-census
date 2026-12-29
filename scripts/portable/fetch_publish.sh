@@ -51,6 +51,47 @@ start_qcmobile_check() {
     nohup "$PYTHON" "$PROJECT_DIR/scripts/qcmobile_sample.py" >>"$STATE_DIR/export/qcmobile-check.log" 2>&1 &
     log "QCMobile check started in background pid $!"
 }
+
+# The browser verifies the query server's publication identity against the page's
+# generation. A new generation without this step would leave the server pinned to
+# the old data and every server answer would be rejected as a mismatch.
+sync_query_service() {
+    local query_root="${QUERY_SERVICE_ROOT:-/opt/fmcsa-query}"
+    local data_dir="$query_root/data"
+    if [[ ! -d "$data_dir" || ! -f "$STATE_DIR/export/generation.json" || ! -f "$STATE_DIR/export/publication-manifest.json" ]]; then
+        return 0
+    fi
+    local staging
+    staging="$(mktemp -d "${data_dir}.next.XXXXXX")"
+    local name
+    for name in generation.json publication-manifest.json carriers_details.parquet meta.json safety.parquet \
+        carrier_signals.parquet carrier_vehicles.parquet inspections_history.parquet roadside_units.parquet \
+        vin_plate_index.parquet inactive_census.parquet category_pool.json snapshot_stats.json changes.parquet \
+        carrier_shippers.parquet broker_bonds.parquet; do
+        if [[ ! -f "$STATE_DIR/export/$name" ]]; then
+            rm -rf "$staging"
+            log "WARNING: query service not repinned: missing export/$name"
+            return 0
+        fi
+        cp "$STATE_DIR/export/$name" "$staging/$name"
+    done
+    chmod 755 "$staging"
+    chmod 644 "$staging"/*
+    mv "$data_dir" "${data_dir}.previous"
+    mv "$staging" "$data_dir"
+    if command -v systemctl >/dev/null && systemctl cat fmcsa-query.service >/dev/null 2>&1; then
+        if systemctl restart fmcsa-query.service; then
+            log "Query service repinned to generation $GENERATION"
+        else
+            rm -rf "$data_dir"
+            mv "${data_dir}.previous" "$data_dir"
+            systemctl restart fmcsa-query.service || true
+            log "WARNING: query service restart failed after repin; restored previous data"
+            return 0
+        fi
+    fi
+    rm -rf "${data_dir}.previous"
+}
 trap 'rc=$?; trap - ERR; log "FAILED mode=$MODE exit=$rc line=$LINENO" >&2; write_harvest_status failed "${STAGE:-unknown}" "$rc" "$LINENO" "${METADATA_FILE:-}" || true; exit "$rc"' ERR
 case "$MODE" in run|harvest|rebuild|check|watch|verify) ;; *) echo 'Usage: fetch_publish.sh [run|harvest|rebuild|check|watch|verify]' >&2; exit 64;; esac
 cd "$PROJECT_DIR"
@@ -570,4 +611,5 @@ fi
 STAGE="done"
 write_harvest_status "${PUBLISH_OUTCOME:-published}" done 0 "" "$STATE_DIR/export/source_versions.json"
 log "DONE generation=$GENERATION"
+sync_query_service
 start_qcmobile_check
