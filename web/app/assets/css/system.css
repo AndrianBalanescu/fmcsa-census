@@ -475,6 +475,12 @@ mark.omc-hit {
 }
 
 @container desk (max-width: 720px) {
+  .carrier-workspace .crow .omc-expand {
+    min-width: 44px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 12px;
+  }
   .omc-list-scroll .crow > .facts .cell.phone,
   .omc-list-scroll .crow > .facts .cell.email { flex: 1 1 auto; }
   .omc-list-scroll .crow > .facts > .stack.contact {

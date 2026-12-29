@@ -766,9 +766,9 @@ const CENSUS_JSON_URL = computed(() =>
 
           <template v-if="fleet">
             <div class="scr-fleet-note" title="Counts are unit-slot sightings in selected roadside rows, not distinct vehicles or ownership. Blanks are omitted. Federal recorded types and NHTSA VIN-decoded fields are separate sources.">
-              <div>Federal roadside unit types: <template v-if="fleet.roadsideTypes == null">unavailable</template><template v-else-if="!fleet.roadsideTypes.length">none recorded</template><template v-else>{{ fleet.roadsideTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
-              <div>NHTSA decoded vehicle types: <template v-if="fleet.decodedVehicleTypes == null">unavailable</template><template v-else-if="!fleet.decodedVehicleTypes.length">none decoded</template><template v-else>{{ fleet.decodedVehicleTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
-              <div>NHTSA decoded body classes: <template v-if="fleet.decodedBodyClasses == null">unavailable</template><template v-else-if="!fleet.decodedBodyClasses.length">none decoded</template><template v-else>{{ fleet.decodedBodyClasses.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+              <div>Federal roadside unit types: <template v-if="fleet.roadsideTypes == null">not in this summary</template><template v-else-if="!fleet.roadsideTypes.length">none recorded</template><template v-else>{{ fleet.roadsideTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+              <div>NHTSA decoded vehicle types: <template v-if="fleet.decodedVehicleTypes == null">not in this summary</template><template v-else-if="!fleet.decodedVehicleTypes.length">none decoded</template><template v-else>{{ fleet.decodedVehicleTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+              <div>NHTSA decoded body classes: <template v-if="fleet.decodedBodyClasses == null">not in this summary</template><template v-else-if="!fleet.decodedBodyClasses.length">none decoded</template><template v-else>{{ fleet.decodedBodyClasses.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
             </div>
             <button
               type="button"

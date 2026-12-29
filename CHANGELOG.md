@@ -1,5 +1,7 @@
 # Changelog
 
+- **Fleet type lines name their state instead of one shared "unavailable".** A null list now reads `not in this summary` (older summary without that column), an empty list reads `none recorded` or `none decoded`, and a record-level summary problem keeps its specific reason (`capped`, `stale`, `unverified`, `missing`). On narrow screens the `Expand`/`Collapse` control grew to a 40 px hit target so it is tappable. The numbers and sources are unchanged.
+
 - **A freshly published manifest no longer fails verification on a cached 404:** the public data host can answer 404 with a 4-hour negative cache for an object uploaded seconds earlier, so the publisher's own read-back failed on the new `publication-manifest.json` after a full upload. The read-back now retries once with a cache-busting query string when a GET returns 404, which distinguishes a stale negative cache from a genuinely absent object. The verified set of files and their receipts are unchanged.
 
 - **Mobile carrier rows stop stacking into thin columns and the collapse button no longer covers the inspection pulse:** below 1000 px the compact row now puts officers first, the address directly under them, then DOT and MC on one line and phone and email side by side, then the counts, pulse, and a footer split into its own rows; the floating `Collapse`/`Expand` button that used to be positioned on top of the inspection rank chart is gone and sits in the footer. The opened record's contact block keeps address after officers on narrow screens. Desktop layout is unchanged.
