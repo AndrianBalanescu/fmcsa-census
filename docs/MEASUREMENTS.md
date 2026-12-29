@@ -1428,3 +1428,11 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   carrier signals + ~12 MB of inspection_pulse/trailer_seen/DuckDB extension —
   still large, but not duplicated. The 53 vs 106 discrepancy between QA runs and
   the footer NET meter reading 72 MB remain open.
+
+- **QA F3 clarified (2026-12-29 17:19 UTC).** The `1 · 0` values in the footer are
+  the labelled `Server · Browser` split (1 server-answered search, 0
+  browser-answered); the label is in the deployed bundle (`_nuxt/BSnVPNMi.js`
+  contains `Server · Browser`) and in `SearchMeters.vue`. `SERVER - BROWSER -`
+  quoted after reload is the same block rendered with a placeholder dash when the
+  value is null, not a lost figure — a display nit, not a broken counter. The
+  NET meter reading 72 MB vs 53 MB measured stays open.
