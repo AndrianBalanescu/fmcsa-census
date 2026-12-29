@@ -1461,3 +1461,22 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   sequence, every response carries the live generation. Server latency
   534, 572, 3156, 2961, 2003, 3299, 9060, 4806, 4868, 4958 ms; the filepoints
   sort is 9.1 s this pass, inside the new 20 s client timeout.
+
+- **End-user acceptance path on live production (2026-12-29 17:33–17:36 UTC).**
+  Two iBrowse runs against ohmycarrier.com, no typing and no clicks:
+  (1) `/?q=NIKO` (`job_24e9de4f-15d`): auto-started search finished, page read
+  `50 shown of 1,316 · 4.68s`, no fallback sentence, no console errors; first
+  rendered row NIKO LOGISTICS CORPORATION (DOT 3246954) matches the server's
+  first row for the same query (total 1316, `publication.generation`
+  `20261229T152240Z-04894c80833b`). Session transfer 59.2 MB in 132 requests
+  (inspection_pulse 29.7 MB, carrier_signals 18.0 MB).
+  (2) `/?q=ZZZZQQQXX` (`job_8f537b6c-823`): empty state text `No Carriers
+  Found`, helper `Try a different term, or clear a state or fleet filter.`,
+  meter `0 carriers · 2.78s`, no error UI, 0 console errors, 9.8 MB in
+  119 requests (parquet wasm extension 3.2 MB, analytics JSONs).
+  Minor accepted-path findings, both open: the `search-engine` span carries
+  `role=status` + `aria-label` (`Answered by the shared server` / `Answered in
+  this browser`) but the QA a11y extraction reported the icon element itself as
+  having a null accessible name (it likely read the inner `aria-hidden` SVG);
+  and the footer shows `2.25M Carrier Records` while the tab shows `2.26M`
+  (pre-existing rounding, unrelated to hybrid).
