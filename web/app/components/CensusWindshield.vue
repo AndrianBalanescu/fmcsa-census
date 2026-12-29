@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { formatBytes, formatSearchDuration, useTabMeters } from '~/composables/useTabMeters'
-import { useLoadBudget } from '~/composables/useLoadBudget'
+import { useLoadBudget, datasetDisplayName } from '~/composables/useLoadBudget'
 
 const props = defineProps<{
   label: string
   censusRows?: number | null
   inspectionRows?: number | null
+  serverPending?: boolean
 }>()
 
 const {
@@ -49,7 +50,7 @@ onUnmounted(() => {
 })
 
 function friendlyFile(file: string): string {
-  return file || 'dataset file'
+  return datasetDisplayName(file)
 }
 
 const elapsedMs = computed(() => {
@@ -65,6 +66,7 @@ const currentTransfer = computed(() =>
 )
 
 const phaseLabel = computed(() => {
+  if (props.serverPending) return 'Asking the shared server…'
   if (searchStartedAt.value == null) return props.label
   const transfer = downloadProgress.value?.files[0]
   if (searchPhase.value === 'dataset' || (searchPhase.value === 'engine' && transfer)) {
@@ -87,7 +89,7 @@ const progressPercent = computed(() => {
   if (progressTotal.value == null || progressTotal.value <= 0) return null
   return Math.min(100, Math.round((progressLoaded.value / progressTotal.value) * 100))
 })
-const hasProgress = computed(() => currentTransfer.value != null && (downloadProgress.value?.files.length ?? 0) > 0)
+const hasProgress = computed(() => !props.serverPending && currentTransfer.value != null && (downloadProgress.value?.files.length ?? 0) > 0)
 
 const progressDetail = computed(() => {
   if (!hasProgress.value) return ''
@@ -150,7 +152,7 @@ const lastBreakdown = computed(() => {
     <div v-else-if="searchPhase !== 'idle' || label" class="load-progress subtle">
       <div class="bar indeterminate" role="progressbar" aria-label="Search in progress"><span /></div>
       <div class="progress-copy">
-        <span>{{ searchPhase === 'query' ? 'No active download — scanning locally in DuckDB' : 'Working on the request' }}</span>
+        <span>{{ props.serverPending ? 'Checking the shared query server first' : (searchPhase === 'query' ? 'No active download — scanning locally in DuckDB' : 'Working on the request') }}</span>
       </div>
     </div>
 

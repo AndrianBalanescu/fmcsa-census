@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { datasetDisplayName } from '~/composables/useLoadBudget'
 import {
   downloadDatasetForOffline,
   formatDatasetBytes,
@@ -108,7 +109,7 @@ onMounted(refresh)
     <ul v-if="inventory" class="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
       <li v-for="copy in inventory.copies" :key="copy.filename" class="px-4 py-3 bg-slate-50">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <strong class="font-mono text-[13px] text-slate-900">{{ copy.filename }}</strong>
+          <strong class="text-[13px] text-slate-900" :title="copy.filename">{{ datasetDisplayName(copy.filename) }}</strong>
           <span class="text-[11px] font-semibold uppercase tracking-wide" :class="copy.matchesPublication ? 'text-emerald-800' : 'text-slate-500'">
             {{ copy.matchesPublication ? 'Matches this publication' : (copy.localBytes != null ? 'Different from this publication' : 'Not stored here') }}
           </span>

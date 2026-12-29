@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
 import { X } from 'lucide-vue-next'
-import { useLoadBudget } from '~/composables/useLoadBudget'
+import { useLoadBudget, datasetDisplayName } from '~/composables/useLoadBudget'
 
 const { sheetOpen, fileRows, gateRows, measuredTotal, publishedStarted, latestTransfers, closeSheet, formatBytes, gateLabel } = useLoadBudget()
 
@@ -60,7 +60,7 @@ function transferStateLabel(state: string): string {
               </thead>
               <tbody>
                 <tr v-for="row in latestTransfers" :key="`${row.file}-${row.source}`">
-                  <td><code>{{ row.file }}</code></td>
+                  <td><code :title="row.file">{{ datasetDisplayName(row.file) }}</code></td>
                   <td>{{ row.source }}</td>
                   <td>{{ transferStateLabel(row.state) }}</td>
                   <td>{{ formatBytes(row.loadedBytes) }}</td>
@@ -85,7 +85,7 @@ function transferStateLabel(state: string): string {
               </thead>
               <tbody>
                 <tr v-for="row in fileRows" :key="row.file">
-                  <td><code>{{ row.file }}</code></td>
+                  <td><code :title="row.file">{{ datasetDisplayName(row.file) }}</code></td>
                   <td>{{ startedLabel(row.startedAt) }}</td>
                   <td>{{ row.resolveCount || '—' }}</td>
                   <td>{{ row.measuredHits ? formatBytes(row.measuredBytes) : '—' }}</td>
@@ -112,7 +112,7 @@ function transferStateLabel(state: string): string {
               <tbody>
                 <tr v-for="row in gateRows" :key="`${row.widget}-${row.file}`" :class="{ on: row.started }">
                   <td>{{ row.widget }}</td>
-                  <td><code>{{ row.file }}</code></td>
+                  <td><code :title="row.file">{{ datasetDisplayName(row.file) }}</code></td>
                   <td>{{ row.when }}</td>
                   <td><span class="lb-gate" :class="row.gate">{{ gateLabel(row.gate) }}</span></td>
                   <td>{{ row.publishedBytes != null ? formatBytes(row.publishedBytes) : '—' }}</td>

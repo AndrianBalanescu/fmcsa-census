@@ -7,6 +7,7 @@ interface HeapMemory {
 }
 
 export type SearchPhase = 'idle' | 'engine' | 'dataset' | 'query'
+export type SearchKind = 'server' | 'local'
 export interface SearchDurationDetail {
   engineMs: number
   datasetMs: number
@@ -20,6 +21,9 @@ const searchTotalMs = ref(0)
 const searchLastMs = ref<number | null>(null)
 const searchAverageMs = computed(() => searchCount.value ? searchTotalMs.value / searchCount.value : null)
 const searchFirstMs = ref<number | null>(null)
+const serverSearchCount = ref(0)
+const localSearchCount = ref(0)
+const searchLastKind = ref<SearchKind | null>(null)
 const searchLastDetail = ref<SearchDurationDetail | null>(null)
 const searchDetailCount = ref(0)
 const searchEngineTotalMs = ref(0)
@@ -76,6 +80,9 @@ export function useTabMeters() {
     searchCount: readonly(searchCount), searchTotalMs: readonly(searchTotalMs),
     searchLastMs: readonly(searchLastMs), searchAverageMs,
     searchFirstMs: readonly(searchFirstMs),
+    serverSearchCount: readonly(serverSearchCount),
+    localSearchCount: readonly(localSearchCount),
+    searchLastKind: readonly(searchLastKind),
     searchLastDetail: readonly(searchLastDetail),
     searchDetailCount: readonly(searchDetailCount),
     avgEngineMs, avgDatasetMs, avgQueryMs,
@@ -85,10 +92,13 @@ export function useTabMeters() {
 }
 
 /** Successful, current main-search completions only; one scoped retry is one search. */
-export function recordSearchDuration(elapsedMs: number, detail?: SearchDurationDetail) {
+export function recordSearchDuration(elapsedMs: number, detail?: SearchDurationDetail, kind: SearchKind = 'local') {
   if (!import.meta.client || !Number.isFinite(elapsedMs) || elapsedMs < 0) return
   if (searchCount.value === 0) searchFirstMs.value = elapsedMs
   searchCount.value += 1
+  searchLastKind.value = kind
+  if (kind === 'server') serverSearchCount.value += 1
+  else localSearchCount.value += 1
   searchTotalMs.value += elapsedMs
   searchLastMs.value = elapsedMs
   if (detail) {

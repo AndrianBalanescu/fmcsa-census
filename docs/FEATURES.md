@@ -36,7 +36,7 @@ On generation `20261222T180846Z-9c457c6b4842`, measured 2026-12-22 from that gen
 | Privacy & browser storage page | live | `/privacy`, footer | what stays in this browser, what the page address discloses, how to clear it; no advertising tracking claim taken beyond the source inventory |
 | Report & corrections route | live | `/report`, footer | splits app errors, federal-source disputes (DataQs), and private concerns; names `hi@ohmycarrier.com`; delivery is an operational check, not proved by the link |
 | Export snapshot receipt | live | `/` CSV, copied JSON | dataset generation, snapshot time, export time, source label; NULL stays blank; cell-formula guard |
-| Shared tab-lifetime search meters and live loading widget | live | main search `CensusWindshield` loading component and global footer below Heap/CPU/Net | counts completed main searches, first search, last duration, average, summed elapsed time, and average setup/files/query phase split; both surfaces share the same in-memory meters. During a search the loading widget names the live phase (engine, dataset file, SQL scan), elapsed time, and real download progress (received/total bytes from the type-ahead fetch or worker XHR events) with a Load details link. Reload resets them; route navigation preserves them. No storage or network telemetry. |
+| Shared tab-lifetime search meters and live loading widget | live | main search `CensusWindshield` loading component and global footer below Heap/CPU/Net | counts completed main searches (server and browser both counted, with the split shown), first search, last duration, average, summed elapsed time, and average setup/files/query phase split for browser searches; both surfaces share the same in-memory meters. Loading and download text names the friendly dataset (for example "carrier records"), not the raw Parquet filename; while the shared server is being asked the widget says "Asking the shared server…" and shows no file progress. Reload resets them; route navigation preserves them. No storage or network telemetry. |
 | Delayed offline-download offer during main search | retired | removed from `/` | The nine-second offer is removed entirely; Settings downloads remain available. |
 | Inactive registration lookup for an exact DOT or MC | live | `/`, Settings toggle | `inactive_census.parquet` |
 | Paste two or more USDOTs in the search box, max 100 | live | `/` | `?dots=` |
@@ -155,7 +155,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Inspection and crash touch rows, 30 days, no old value | live | harvest | `changes.parquet` |
 | GET JSON query service | live | `scripts/query_api.py`, not the static site | published Parquet dir |
 | Server-first carrier search | enhancement | `GET /api/search` on `scripts/query_api.py`; the desk asks it first when `NUXT_PUBLIC_SERVER_SEARCH_URL` is set, requires the server's pinned publication identity to match the page's selected generation and receipt, and falls back to DuckDB-WASM | receipt-verified pinned Parquet dir |
-| Shared server load indicator and fallback | live | `GET /api/load`; desk pill shows ready / busy / at capacity and names the engine that answered | `scripts/query_api.py` |
+| Shared server load indicator and fallback | live | `GET /api/load`; a small state dot in the search input carries ready / busy / at capacity in its tooltip, and a server or laptop icon names the engine that answered | `scripts/query_api.py` |
 
 ## Lab
 

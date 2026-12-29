@@ -11,6 +11,12 @@ import { formatInsurance, highlightMatch as highlightCarrierText } from '~/compo
 import { filePoints, meanFilePoints } from '~/composables/useFilePoints'
 import { prewarmDuckDB } from '~/composables/duckdb/connection'
 import { signalSearchIntent } from '~/composables/useDatasetCache'
+// Typing prefetches the 191 MB carrier file for a browser search. When the
+// shared server is configured the server answers first, so the prefetch only
+// fires if the search actually falls back locally (see resolveDataSource).
+function onSearchIntent() {
+  if (!serverConfigured.value) signalSearchIntent()
+}
 import { refreshCategoryHits } from '~/composables/useCategoryGaps'
 import { HISTORY_QUICK_LISTS, publishedList, publishedListFromHash, publishedListPage } from '~/composables/usePublishedLists'
 import { DESK_MIX, DESK_MIX_NOTE, isDeskMix } from '~/data/desk-mix'
@@ -51,6 +57,7 @@ import { isSnapshotPreset, snapshotPresetLabel, type SnapshotPresetId } from '~/
 import { boardStepCacheKey, boardStepLabel, boardStepQuery, parseBoardStep, type BoardStep } from '~/composables/useBoardStep'
 import {
   Search, Truck, ShieldCheck, ExternalLink, Zap, Phone, Mail, BookOpen, Info,
+  Server, Laptop,
   User, AlertCircle, CheckCircle2, XCircle, Star, History, SlidersHorizontal,
   Check, Code2, Share2, Trash2, X, ClipboardList,
   AlertTriangle, ShieldAlert, Award, ChevronDown, ChevronUp, Eye, Building2,
@@ -138,6 +145,8 @@ async function runQcCompare(c: CarrierSearchResult) {
 // Query & State
 const query = ref('')
 const loading = ref(false)
+/** True while the shared server is being asked; suppresses local parquet progress text. */
+const serverPending = ref(false)
 const results = ref<CarrierSearchResult[]>([])
 const searched = ref(false)
 const expandedDot = ref<number | null>(null)
@@ -1079,23 +1088,33 @@ const searchMeter = computed(() => {
     ? `${shown.toLocaleString()} shown of ${total.toLocaleString()}`
     : shown === 1 ? '1 carrier' : `${shown.toLocaleString()} carriers`
   const time = searchTimeMs.value < 1000 ? `${searchTimeMs.value}ms` : `${(searchTimeMs.value / 1000).toFixed(2)}s`
-  const engine = searchSource.value ? (searchSource.value === 'server' ? ' · server' : ' · in browser') : ''
-  return `${count} · ${time}${engine}`
+  return `${count} · ${time}`
 })
 
-/** Live capacity of the shared query server, or an empty string when it is not configured. */
-const serverLoadLabel = computed(() => {
+/** Live capacity of the shared query server. Text lives only in the tooltip;
+ * the input shows a small state dot so it does not crowd the search box. */
+const serverLoadState = computed(() => {
   if (!serverConfigured.value || !serverLoad.value) return ''
   const load = serverLoad.value
-  if (!load.accepting || load.level === 'high') return 'Shared server at capacity'
-  if (load.level === 'medium') return 'Shared server busy'
-  return 'Shared server ready'
+  if (!load.accepting || load.level === 'high') return 'high'
+  if (load.level === 'medium') return 'medium'
+  return 'low'
 })
 
 const serverLoadTitle = computed(() => {
   const load = serverLoad.value
   if (!load) return 'No answer from the shared query server yet.'
-  return `${load.active} of ${load.max_active} query slots busy, ${load.queued} waiting. Above the limit a search runs in this browser.`
+  const state = load.accepting && load.level !== 'high'
+    ? (load.level === 'medium' ? 'Shared server busy' : 'Shared server ready')
+    : 'Shared server at capacity'
+  return `${state}. ${load.active} of ${load.max_active} query slots busy, ${load.queued} waiting. Above the limit a search runs in this browser.`
+})
+
+/** Which engine answered the current result, shown as an icon in the input. */
+const searchEngineLabel = computed(() => {
+  if (searchSource.value === 'server') return 'Answered by the shared server'
+  if (searchSource.value === 'local') return 'Answered in this browser'
+  return ''
 })
 
 const searchStatusTitle = computed(() => {
@@ -1235,6 +1254,7 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   beginMainSearch(startTime, searchSignal)
   resetTransferHighWater()
   results.value = []
+  serverPending.value = !!serverConfigured.value
 
   showSharedGroupModal.value = false
   if (query.value.trim() && !isAuto) saveHistory(query.value)
@@ -1274,6 +1294,7 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
     if (thisSeq === currentSearchSeq) {
       searchSource.value = serverAnswer ? 'server' : (serverConfigured.value ? 'local' : null)
       searchFallbackNote.value = serverAnswer || !serverConfigured.value ? null : serverFallbackReason.value
+      serverPending.value = false
       if (serverAnswer) fetchServerLoad()
     }
     let outcome: { rows: CarrierSearchResult[]; total: number } | null = serverAnswer
@@ -1332,13 +1353,18 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
       const done = finishMainSearch()
       expireWorkerTransfers()
       searchTimeMs.value = Math.round(done.elapsedMs)
-      // The tab meters describe this browser's engine (setup, files, query).
-      // A server answer has no local breakdown, so it does not enter those averages.
-      if (searchSource.value !== 'server') recordSearchDuration(done.elapsedMs, done.detail)
+      // The browser breakdown (setup, files, query) belongs to local searches.
+      // Server answers record only the total time and the server kind.
+      recordSearchDuration(
+        done.elapsedMs,
+        searchSource.value === 'server' ? undefined : done.detail,
+        searchSource.value === 'server' ? 'server' : 'local'
+      )
       hasMoreResults.value = outcome.rows.length === PAGE_SIZE
     }
   } catch (err: any) {
     if (thisSeq === currentSearchSeq) {
+      serverPending.value = false
       cancelMainSearch()
       expireWorkerTransfers()
     }
@@ -1349,6 +1375,7 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
   } finally {
     if (searchAbort === searchController) searchAbort = null
     if (thisSeq === currentSearchSeq) {
+      serverPending.value = false
       loading.value = false
     }
   }
@@ -2596,18 +2623,30 @@ async function loadMoreCarriers() {
                 :placeholder="searchField === 'officer' ? 'Officer name' : (searchField === 'phone' ? 'Phone' : (searchField === 'email' ? 'Email on filing' : (searchField === 'dot' ? 'USDOT number' : (searchField === 'mc' ? 'MC number' : (searchField === 'vehicle' ? 'VIN or plate' : 'USDOT, MC, name, phone…')))))"
                 class="search-query"
                 autofocus
-                @input="signalSearchIntent()"
-                @pointerdown="signalSearchIntent()"
+                @input="onSearchIntent()"
+                @pointerdown="onSearchIntent()"
                 @keydown.enter.prevent="handleSearch()"
               />
               <span v-if="searchMeter" class="search-meter" role="status" :title="searchStatusTitle">{{ searchMeter }}</span>
               <span
-                v-if="serverLoadLabel"
-                class="search-meter"
-                :data-level="serverLoad?.level"
+                v-if="serverLoadState"
+                class="server-state"
+                :data-level="serverLoadState"
                 role="status"
+                :aria-label="serverLoadTitle"
                 :title="serverLoadTitle"
-              >{{ serverLoadLabel }}</span>
+              ></span>
+              <span
+                v-if="searchEngineLabel"
+                class="search-engine"
+                :data-source="searchSource"
+                role="status"
+                :aria-label="searchEngineLabel"
+                :title="searchEngineLabel"
+              >
+                <Server v-if="searchSource === 'server'" class="w-3.5 h-3.5" aria-hidden="true" />
+                <Laptop v-else class="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
               <button
                 v-if="query"
                 type="button"
@@ -2891,6 +2930,7 @@ async function loadMoreCarriers() {
             :label="activeTab === 'favorites' ? 'Loading the USDOTs on this list…' : 'Reading the census file…'"
             :census-rows="datasetMeta?.row_counts?.carriers_details"
             :inspection-rows="datasetMeta?.row_counts?.inspections_history"
+            :server-pending="serverPending"
           />
         </div>
 

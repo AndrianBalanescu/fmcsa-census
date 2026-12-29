@@ -391,3 +391,36 @@ export function gateLabel(gate: LoadGate): string {
   if (gate === 'medium') return 'medium'
   return 'heavy'
 }
+
+const DATASET_DISPLAY_NAMES: Record<string, string> = {
+  'carriers_details.parquet': 'carrier records',
+  'safety.parquet': 'safety summary',
+  'carrier_signals.parquet': 'carrier insights',
+  'carrier_vehicles.parquet': 'vehicle list',
+  'inspections_history.parquet': 'inspection history',
+  'inspection_pulse.parquet': 'inspection pulse',
+  'inspection_violations.parquet': 'inspection violations',
+  'violations.parquet': 'violation groups',
+  'roadside_units.parquet': 'roadside stops',
+  'vin_plate_index.parquet': 'VIN and plate index',
+  'vin_decode.parquet': 'VIN decodes',
+  'inactive_census.parquet': 'inactive carriers',
+  'changes.parquet': 'change ledger',
+  'carrier_shippers.parquet': 'shipper records',
+  'broker_bonds.parquet': 'broker bonds',
+  'carrier_fleet_summary.parquet': 'fleet summary',
+  'footer_stats.json': 'snapshot statistics',
+  'snapshot_stats.json': 'snapshot statistics',
+  'category_pool.json': 'category pool',
+  'meta.json': 'dataset details',
+  'harvest-status.json': 'harvest status',
+  'publication-manifest.json': 'publication receipt',
+  'generation.json': 'dataset pointer',
+  'change-feed-meta.json': 'change feed metadata'
+}
+
+/** User-facing name for a published artifact; the raw filename stays in tooltips. */
+export function datasetDisplayName(file: string): string {
+  if (!file) return 'dataset'
+  return DATASET_DISPLAY_NAMES[file] ?? file.replace(/\.(parquet|json)$/, '').replace(/[_-]+/g, ' ')
+}
