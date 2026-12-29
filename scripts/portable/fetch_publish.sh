@@ -26,7 +26,7 @@ write_harvest_status() {
         FAIL_REASON_FILE="$STATE_DIR/export/harvest-failure-reason.json"
     fi
     local fail_reason=""
-    if [[ -n "$FAIL_REASON_FILE" && -f "$FAIL_REASON_FILE" ]]; then
+    if [[ -n "${FAIL_REASON_FILE:-}" && -f "$FAIL_REASON_FILE" ]]; then
         fail_reason="$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("code",""))' "$FAIL_REASON_FILE" 2>/dev/null || true)"
     fi
     [[ -n "$fail_reason" ]] && args+=(--reason "$fail_reason")

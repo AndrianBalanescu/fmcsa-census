@@ -176,6 +176,10 @@ function samePublication(answer: unknown, selected: PublicationIdentity): boolea
 const COOLDOWN_MS = 30_000
 let cooledUntil = 0
 
+/** Measured real-proxy answers through srv.ohmycarrier.com reach 7.7 s for
+ * filepoints sorts, so a 4 s budget discarded correct server rows. */
+const SEARCH_TIMEOUT_MS = 12_000
+
 function baseUrl(): string {
   const config = useRuntimeConfig()
   const raw = String((config.public as Record<string, unknown>).serverSearchUrl || '').trim()
@@ -285,7 +289,7 @@ export async function searchServerFirst(args: ServerSearchArgs): Promise<Carrier
   const base = baseUrl()
   const url = `${base}/api/search?${deskQueryString(args.query, args.filters, args.limit, args.offset, args.sort)}`
   const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), 4000)
+  const timer = setTimeout(() => timeout.abort(), SEARCH_TIMEOUT_MS)
   const signals: AbortSignal[] = [timeout.signal]
   if (args.signal) signals.push(args.signal)
   const merged = typeof AbortSignal.any === 'function' ? AbortSignal.any(signals) : timeout.signal
