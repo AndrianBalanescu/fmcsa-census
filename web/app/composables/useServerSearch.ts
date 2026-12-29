@@ -176,9 +176,10 @@ function samePublication(answer: unknown, selected: PublicationIdentity): boolea
 const COOLDOWN_MS = 30_000
 let cooledUntil = 0
 
-/** Measured real-proxy answers through srv.ohmycarrier.com reach 7.7 s for
- * filepoints sorts, so a 4 s budget discarded correct server rows. */
-const SEARCH_TIMEOUT_MS = 12_000
+/** Measured real-proxy answers through srv.ohmycarrier.com: the
+ * `sort=filepoints` row took 14.3 s once and 15.2 s / 14.1 s / 7.5 s on repeat,
+ * so a 12 s budget still discarded a correct server row. */
+const SEARCH_TIMEOUT_MS = 20_000
 
 function baseUrl(): string {
   const config = useRuntimeConfig()

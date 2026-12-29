@@ -1,5 +1,7 @@
 # Changelog
 
+- **Slow sorted searches stay on the shared server instead of dropping into the browser fallback:** the heaviest sort (`filepoints`, 310k matches) measured 14.3 s, 15.2 s, 14.1 s and 7.5 s through the live proxy, above the 12 s client budget, so a correct server answer was thrown away and the browser ran the ~90 s fallback. The shared-search timeout is now 20 s; the 4 s identity check and the 30 s busy cooldown are unchanged.
+
 - **A superseded search no longer starts the big carrier download:** on an `?mc=` deep link two `handleSearch` calls race; the first is aborted and its server answer is null, and it used to fall through into the local DuckDB branch, pulling `carriers_details.parquet` (191 MB, three times in one session). An aborted or superseded search now stops before the local branch. Result rows and the server-answered path are unchanged.
 
 - **Typing in the search box no longer starts the carrier download on a server-configured build:** the prefetch gate read a flag that only flips after the first server call, so the first keystroke still fetched `carriers_details.parquet` (191 MB) before the shared server answered. The gate now reads the build config directly.
