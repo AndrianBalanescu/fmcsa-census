@@ -1414,3 +1414,17 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   `connection.ts` predicted one read per file per worker). Footer also shows
   `SERVER - BROWSER -` with `1 · 0` after the reload (minor UI finding).
   Not fixed.
+
+- **The "duplicate parquet" finding is a probe artifact, not a second download
+  (2026-12-29 17:18 UTC).** In the raw request log of QA `job_501bfd47-394`, each
+  of `carrier_fleet_summary.parquet` and `carrier_signals.parquet` appears exactly
+  twice: once as `GET 206` from the page (`probeRemoteParquet`, `Range: bytes=0-3`)
+  at t=3238 and once as `GET 200` from the DuckDB worker (`xhr`) at t=4553 / 3418.
+  The 206 probe really transfers 4 bytes (`content-length: 4`,
+  `content-range: bytes 0-3/23141702`, `size_download=4` verified by curl); the QA
+  summary counted the probe at the full object size, which is where the "23.1 MB
+  twice" and the 106.1 MB total come from (2 × the 53.0 MB measured before). So a
+  single load is ~53 MB of real transfer: 23.1 MB fleet summary + 18.0 MB
+  carrier signals + ~12 MB of inspection_pulse/trailer_seen/DuckDB extension —
+  still large, but not duplicated. The 53 vs 106 discrepancy between QA runs and
+  the footer NET meter reading 72 MB remain open.
