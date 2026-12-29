@@ -1284,3 +1284,18 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   `generation.json` in `/opt/fmcsa-census/data/export` is still
   `20261229T032350Z-a264cb1b3855` (03:23 UTC), so the published generation has
   not advanced yet — expected until this run completes and publishes.
+
+- **Harvest 14:46 UTC failed at verify_public with HTTP 404, then retried
+  (2026-12-29 14:46–14:49 UTC).** The 11:50 run finished building
+  (meta.json: 65,289,452 rows across 23 files), uploaded 113 objects and
+  server-side copied 35, then `verify_public` fetched
+  `generations/20261229T144634Z-927c1cbf3e43/data/publication-manifest.json`
+  right after upload and got 404, exiting before the pointer write.
+  That manifest now answers 200, and `generations/<new>/data/generation.json`,
+  `meta.json`, `carriers_details.parquet` and `snapshot_stats.json` are all 200
+  — the 404 was a read-after-write race on the new prefix, not a missing
+  object. The public pointer stayed on `20261229T032350Z-a264cb1b3855` and the
+  query service stayed on the same generation, so no mismatch occurred. The
+  14:48:08 retry is running from the VM script that already contains
+  `sync_query_service`, so its publish will repin `/opt/fmcsa-query/data`
+  and restart `fmcsa-query.service` automatically.
