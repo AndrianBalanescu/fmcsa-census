@@ -1436,3 +1436,16 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   quoted after reload is the same block rendered with a placeholder dash when the
   value is null, not a lost figure — a display nit, not a broken counter. The
   NET meter reading 72 MB vs 53 MB measured stays open.
+
+- **What else the NET meter counts: the DuckDB wasm engine (2026-12-29 17:20
+  UTC).** `duckdb-eh.wasm` from jsDelivr measures **35.9 MB** (`size_download=
+  35913747`); the parquet extension from `extensions.duckdb.org` is a second
+  download. Both appear in Resource Timing (`fetch`/`xhr`), no explicit-URL
+  exclusion, so the footer NET meter adds them on a cold load, while a
+  data-only breakdown (23.1 MB fleet summary + 18.0 MB carrier signals + 12 MB
+  small files) does not include them. That makes the 72 MB meter figure
+  plausible as data + wasm + extension rather than a double count; it still does
+  not explain the earlier 72 vs 53 pair cleanly, because 53 + 35.9 > 72. To
+  close the meter question, sum `performance.getEntriesByType('resource')`
+  transferSize per name in the browser and compare with the footer number; no
+  more code reading will settle it.
