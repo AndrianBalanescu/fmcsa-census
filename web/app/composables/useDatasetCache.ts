@@ -182,6 +182,10 @@ function prefetchedSet(db: DuckDB.AsyncDuckDB): Set<string> {
  */
 export function prefetchMainParquet(filename: 'carriers_details.parquet' | 'safety.parquet'): Promise<string> {
   const remote = siteUrl(`data/${filename}`)
+  if (import.meta.client && filename === 'carriers_details.parquet'
+      && new URLSearchParams(window.location.search).has('dataTrace')) {
+    console.log('[dataTrace] prefetch carriers_details\n' + (new Error().stack || ''))
+  }
   if (completedPrefetch.has(remote)) return Promise.resolve(remote)
   const existing = prefetchTasks.get(remote)
   if (existing) return existing
@@ -256,6 +260,10 @@ export function signalSearchIntent(): void {
 
 export async function resolveDataSource(db: DuckDB.AsyncDuckDB, filename: ResolvableFile): Promise<string> {
   const remote = siteUrl(`data/${filename}`)
+  if (import.meta.client && filename === 'carriers_details.parquet'
+      && new URLSearchParams(window.location.search).has('dataTrace')) {
+    console.log('[dataTrace] resolve carriers_details\n' + (new Error().stack || ''))
+  }
   if (PREFETCHABLE_FILES.has(filename)) {
     // If a prefetch is already in flight, wait on that same download instead
     // of letting DuckDB start a second full GET of the file.
