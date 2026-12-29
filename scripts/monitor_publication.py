@@ -21,8 +21,20 @@ def fetch(url, headers=None, expected_bytes=None):
     host = urlparse(url).hostname or ""
     # The public file host rejects the library client. Federal catalog calls get the project identity.
     agent = "OhMyCarrier/1.0 (+https://ohmycarrier.com/about)" if host.endswith(("transportation.gov", "dot.gov", "eia.gov")) else "curl/8.5.0"
-    request = urllib.request.Request(url, headers={"User-Agent": agent, "Accept-Encoding": "identity", **(headers or {})})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    def attempt(target):
+        request = urllib.request.Request(target, headers={"User-Agent": agent, "Accept-Encoding": "identity", **(headers or {})})
+        return urllib.request.urlopen(request, timeout=30)
+    try:
+        response = attempt(url)
+    except urllib.error.HTTPError as error:
+        # A freshly uploaded object can sit behind a cached negative response on
+        # the public host (observed: 404 with age/cf-cache-status HIT for a
+        # manifest that exists). One cache-busting retry tells a stale negative
+        # cache apart from a truly absent object.
+        if error.code != 404 or "?" in url:
+            raise
+        response = attempt(url + "?nocache=1")
+    with response:
         if (headers or {}).get("Range"):
             body = response.read(5)
         elif expected_bytes is not None:
