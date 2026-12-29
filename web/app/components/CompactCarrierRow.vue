@@ -23,6 +23,7 @@ const props = defineProps<{
   market?: SnapshotOosMarket | null
   top?: MeanFilePointPlace | null
   open: boolean
+  detailsEnabled?: boolean
   caps?: boolean
   query?: string
   sortColumn?: 'carrier' | 'dot' | 'mc' | 'fleet' | 'drivers' | 'cdl' | 'add_date' | 'mcs150' | 'crash' | 'safety' | 'filepoints' | 'last_insp' | null
@@ -78,10 +79,10 @@ function openPulseEvent(kind: 'inspection' | 'crash') {
 /** History mix under Last inspection — only while this row is open so closed list rows stay cheap. */
 const historyMix = ref<HistoryMix | null>(null)
 watch(
-  () => [props.open, props.carrier.dot] as const,
-  ([open, dot]) => {
+  () => [props.open, props.carrier.dot, props.detailsEnabled] as const,
+  ([open, dot, detailsEnabled]) => {
     historyMix.value = null
-    if (!open || !dot) return
+    if (!open || !dot || detailsEnabled === false) return
     void getHistoryMix(dot).then(v => {
       if (props.open && props.carrier.dot === dot) historyMix.value = v
     })
@@ -315,7 +316,7 @@ const censusUrl = computed(() =>
     </span>
     <span ref="pulseHost" class="row-pulse" @click.stop>
       <CategoryGapChips size="compact" :carrier="carrier" :market="market" />
-      <InspectionPulse v-if="pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
+      <InspectionPulse v-if="pulseSeen && detailsEnabled !== false" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
     </span>
     <div ref="toolsHost" class="row-tools" @click.stop>
       <div class="row-tools-left">

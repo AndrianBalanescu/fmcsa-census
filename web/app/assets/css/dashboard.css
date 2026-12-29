@@ -226,6 +226,10 @@ body { margin: 0; background: var(--omc-bg, var(--omc-bg)); }
   .carrier-workspace .search-meter { display: none; }
 }
 .carrier-workspace .search-meter { flex: none; margin-right: 2px; color: var(--omc-muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Shared-server load state: one muted color per level, same text everywhere. */
+.carrier-workspace .search-meter[data-level="low"] { color: #2f7d5b; }
+.carrier-workspace .search-meter[data-level="medium"] { color: #9a6b1f; }
+.carrier-workspace .search-meter[data-level="high"] { color: #b3392f; }
 .carrier-workspace .search-clear { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #56697a; }
 .carrier-workspace .search-clear:hover { background: #e8eef1; box-shadow: none; }
 .carrier-workspace .search-control .field-dropdown-container > button { height: 36px; min-height: 36px; padding: 0 8px; background: transparent; box-shadow: none; }

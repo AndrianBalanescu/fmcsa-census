@@ -986,6 +986,54 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
     else:
         con.execute("CREATE OR REPLACE TEMP TABLE shipper_summary (dot UINTEGER, shipper_top VARCHAR, shipper_top_loads UINTEGER, shipper_named_loads UINTEGER)")
 
+    # The published pool is the browser's first choice (its grouping is not
+    # interchangeable with summing the per-DOT stop counts).
+    category_pool = _read_json(_source(export_dir, "category_pool.json"))
+    category_keys = ("stops", "unsafe", "hos", "maint", "drugs", "hazmat", "fitness")
+    pool_valid = isinstance(category_pool, dict) and all(
+        isinstance(category_pool.get(key), int) and not isinstance(category_pool[key], bool)
+        and category_pool[key] >= 0 for key in category_keys
+    ) and category_pool["stops"] > 0
+    category_ready = present["roadside"] and present["vin"] and pool_valid
+    pool_columns = ", ".join(
+        f"{int(category_pool[key]) if category_ready else 'NULL'}::BIGINT AS category_pool_{key}"
+        for key in category_keys
+    )
+
+    # Only a DOT with a single distinct set of filing inputs is reusable for a
+    # search row. Duplicate filings with different inputs remain on the browser path.
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE category_filing AS
+        SELECT dot, min(power_units) AS power_units, min(vehicle_insp) AS vehicle_insp,
+            min(insp_total) AS insp_total, min(crash_total) AS crash_total
+        FROM (
+            SELECT d.dot, d.power_units, s.vehicle_insp, s.insp_total, s.crash_total
+            FROM read_parquet('{details}') d
+            LEFT JOIN read_parquet('{safety}') s ON s.dot_number = d.dot
+            WHERE d.status IN ('A', 'P')
+        ) GROUP BY dot
+        HAVING count(DISTINCT struct_pack(p := power_units, v := vehicle_insp,
+            i := insp_total, c := crash_total)) = 1
+    """)
+    gap_columns = []
+    for key, hits, denom in GAP_BOARD_KEYS:
+        rate = pool.get('crashRate') if key == 'crash' else (
+            (100.0 * category_pool[key] / category_pool['stops']) if category_ready else None
+        )
+        numerator = f'q.category_{hits}' if key == 'crash' else f'q.{hits}'
+        denominator = f'q.category_{denom}' if key == 'crash' else f'q.{denom}'
+        if rate is None:
+            expr = 'NULL'
+        else:
+            share = (f"CASE WHEN {denominator} >= 5 THEN (100.0 * {numerator}) / {denominator} "
+                     f"ELSE (100.0 * ({numerator} + (5 - {denominator}) * ({rate!r} / 100.0))) / 5 END")
+            expr = (f"CASE WHEN {numerator} IS NULL OR {denominator} IS NULL OR {denominator} < 1 "
+                    f"THEN NULL ELSE floor(({rate!r} - ({share})) * 10 + 0.5) / 10 END")
+        gap_columns.append(f"CASE WHEN q.category_inputs_ready AND q.category_filing_present AND NOT (coalesce(q.category_power_units, 0) >= 100 "
+            f"AND coalesce(q.category_vehicle_insp, 0) * 10 < coalesce(q.category_power_units, 0) "
+            f"AND coalesce(q.vin_seen, 0) * 100 < q.category_power_units) "
+            f"THEN {expr} ELSE NULL END AS gap_{key}")
+
     # ---- one row per DOT ----------------------------------------------------
     temporary = out_parquet + ".part"
     part = _sql_string(temporary)
@@ -994,11 +1042,17 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
     try:
         con.execute(f"""
         COPY (
-            SELECT
+            SELECT q.*, {', '.join(gap_columns)} FROM (SELECT
                 coalesce(f.dot, c.dot, v.dot, r.dot) AS dot,
                 f.fp_vehicle, f.fp_driver, f.fp_avg, f.fp_place,
                 c.cat_stops, c.cat_unsafe, c.cat_hos, c.cat_maint, c.cat_drugs, c.cat_hazmat, c.cat_fitness,
                 v.vin_seen,
+                {str(category_ready).lower()} AS category_inputs_ready,
+                {pool_columns},
+                cf.dot IS NOT NULL AS category_filing_present,
+                cf.power_units AS category_power_units, cf.vehicle_insp AS category_vehicle_insp,
+                cf.insp_total AS category_insp_total, cf.crash_total AS category_crash_total,
+                {repr(pool.get('crashRate')) if pool.get('crashRate') is not None else 'NULL'}::DOUBLE AS category_crash_rate,
                 r.run_clean, r.run_violation, r.run_vclear, r.run_dclear,
                 r.history_total, m.history_scale_rows, m.history_road_rows, m.history_states,
                 r.current_clean_streak, r.states,
@@ -1011,9 +1065,10 @@ def build(export_dir: str, out_parquet: str, out_json: str) -> None:
             LEFT JOIN history_mix m ON m.dot = r.dot
             LEFT JOIN oos_places o ON o.dot = coalesce(f.dot, c.dot, v.dot, r.dot)
             LEFT JOIN shipper_summary sh ON sh.dot = coalesce(f.dot, c.dot, v.dot, r.dot)
+            LEFT JOIN category_filing cf ON cf.dot = coalesce(f.dot, c.dot, v.dot, r.dot)
             -- vin_plate_index has no dot filter, so its group can hold a NULL or 0
             -- key. A row with no USDOT is not a carrier row.
-            WHERE coalesce(f.dot, c.dot, v.dot, r.dot) IS NOT NULL
+            WHERE coalesce(f.dot, c.dot, v.dot, r.dot) IS NOT NULL) q
             ORDER BY dot
         ) TO '{part}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 32768)
         """)

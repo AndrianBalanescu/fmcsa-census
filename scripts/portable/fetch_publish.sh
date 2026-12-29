@@ -367,10 +367,23 @@ if [[ "$changed" == true || ! -s "$STATE_DIR/export/processed/truck_analytics.js
     STAGE="truck_analytics"
     "$PYTHON" "$PROJECT_DIR/ingest/truck_analytics.py" --output-dir "$STATE_DIR/export/processed" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --undecoded "$STATE_DIR/export/vin_undecoded.json"
 fi
-if [[ -s "$STATE_DIR/export/roadside_units.parquet" && -s "$STATE_DIR/export/vin_decode.parquet" ]] && { [[ "$MODE" == rebuild || "$changed" == true || ! -s "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" ]]; }; then
+STAGE="fleet_summary_check"
+fleet_summary_valid=0
+if [[ -s "$STATE_DIR/export/carrier_fleet_summary.parquet" ]]; then
+    if [[ -s "$STATE_DIR/export/roadside_units.parquet" && -s "$STATE_DIR/export/vin_decode.parquet" ]] \
+        && "$PYTHON" "$PROJECT_DIR/ingest/build_carrier_vehicles.py" \
+            --roadside "$STATE_DIR/export/roadside_units.parquet" \
+            --decode "$STATE_DIR/export/vin_decode.parquet" \
+            --summary-out "$STATE_DIR/export/carrier_fleet_summary.parquet" --verify-summary >/dev/null 2>&1; then
+        fleet_summary_valid=1
+    else
+        rm -f "$STATE_DIR/export/carrier_fleet_summary.parquet"
+    fi
+fi
+if [[ -s "$STATE_DIR/export/roadside_units.parquet" && -s "$STATE_DIR/export/vin_decode.parquet" ]] && { [[ "$MODE" == rebuild || "$changed" == true || ! -s "$STATE_DIR/export/carrier_vehicles.parquet" || "$fleet_summary_valid" != 1 || "$PROJECT_DIR/ingest/build_carrier_vehicles.py" -nt "$STATE_DIR/export/carrier_fleet_summary.parquet" || "$STATE_DIR/export/vin_decode.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" || "$STATE_DIR/export/roadside_units.parquet" -nt "$STATE_DIR/export/carrier_vehicles.parquet" ]]; }; then
     STAGE="carrier_vehicles"
     log "Building carrier_vehicles from the roadside and VIN decode parquet on disk"
-    "$PYTHON" "$PROJECT_DIR/ingest/build_carrier_vehicles.py" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --out "$STATE_DIR/export/carrier_vehicles.parquet"
+    "$PYTHON" "$PROJECT_DIR/ingest/build_carrier_vehicles.py" --roadside "$STATE_DIR/export/roadside_units.parquet" --decode "$STATE_DIR/export/vin_decode.parquet" --out "$STATE_DIR/export/carrier_vehicles.parquet" --summary-out "$STATE_DIR/export/carrier_fleet_summary.parquet"
 fi
 # Stage complete outputs even on unchanged runs: footer and auditor read here.
 STAGE="staging"
@@ -378,7 +391,7 @@ for name in carriers_details safety changes inspections_history carrier_shippers
     cp "$STATE_DIR/export/$name.parquet" "$PROJECT_DIR/web/public/data/"
 done
 cp "$STATE_DIR/export/meta.json" "$STATE_DIR/export/change-feed-meta.json" "$STATE_DIR/export/inspection_analytics.json" "$PROJECT_DIR/web/public/data/"
-for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet inspection_pulse.parquet snapshot_stats.json oos_orders.parquet oos_recent.json vin_decode.parquet vin_undecoded.json carrier_vehicles.parquet; do
+for extra in market_weeks.json market_snapshots.json inactive_contacts.parquet violations.parquet inspection_violations.parquet authority_history.parquet roadside_units.parquet category_pool.json insurance_filings.parquet inactive_census.parquet violation_codes.json violation_code_tops.json trailer_seen.parquet carrier_signals.parquet inspection_pulse.parquet snapshot_stats.json oos_orders.parquet oos_recent.json vin_decode.parquet vin_undecoded.json carrier_vehicles.parquet carrier_fleet_summary.parquet; do
     if [[ -s "$STATE_DIR/export/$extra" ]]; then cp "$STATE_DIR/export/$extra" "$PROJECT_DIR/web/public/data/"; fi
 done
 mkdir -p "$PROJECT_DIR/web/public/data/stats"

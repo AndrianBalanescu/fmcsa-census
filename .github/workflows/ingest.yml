@@ -63,8 +63,14 @@ jobs:
           if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/processed/truck_analytics.json ] || { [ -s data/export/vin_decode.parquet ] && [ data/export/vin_decode.parquet -nt data/export/processed/truck_analytics.json ]; }; then
             python ingest/truck_analytics.py --output-dir data/export/processed --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --undecoded data/export/vin_undecoded.json
           fi
-          if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/carrier_vehicles.parquet ] || { [ -s data/export/vin_decode.parquet ] && [ data/export/vin_decode.parquet -nt data/export/carrier_vehicles.parquet ]; }; then
-            python ingest/build_carrier_vehicles.py --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --out data/export/carrier_vehicles.parquet
+          if [ -s data/export/carrier_fleet_summary.parquet ]; then
+            if [ ! -s data/export/roadside_units.parquet ] || [ ! -s data/export/vin_decode.parquet ] \
+              || ! python ingest/build_carrier_vehicles.py --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --summary-out data/export/carrier_fleet_summary.parquet --verify-summary >/dev/null 2>&1; then
+              rm -f data/export/carrier_fleet_summary.parquet
+            fi
+          fi
+          if [ "$FMCSA_CHANGED" = true ] || [ ! -s data/export/carrier_vehicles.parquet ] || [ ! -s data/export/carrier_fleet_summary.parquet ] || { [ -s data/export/vin_decode.parquet ] && [ data/export/vin_decode.parquet -nt data/export/carrier_vehicles.parquet ]; } || { [ -s data/export/roadside_units.parquet ] && [ data/export/roadside_units.parquet -nt data/export/carrier_fleet_summary.parquet ]; }; then
+            python ingest/build_carrier_vehicles.py --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --out data/export/carrier_vehicles.parquet --summary-out data/export/carrier_fleet_summary.parquet
           fi
           test -s data/export/processed/truck_analytics.json
 
@@ -210,6 +216,12 @@ jobs:
             mv data/export/truck_analytics.json data/export/processed/truck_analytics.json
           fi
           tar -xzf data/export/stats-scopes.tar.gz -C data/export
+          if [ -s data/export/carrier_fleet_summary.parquet ]; then
+            if [ ! -s data/export/roadside_units.parquet ] || [ ! -s data/export/vin_decode.parquet ] \
+              || ! python ingest/build_carrier_vehicles.py --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --summary-out data/export/carrier_fleet_summary.parquet --verify-summary >/dev/null 2>&1; then
+              rm -f data/export/carrier_fleet_summary.parquet
+            fi
+          fi
           cp data/export/*.json web/public/data/
           cp data/export/*.parquet web/public/data/
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/
@@ -237,6 +249,12 @@ jobs:
             mv data/export/truck_analytics.json data/export/processed/truck_analytics.json
           fi
           tar -xzf data/export/stats-scopes.tar.gz -C data/export
+          if [ -s data/export/carrier_fleet_summary.parquet ]; then
+            if [ ! -s data/export/roadside_units.parquet ] || [ ! -s data/export/vin_decode.parquet ] \
+              || ! python ingest/build_carrier_vehicles.py --roadside data/export/roadside_units.parquet --decode data/export/vin_decode.parquet --summary-out data/export/carrier_fleet_summary.parquet --verify-summary >/dev/null 2>&1; then
+              rm -f data/export/carrier_fleet_summary.parquet
+            fi
+          fi
           cp data/export/*.json web/public/data/
           cp data/export/*.parquet web/public/data/
           mkdir -p web/public/data/stats; cp -R data/export/stats/. web/public/data/stats/

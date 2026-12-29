@@ -2,8 +2,10 @@ import { ref } from 'vue'
 import {
   getCategoryHits,
   getCategoryPool,
+  getPublishedCategoryInputs,
   type CarrierSearchResult,
   type CategoryStopCounts,
+  type PublishedCategoryInputs,
   type SnapshotOosMarket,
 } from './useDuckDB'
 import { FILE_POINTS_FLOOR, shrunkShare } from './useFilePoints'
@@ -25,8 +27,10 @@ export type CategoryGapKey = (typeof CATEGORY_GAPS)[number]['key']
 
 export const categoryPool = ref<CategoryStopCounts | null | undefined>(undefined)
 export const categoryHits = ref(new Map<number, CategoryStopCounts>())
+const publishedInputs = ref(new Map<number, PublishedCategoryInputs>())
 
 let hitsToken = 0
+const dotTokens = new Map<number, number>()
 let poolScheduled = false
 let idleHandle: number | null = null
 
@@ -54,21 +58,48 @@ function ensureCategoryPool() {
 export function refreshCategoryHits(dots: number[], opts?: { urgent?: boolean }) {
   const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => dot > 0))]
   if (!ids.length) return
-  ensureCategoryPool()
   const run = () => {
     const token = ++hitsToken
-    void getCategoryHits(ids).then(map => {
-      if (token !== hitsToken) return
+    for (const dot of ids) dotTokens.set(dot, token)
+    void (async () => {
+      let published: Map<number, PublishedCategoryInputs>
+      try {
+        published = await getPublishedCategoryInputs(ids)
+      } catch (err) {
+        console.warn('Published category inputs unavailable; using legacy reads:', err)
+        published = new Map()
+      }
+      const nextPublished = new Map(publishedInputs.value)
       const next = new Map(categoryHits.value)
-      for (const [dot, counts] of map) next.set(dot, counts)
+      for (const dot of ids) {
+        if (dotTokens.get(dot) === token && !published.has(dot)) nextPublished.delete(dot)
+      }
+      for (const [dot, inputs] of published) {
+        if (dotTokens.get(dot) !== token) continue
+        nextPublished.set(dot, inputs)
+        if (inputs.stops) next.set(dot, inputs.stops)
+        else next.delete(dot)
+      }
+      publishedInputs.value = nextPublished
       categoryHits.value = next
-    }).catch(err => {
+      const missing = ids.filter(dot => dotTokens.get(dot) === token && !published.has(dot))
+      if (!missing.length) return
+      const loadLegacy = () => {
+        ensureCategoryPool()
+        void getCategoryHits(missing).then(map => {
+          const legacy = new Map(categoryHits.value)
+          for (const [dot, counts] of map) if (dotTokens.get(dot) === token) legacy.set(dot, counts)
+          categoryHits.value = legacy
+        }).catch(err => console.warn('Category hits read failed:', err))
+      }
+      if (opts?.urgent) loadLegacy()
+      else whenIdle(loadLegacy, 2000)
+    })().catch(err => {
       // A failed query is not "no records": leave the cells as they were.
       console.warn('Category hits read failed:', err)
     })
   }
-  if (opts?.urgent) run()
-  else whenIdle(run, 2000)
+  run()
 }
 
 /** Same pair the size boards use: 100 or more power units, VINs under 1 percent, vehicle inspections under 10 percent. */
@@ -128,12 +159,19 @@ function computeCategoryCells(
   vinSeen: number | null,
   hits: Map<number, CategoryStopCounts>,
   pool: CategoryStopCounts | null | undefined,
+  published: PublishedCategoryInputs | undefined,
 ): CategoryCell[] {
   const filed = carrier.power_units ?? 0
   const vehicleInsp = carrier.vehicle_insp ?? 0
   const stops = hits.get(carrier.dot) ?? null
   const crashCount = formatFitCount(carrier.crash_total)
   const countOf = (key: Exclude<CategoryGapKey, 'crash'>) => stops == null ? '—' : formatFitCount(stops[key])
+  const computed = published?.computed
+  const matchesPublishedRow = computed != null
+    && computed.powerUnits === (carrier.power_units ?? null)
+    && computed.vehicleInsp === (carrier.vehicle_insp ?? null)
+    && computed.inspTotal === (carrier.insp_total ?? null)
+    && computed.crashTotal === (carrier.crash_total ?? null)
   if (filingUnconfirmed(carrier.power_units, carrier.vehicle_insp, vinSeen)) {
     const title = vinSeen == null
       ? `Filed power units ${filed}. Vehicle inspections in the 24-month file ${vehicleInsp}. Distinct VIN count is still loading, so these gaps stay blank.`
@@ -144,7 +182,8 @@ function computeCategoryCells(
     if (item.key === 'crash') {
       const inspections = carrier.insp_total ?? 0
       const crashes = carrier.crash_total ?? 0
-      const gap = categoryGap(inspections, crashes, market?.crashRate)
+      const gap = matchesPublishedRow && (market?.crashRate ?? null) === computed.crashRate
+        ? computed.gaps.crash : carrier.crash_total == null ? null : categoryGap(inspections, crashes, market?.crashRate)
       const poolText = market?.crashRate == null ? 'not loaded' : `${market.crashRate.toFixed(1)} crashes per 100 inspections`
       const base = inspections < 1
         ? `Crash. ${crashCount} crash rows in the 24-month file. No inspections in that file, so the gap stays blank.`
@@ -163,7 +202,7 @@ function computeCategoryCells(
     }
     const inspections = stops?.stops ?? 0
     const hits = stops?.[key] ?? 0
-    const gap = stops == null ? null : categoryGap(inspections, hits, stopRate(pool, key))
+    const gap = matchesPublishedRow ? computed.gaps[key] : stops == null ? null : categoryGap(inspections, hits, stopRate(pool, key))
     const poolShare = stopRate(pool, key)?.toFixed(1) ?? '—'
     const base = stops == null
       ? `${item.label}. The roadside stop count is not loaded, or this USDOT has no roadside row.`
@@ -187,6 +226,7 @@ interface CellMemo {
   hits: Map<number, CategoryStopCounts>
   pool: CategoryStopCounts | null | undefined
   vinSeen: number | null
+  published: PublishedCategoryInputs | undefined
   lookup: CategoryCellLookup
 }
 
@@ -200,16 +240,17 @@ export function categoryCellMap(
 ): CategoryCellLookup {
   const hits = categoryHits.value
   const pool = categoryPool.value
-  const vinSeen = vinSeenCount(carrier.dot)
+  const published = publishedInputs.value.get(carrier.dot)
+  const vinSeen = published ? published.vinSeen : vinSeenCount(carrier.dot)
   const memo = cellMemo.get(carrier.dot)
-  if (memo && memo.carrier === carrier && memo.market === market && memo.hits === hits && memo.pool === pool && memo.vinSeen === vinSeen) {
+  if (memo && memo.carrier === carrier && memo.market === market && memo.hits === hits && memo.pool === pool && memo.vinSeen === vinSeen && memo.published === published) {
     return memo.lookup
   }
-  const list = computeCategoryCells(carrier, market, vinSeen, hits, pool)
+  const list = computeCategoryCells(carrier, market, vinSeen, hits, published ? published.pool : pool, published)
   const lookup: CategoryCellLookup = { list, byN: new Map(list.map(item => [item.n, item])) }
   // A long session can search many USDOTs; the memo is a per-signal cache, not a store.
   if (cellMemo.size >= 2000 && !cellMemo.has(carrier.dot)) cellMemo.clear()
-  cellMemo.set(carrier.dot, { carrier, market, hits, pool, vinSeen, lookup })
+  cellMemo.set(carrier.dot, { carrier, market, hits, pool, vinSeen, published, lookup })
   return lookup
 }
 

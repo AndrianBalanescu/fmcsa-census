@@ -134,3 +134,59 @@ Model de schimb corect (Est/cântarul): carrierul primește utilitate imediată
 (pre-check 5 minute), noi primim consimțământul (contact confirmat). Nimeni nu
 plătește pentru „siguranță“; orice afirmație poartă triada
 (sursă, timestamp, query reproductibil) sau eticheta „Neverificat“.
+
+---
+
+## 6. Shared query server: donation and paid-lane framing
+
+Added 2026-12-29. **Assessment only — the endpoint exists, no billing or
+account code is written.**
+
+### What the server actually changes for a visitor
+
+The browser path downloads the generation's Parquet files before the first
+result (measured ~265.9 MB, `carriers_details.parquet` alone 249.6 MB). The
+shared server answers the same desk search over files already in its disk
+cache in about 0.8–4 s (measured in `docs/MEASUREMENTS.md`). So the server
+removes *download cost and cold-start time*; it changes nothing about the
+data, the counts, or the rules. A visitor who never searches twice still gets
+a first answer without fetching 250 MB.
+
+Consequences that matter for money:
+
+- The value is **latency and bandwidth on the first visit**, not content. Any
+  paid tier must sell a faster or guaranteed copy of a public record, never a
+  different answer.
+- Capacity is finite and measured: throughput flattened near 3 req/s on a
+  10-CPU host with the files cached. Every paying visitor consumes a shared
+  resource. A free tier that always hits the server would crowd out payers,
+  so the free path must keep the browser fallback (it already does).
+- Client-side DuckDB-WASM is **not** a premium feature. Charging for "local
+  data" would just move the bandwidth cost onto the visitor and sell back what
+  is already free. The current default (no server configured) is the honest
+  baseline.
+
+### Three options, honestly ranked
+
+| Option | Who pays | What they get | Risk / honesty note |
+|---|---|---|---|
+| **Donation / sponsorship** (one-time or monthly) | Visitors who value a no-login public lookup | Nothing gated; a thanks line on `/status` | Lowest friction; no new backend or account invariant change; income is unpredictable and should not be planned against |
+| **Priority lane** (paid or donor) | Frequent professional users (brokers, insurers, fleets) | Higher admission priority: a reserved slot or a longer queue wait on the same server, same rows | Needs identification so one caller cannot starve the free pool; **does not change any result**, only queue position; requires an account or API key — the first deliberate break of "zero backend", and AGPL obligations must be checked first (already flagged in §3 Etapa 1) |
+| **Bulk API access** | Anyone integrating the query server | Higher per-IP request caps, pagination above the current 50,000-offset cap, CSV-shaped responses | This is the only option with a defensible price: it replaces their own ETL download, not a free UI action. It also exposes the server to abuse, so it needs rate keys and its own quota from the start |
+
+What does **not** make sense as a paid feature: faster in-browser queries, a
+"verified" badge, or priority in the relevance ranking. The first is not ours
+to sell (the browser is the visitor's), and the last two would turn the order
+of public records into a product, which `docs/DATA-SEMANTICS.md` and the
+project invariants forbid.
+
+### Recommended sequence
+
+1. Keep the server optional and unmetered at current scale; measure real
+   `/api/load` traffic and the 503 rate.
+2. Add a donation line on `/status` if the hosting cost is ever worth
+   recovering. No account.
+3. Only if professional demand shows up in logs or emails, add API keys with
+   a priority lane (same rows, different queue position) and per-key quotas
+   on bulk responses. Validate AGPL and privacy implications before writing
+   account code.

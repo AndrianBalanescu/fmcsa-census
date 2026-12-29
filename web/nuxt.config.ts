@@ -141,7 +141,10 @@ export default defineNuxtConfig({
     public: {
       // During dev the proxy keeps every data URL on localhost. A cross-origin
       // base here would skip the proxy and fail the browser's origin check.
-      dataBaseUrl: dataProxy ? '' : (process.env.NUXT_PUBLIC_DATA_BASE_URL || '')
+      dataBaseUrl: dataProxy ? '' : (process.env.NUXT_PUBLIC_DATA_BASE_URL || ''),
+      // Optional shared DuckDB query server (scripts/query_api.py). Empty means
+      // every search runs in the browser, exactly as before.
+      serverSearchUrl: (process.env.NUXT_PUBLIC_SERVER_SEARCH_URL || '').trim()
     }
   },
   vite: {

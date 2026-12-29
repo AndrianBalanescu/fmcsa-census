@@ -34,7 +34,7 @@ import {
   FileJson, Siren, Clock
 } from 'lucide-vue-next'
 import type { CarrierSearchResult, InspectionRecord } from '~/composables/useDuckDB'
-import { carriersForVinSeries, type CarrierFleetDNA, type FleetModelBreakdown } from '~/composables/useCarrierFleet'
+import { carriersForVinSeries, type CarrierFleetDNA, type CarrierFleetSummary, type FleetModelBreakdown } from '~/composables/useCarrierFleet'
 import { requestVinSeen, trailerSeenMark, vinSeenMark } from '~/composables/useVinSeen'
 import {
   carrierHeadline, formatInsurance, formatDate, formatRate, formatCount
@@ -53,9 +53,11 @@ const props = withDefaults(defineProps<{
   inspectionStatesError?: string
   carrier: CarrierSearchResult
   market?: SnapshotOosMarket | null
-  fleet: CarrierFleetDNA | null
+  fleet: CarrierFleetDNA | CarrierFleetSummary | null
   fleetLoading: boolean
   fleetError: string | null
+  /** Why the precomputed fleet summary is unavailable: missing, stale, capped, unverified. Empty when not applicable. */
+  fleetSummaryNote?: string
   vintage: string | null
   /** True once the root has finished one fetch for this USDOT (even if it returned no records). */
   fleetLoaded?: boolean
@@ -83,6 +85,7 @@ const props = withDefaults(defineProps<{
   inspectionStates: () => [],
   inspectionStatesError: '',
   fleetLoaded: false,
+  fleetSummaryNote: '',
   focusQuery: '',
   cleanStreak: null,
   headless: false,
@@ -258,7 +261,8 @@ watch(() => [props.carrier.dot, props.loadSecondary] as const, ([dot, ready]) =>
   secondaryController?.abort()
   if (secondaryTimer) clearTimeout(secondaryTimer)
   secondaryController = undefined
-  if (!ready) return
+  if (!ready) { shippersLoading.value = false; return }
+  shippersLoading.value = true
   const controller = new AbortController()
   secondaryController = controller
   // Yield once so the docket can render before analytics enter the worker.
@@ -283,7 +287,8 @@ onUnmounted(() => {
 })
 watch(() => props.fleet, (fleet) => {
   sharedHits.value = []
-  if (!fleet) return
+  equipmentController?.abort()
+  if (!fleet?.units || !fleet.seconds) { sharedHits.value = []; return }
   const vins = [...fleet.units, ...fleet.seconds].map(unit => unit.vin).filter(vin => vin && vin !== '—')
   const dot = props.carrier.dot
   const controller = new AbortController()
@@ -446,7 +451,7 @@ const driverOosPct = computed(() => barPct(driverOosF.value.oos, driverOosF.valu
  * is null, truck/bus are shown flat without implying they sum to anything.
  */
 const puOnFile = computed(() => props.carrier.power_units !== null && props.carrier.power_units !== undefined)
-watch(() => props.carrier.dot, dot => { if (dot) requestVinSeen(dot) }, { immediate: true })
+watch(() => [props.carrier.dot, props.loadSecondary] as const, ([dot, ready]) => { if (dot && ready) requestVinSeen(dot) }, { immediate: true })
 const vinMark = computed(() => vinSeenMark(props.carrier.dot, props.carrier.power_units))
 const trailerMark = computed(() => trailerSeenMark(props.carrier.dot))
 
@@ -760,16 +765,23 @@ const CENSUS_JSON_URL = computed(() =>
           </div>
 
           <template v-if="fleet">
+            <div class="scr-fleet-note" title="Counts are unit-slot sightings in selected roadside rows, not distinct vehicles or ownership. Blanks are omitted. Federal recorded types and NHTSA VIN-decoded fields are separate sources.">
+              <div>Federal roadside unit types: <template v-if="fleet.roadsideTypes == null">unavailable</template><template v-else-if="!fleet.roadsideTypes.length">none recorded</template><template v-else>{{ fleet.roadsideTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+              <div>NHTSA decoded vehicle types: <template v-if="fleet.decodedVehicleTypes == null">unavailable</template><template v-else-if="!fleet.decodedVehicleTypes.length">none decoded</template><template v-else>{{ fleet.decodedVehicleTypes.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+              <div>NHTSA decoded body classes: <template v-if="fleet.decodedBodyClasses == null">unavailable</template><template v-else-if="!fleet.decodedBodyClasses.length">none decoded</template><template v-else>{{ fleet.decodedBodyClasses.map(x => `${x.label} (${x.count})`).join(' · ') }}</template></div>
+            </div>
             <button
               type="button"
               class="scr-fleet-btn"
               title="Roadside sightings in the loaded window. A count is stops, not trucks held, and it is not the 24-month inspection total or the filed fleet. The list opens beside the card."
-              @click="listDrawer = 'models'"
+              @click="listDrawer = 'models'; if (fleet.units === null) emit('load-fleet')"
             >
               Equipment
-              <b class="scr-mono">{{ fleet.models.length }}</b> models ·
-              <b class="scr-mono">{{ fleet.units.length }}</b> power units ·
-              <b class="scr-mono">{{ fleet.seconds.length }}</b> second units
+              <b class="scr-mono">{{ fleet.models.length }}</b> models
+              <template v-if="fleet.units !== null && fleet.seconds !== null"> ·
+                <b class="scr-mono">{{ fleet.units.length }}</b> power units ·
+                <b class="scr-mono">{{ fleet.seconds.length }}</b> second units
+              </template>
             </button>
           <button v-if="sharedHits.length" type="button" class="scr-fleet-btn" title="The same equipment string on an inspection under another USDOT. The list opens beside the card. A shared string is not a link between the companies." @click="listDrawer = 'shared'">
             Same VIN elsewhere <b class="scr-mono">{{ sharedHits.length }}</b>
@@ -779,7 +791,11 @@ const CENSUS_JSON_URL = computed(() =>
             No historical unit records returned for this window.
           </div>
           <div v-else-if="!fleetLoading && !fleet && !fleetLoaded && !fleetError" class="scr-fleet-note scr-absent">
-            Live historical equipment not loaded.
+            <template v-if="fleetSummaryNote === 'capped'">Fleet summary unavailable: this carrier has more roadside sightings than the summary window caps. Load historical equipment to read its units.</template>
+            <template v-else-if="fleetSummaryNote === 'stale'">Fleet summary unavailable: the summary was built for a different window. Load historical equipment to read its units.</template>
+            <template v-else-if="fleetSummaryNote === 'unverified'">Fleet summary unavailable: its provenance receipt does not match this generation. Load historical equipment to read its units.</template>
+            <template v-else-if="fleetSummaryNote === 'missing'">Fleet summary unavailable: this generation has no summary file. Load historical equipment to read its units.</template>
+            <template v-else>Live historical equipment not loaded.</template>
           </div>
         </div>
       </section>
@@ -839,7 +855,8 @@ const CENSUS_JSON_URL = computed(() =>
         </div>
         <div class="scr-shippers" aria-label="Shipper names observed in bills of lading">
           <span class="scr-models-title" title="Names recorded on historical inspection BOL fields; not verified current customers or a complete commercial network.">BOL shipper observations</span>
-          <span v-if="shippersLoading" class="scr-fleet-note">Loading…</span>
+          <span v-if="!loadSecondary" class="scr-fleet-note">Load full record details to see shipper observations.</span>
+          <span v-else-if="shippersLoading" class="scr-fleet-note">Loading…</span>
           <span v-else-if="shippersError" role="alert" class="scr-fleet-error">{{ shippersError }}</span>
           <div v-else-if="shippers.length" class="scr-shipper-chips">
             <button type="button" @click="emit('open-shipper', shipper.shipper)" v-for="shipper in shippers.slice(0, LIST_PREVIEW)" :key="shipper.shipper" class="scr-shipper-chip" :title="`${shipper.loads} recorded BOL observations · latest ${inspectionDate(shipper.lastDate)} · historical, not a current-customer assertion`">{{ shipper.shipper }} <b>{{ shipper.loads }}</b></button>
@@ -928,7 +945,7 @@ const CENSUS_JSON_URL = computed(() =>
     </div>
 
     <CategoryGapChips size="expanded" :carrier="carrier" :market="market" />
-    <InspectionPulse :dot="carrier.dot" @select-window="onPulseWindow">
+    <InspectionPulse v-if="loadSecondary" :dot="carrier.dot" @select-window="onPulseWindow">
       <template #lead>
         <button
           type="button"
@@ -947,7 +964,7 @@ const CENSUS_JSON_URL = computed(() =>
     </p>
     <section class="scr-recent" aria-label="Inspections">
       <p v-if="inspectionsError" role="alert">{{ inspectionsError }}</p>
-      <CarrierDashboard v-else :carrier="carrier" :inspections="inspections" :insp-loading="inspectionsLoading" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="inspectionPageSize" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :focus-query="focusQuery" :focus-ymd="jump?.kind === 'inspection' ? jumpYmd : null" :focus-token="jump?.kind === 'inspection' ? jump.token : 0" :window-start="pulseWindow?.start ?? null" :window-end="pulseWindow?.end ?? null" @select-window="onPulseWindow" @docket-page="emit('docket-page', $event)" @docket-query="emit('docket-query', $event)" @docket-filters="emit('docket-filters', $event)" />
+      <CarrierDashboard v-else :load-extras="loadSecondary" :carrier="carrier" :inspections="inspections" :insp-loading="inspectionsLoading" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="inspectionPageSize" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :focus-query="focusQuery" :focus-ymd="jump?.kind === 'inspection' ? jumpYmd : null" :focus-token="jump?.kind === 'inspection' ? jump.token : 0" :window-start="pulseWindow?.start ?? null" :window-end="pulseWindow?.end ?? null" @select-window="onPulseWindow" @docket-page="emit('docket-page', $event)" @docket-query="emit('docket-query', $event)" @docket-filters="emit('docket-filters', $event)" />
       <SideListDrawer
         :open="listDrawer === 'models'"
         title="Equipment on those sightings"
@@ -984,7 +1001,12 @@ const CENSUS_JSON_URL = computed(() =>
           </div>
         </div>
         <p class="scr-units-title">Power units</p>
-        <div class="scr-drawer-list">
+        <p v-if="fleetLoading && !fleet?.units" class="scr-fleet-note">Loading unit details…</p>
+        <p v-else-if="fleetError && !fleet?.units" role="alert" class="scr-fleet-error">{{ fleetError }} <button type="button" @click="emit('load-fleet')">Retry</button></p>
+        <p v-else-if="fleetLoaded && !fleet" class="scr-fleet-note">No unit records returned for this window.</p>
+        <p v-else-if="!fleet?.units" class="scr-fleet-note">Unit details not loaded. <button type="button" @click="emit('load-fleet')">Load details</button></p>
+        <p v-else-if="!drawerUnits.length" class="scr-fleet-note">No power units match this view.</p>
+        <div v-else class="scr-drawer-list">
           <div v-for="unit in drawerUnits" :key="'pu-' + unit.vin" class="scr-drawer-row scr-drawer-unit">
             <span><b>{{ unitLine(unit) }}</b><small class="scr-mono">{{ unit.vin }}</small></span>
             <b>{{ unit.sightings }}<template v-if="unit.latest"> · {{ unit.latest }}</template></b>
@@ -992,7 +1014,12 @@ const CENSUS_JSON_URL = computed(() =>
         </div>
         <p class="scr-units-title">Second unit on the same stop</p>
         <p class="scr-fleet-note">Written on an inspection under this USDOT. This list does not name other carriers.</p>
-        <div class="scr-drawer-list">
+        <p v-if="fleetLoading && !fleet?.seconds" class="scr-fleet-note">Loading second-unit details…</p>
+        <p v-else-if="fleetError && !fleet?.seconds" role="alert" class="scr-fleet-error">{{ fleetError }}</p>
+        <p v-else-if="fleetLoaded && !fleet" class="scr-fleet-note">No unit records returned for this window.</p>
+        <p v-else-if="!fleet?.seconds" class="scr-fleet-note">Second-unit details not loaded.</p>
+        <p v-else-if="!drawerSeconds.length" class="scr-fleet-note">No second units match this view.</p>
+        <div v-else class="scr-drawer-list">
           <div v-for="unit in drawerSeconds" :key="'tr-' + unit.vin" class="scr-drawer-row scr-drawer-unit">
             <span><b>{{ unitLine(unit) || unit.recordedMake || 'Second unit' }}</b><small class="scr-mono">{{ unit.vin }}</small></span>
             <b>{{ unit.sightings }}<template v-if="unit.latest"> · {{ unit.latest }}</template></b>

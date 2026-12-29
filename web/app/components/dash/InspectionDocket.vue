@@ -56,6 +56,9 @@ const props = withDefaults(defineProps<{
   stationLookupState?: 'idle' | 'loading' | 'ready' | 'missing'
   /** Publication window label for provenance tooltips, e.g. "2023-01-01 → 2024-12-31". */
   stationWindow?: string
+  /** Roadside unit rows load on an explicit request, never on docket open. */
+  unitsState?: 'idle' | 'loading' | 'ready' | 'missing' | 'error'
+  unitsError?: string
 }>(), {
   reports: () => [],
   loading: false,
@@ -75,7 +78,9 @@ const props = withDefaults(defineProps<{
   statesError: '',
   stationLookup: null,
   stationLookupState: 'idle',
-  stationWindow: ''
+  stationWindow: '',
+  unitsState: 'idle',
+  unitsError: ''
 })
 
 const emit = defineEmits<{
@@ -83,6 +88,7 @@ const emit = defineEmits<{
   (e: 'select-page', page: number): void
   (e: 'search-query', query: string): void
   (e: 'select-filters', filters: DocketFilters): void
+  (e: 'load-units'): void
 }>()
 const dateFrom = ref('')
 const dateTo = ref('')
@@ -155,6 +161,9 @@ function unitMatch(insp: InspectionRecord) {
   return matchInspectionUnits(insp, props.tractors, props.reports)
 }
 
+/** True only after the visitor asked for the roadside unit rows for this docket. */
+const unitsLoaded = computed(() => props.unitsState === 'ready')
+
 function tractorsFor(insp: InspectionRecord): RoadsideTractorRecord[] {
   return unitMatch(insp).units
 }
@@ -174,7 +183,7 @@ function inspectionJsonLink(insp: InspectionRecord): { href: string; title: stri
   const state = insp.st.trim().toUpperCase()
   if (!/^[A-Z]{2}$/.test(state)) return null
   const historyReport = (insp.report || '').trim()
-  const unitReports = [...new Set(
+  const unitReports = !unitsLoaded.value ? [] : [...new Set(
     tractorsFor(insp)
       .map(t => t.reportNumber.trim())
       .filter(n => /^[A-Za-z0-9-]{1,32}$/.test(n))
@@ -239,7 +248,7 @@ function matchedHit(insp: InspectionRecord): InspectionSearchHit | null {
   for (const hit of hits) {
     const dated = hit.date > 0 && /^[A-Z]{2}$/.test(hit.state)
     if (dated && (insp.date !== hit.date || insp.st !== hit.state)) continue
-    const reports = tractorsFor(insp).map(t => (t.reportNumber || '').trim().toUpperCase()).filter(Boolean)
+    const reports = unitsLoaded.value ? tractorsFor(insp).map(t => (t.reportNumber || '').trim().toUpperCase()).filter(Boolean) : []
     if (hit.reportNumber && reports.length > 0 && !reports.includes(hit.reportNumber)) continue
     if (!dated && (!hit.reportNumber || reports.length === 0)) continue
     return hit
@@ -269,6 +278,9 @@ const focusNote = computed(() => {
   const prefix = `This search is ${label}${place ? ` · ${place}` : ''}.`
   if (props.inspections.some(insp => matchedHit(insp))) return `${prefix} That row is marked in the list.`
   const onDate = hit.date > 0 && props.inspections.some(insp => insp.date === hit.date && (!hit.state || insp.st === hit.state))
+  if (!unitsLoaded.value && hit.reportNumber && !hit.inspectionId) {
+    return `${prefix} The roadside unit file is not loaded, so a report number cannot be marked on a row.`
+  }
   if (onDate && hit.reportNumber) return `${prefix} The unit file for that day does not list report ${hit.reportNumber}, so no single row is marked.`
   return `${prefix} That date is not in the inspections loaded for this company.`
 })
@@ -296,6 +308,7 @@ watch(focusScrollKey, async (key) => {
 const CHIP_PREVIEW = 5
 
 function unitLine(insp: InspectionRecord): string {
+  if (!unitsLoaded.value) return ''
   const match = unitMatch(insp)
   if (match.assigned && match.units.length === 1) {
     const t = match.units[0]!
@@ -386,7 +399,7 @@ function placeTitle(insp: InspectionRecord): string {
   else if (insp.fac === 'F' && props.stationLookupState === 'missing' && stationNamedLoc(insp)) {
     parts.push('weigh-station detail unavailable on this generation')
   }
-  const shipper = insp.shipper || unitMatch(insp).shippers[0] || ''
+  const shipper = insp.shipper || (unitsLoaded.value ? unitMatch(insp).shippers[0] : '') || ''
   if (shipper) parts.push(shipper)
   return parts.join(' · ')
 }
@@ -515,6 +528,7 @@ const dateRangeLabel = computed(() => {
 
 function reportLabel(insp: InspectionRecord): string {
   if (insp.report) return insp.report
+  if (!unitsLoaded.value) return ''
   const numbers = [...new Set(tractorsFor(insp).map(t => t.reportNumber.trim()).filter(Boolean))]
   if (numbers.length === 1) return numbers[0]!
   if (numbers.length > 1) return `${numbers.length} reports`
@@ -528,6 +542,7 @@ function reportTitle(insp: InspectionRecord): string {
 }
 
 function plateLine(insp: InspectionRecord): string {
+  if (!unitsLoaded.value) return ''
   const units = unitMatch(insp).units
   if (unitMatch(insp).assigned && units.length === 1 && units[0]?.license) {
     return `${units[0].licenseState} ${units[0].license}`.trim()
@@ -555,7 +570,7 @@ function inspectionHaystack(insp: InspectionRecord): { text: string; compact: st
     insp.viol > 0 ? `${insp.viol} viol` : 'Clean',
     placeName(insp)
   ]
-  for (const t of tractorsFor(insp)) {
+  for (const t of (unitsLoaded.value ? tractorsFor(insp) : [])) {
     parts.push(
       t.vin,
       t.make,
@@ -949,6 +964,13 @@ defineExpose({ resetLocal })
     <p v-if="viewRangeLabel" class="docket-range">{{ viewRangeLabel }}</p>
     <p v-if="focusNote" class="docket-focus">{{ focusNote }}</p>
     <p v-if="violationsError" role="alert" class="docket-status">{{ violationsError }}</p>
+    <p v-if="unitsState === 'error'" role="alert" class="docket-status">Roadside units could not be read. {{ unitsError }}</p>
+    <p v-else-if="unitsState === 'missing'" class="docket-status">This generation has no roadside unit file, so unit and plate details are unavailable.</p>
+    <p v-else-if="unitsState === 'loading'" class="docket-status">Loading roadside unit details…</p>
+    <p v-else-if="!unitsLoaded && inspections.length" class="docket-status">
+      Unit and plate details come from the roadside unit file and are not loaded.
+      <button type="button" class="docket-dates-apply" @click="emit('load-units')">Load unit details</button>
+    </p>
     <div v-if="loading" class="docket-status">
       <RefreshCw :size="12" class="inline animate-spin mr-1" />Loading
     </div>
@@ -1014,6 +1036,7 @@ defineExpose({ resetLocal })
                   {{ tractorLabel(t) || t.vin }}<template v-if="t.unitType"> · {{ t.unitType }}</template>
                 </span>
               </template>
+              <span v-else-if="!unitsLoaded" class="docket-unit-sub">Unit not loaded</span>
               <span v-else class="docket-unit-sub">Unit not on the roadside file for this stop</span>
             </div>
             <div class="docket-place" :title="placeTitle(insp)">
@@ -1029,7 +1052,7 @@ defineExpose({ resetLocal })
                 <span v-if="stationTopLine(insp)" class="docket-station docket-station-top" :title="stationTitle(insp)">{{ stationTopLine(insp) }}</span>
               </template>
               <span v-else-if="stateOnlyPlace(insp)" class="docket-station docket-station-none" title="This history row records the location text as the state only. The published station lookup matches location text, so it cannot identify a station from this row.">State only — no station name</span>
-              <span v-if="insp.shipper || unitMatch(insp).shippers[0]" class="docket-unit-sub">{{ insp.shipper || unitMatch(insp).shippers[0] }}</span>
+              <span v-if="insp.shipper || (unitsLoaded && unitMatch(insp).shippers[0])" class="docket-unit-sub">{{ insp.shipper || unitMatch(insp).shippers[0] }}</span>
             </div>
           </div>
           <div class="docket-ids">

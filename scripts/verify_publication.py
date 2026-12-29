@@ -6,6 +6,8 @@ import pathlib
 import re
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
 REQUIRED_PARQUETS = (
     "carriers_details", "safety", "changes", "inspections_history",
     "carrier_shippers", "broker_bonds", "vin_plate_index",
@@ -37,6 +39,7 @@ OPTIONAL_PARQUETS = (
     "oos_orders",
     "vin_decode",
     "carrier_vehicles",
+    "carrier_fleet_summary",
 )
 
 def digest(path):
@@ -57,6 +60,15 @@ def verify_local_manifest(root):
     hashes, sizes = manifest.get("sha256"), manifest.get("bytes")
     if not isinstance(hashes, dict) or not isinstance(sizes, dict):
         raise ValueError("meta.json must contain sha256 and bytes objects")
+    summary_path = root / "carrier_fleet_summary.parquet"
+    if summary_path.is_file() and summary_path.stat().st_size > 0:
+        from ingest.build_carrier_vehicles import verify_fleet_summary
+        roadside_path = root / "roadside_units.parquet"
+        decode_path = root / "vin_decode.parquet"
+        try:
+            verify_fleet_summary(str(summary_path), str(roadside_path), str(decode_path))
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            raise ValueError(f"carrier_fleet_summary receipt invalid: {exc}") from exc
     catalog = manifest.get("source_catalog")
     if catalog is not None:
         if not isinstance(catalog, list):

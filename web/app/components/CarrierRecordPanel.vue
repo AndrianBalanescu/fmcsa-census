@@ -26,7 +26,13 @@ const props = defineProps<{
   top?: MeanFilePointPlace | null
   split?: boolean
   jump?: { kind: 'inspection' | 'crash'; date: string; token: number } | null
+  userOpened?: boolean
 }>()
+
+const detailsRequested = ref(false)
+watch(() => props.carrier.dot, () => { detailsRequested.value = false })
+const detailsEnabled = computed(() => !!props.userOpened || detailsRequested.value)
+function requestDetails() { detailsRequested.value = true }
 
 const boxStyle = computed(() => ({
   height: props.split ? '50dvh' : '100dvh',
@@ -158,6 +164,7 @@ watch(() => [props.carrier.dot, props.split] as const, () => {
           <CompactCarrierRow
             :key="carrier.dot"
             open
+            :details-enabled="detailsEnabled"
             :carrier="carrier"
             :vintage="vintage"
             :market="market"
@@ -183,6 +190,8 @@ watch(() => [props.carrier.dot, props.split] as const, () => {
                 :market="market"
                 :focus-query="focusQuery"
                 :jump="jump"
+                :details-enabled="detailsEnabled"
+                @load-details="requestDetails"
                 @open-group="emit('open-group', $event)"
                 @open-shipper="emit('open-shipper', $event)"
               />

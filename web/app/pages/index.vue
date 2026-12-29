@@ -36,6 +36,7 @@ import { useQcMobile, fetchQcCarrier, diffAgainstOfficial, type QcCompareResult 
 import { useNationalDesk } from '~/composables/useNationalDesk'
 import { siteUrl } from '~/composables/useSiteUrl'
 import { useDeskSettings } from '~/composables/useDeskSettings'
+import { searchServerFirst, serverConfigured, serverLoad, serverFallbackReason, fetchServerLoad, type SearchSource } from '~/composables/useServerSearch'
 import { beginMainSearch, cancelMainSearch, finishMainSearch, recordSearchDuration } from '~/composables/useTabMeters'
 import { expireWorkerTransfers, resetTransferHighWater } from '~/composables/useLoadBudget'
 import { operationLabel, safetyRatingLabel, authorityLabel, flagRaw, flagLabel } from '~/composables/useFieldLabels'
@@ -140,7 +141,12 @@ const loading = ref(false)
 const results = ref<CarrierSearchResult[]>([])
 const searched = ref(false)
 const expandedDot = ref<number | null>(null)
+const recordUserOpened = ref(false)
 const errorMessage = ref<string | null>(null)
+/** Which engine answered the last search: the shared server or local DuckDB-WASM. */
+const searchSource = ref<SearchSource | null>(null)
+/** Set when the server was configured but could not answer, so the desk explains the local run. */
+const searchFallbackNote = ref<string | null>(null)
 const isJsonMode = ref(false)
 const searchTimeMs = ref<number | null>(null)
 const totalMatchCount = ref<number | null>(null)
@@ -417,6 +423,7 @@ function openTopBoard(dot: number) {
 const recordJump = ref<{ dot: number; kind: 'inspection' | 'crash'; date: string; token: number } | null>(null)
 let recordJumpSeq = 0
 function openRecordAt(dot: number, event: { kind: 'inspection' | 'crash'; date: string }) {
+  recordUserOpened.value = true
   expandedDot.value = dot
   recordJump.value = { dot, kind: event.kind, date: event.date, token: ++recordJumpSeq }
 }
@@ -821,6 +828,7 @@ function applyUrlState() {
 let workspaceListeners: AbortController | undefined
 let freshnessTimer: ReturnType<typeof setTimeout> | undefined
 onUnmounted(() => {
+  clearInterval(loadTimer)
   changePaneObserver?.disconnect()
   listObserver?.disconnect()
   workspaceListeners?.abort()
@@ -903,6 +911,7 @@ onMounted(() => {
       showFieldMenu.value = false
       shareMenuDot.value = null
       expandedDot.value = null
+      recordUserOpened.value = false
       document.querySelector('.workspace-tools')?.removeAttribute('open')
       return
     }
@@ -929,7 +938,16 @@ onMounted(() => {
   if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(siteUrl('sw.js')).catch((err) => console.warn('Service worker registration failed:', err))
   }
+  // Read the shared query server's load once so the pill is not empty before
+  // the first search, then refresh it while the tab is open. Unconfigured, both
+  // calls resolve to null and the pill stays hidden.
+  fetchServerLoad()
+  loadTimer = setInterval(() => {
+    if (serverConfigured.value) fetchServerLoad()
+  }, 60_000)
 })
+
+let loadTimer: ReturnType<typeof setInterval> | undefined
 
 // Searches run on submit (Enter or the Search button), not on every keystroke.
 let currentSearchSeq = 0
@@ -944,6 +962,8 @@ function clearSearch(skipUrl = false) {
   query.value = ''
   searchField.value = defaultSearchField.value
   searchWidenedFrom.value = null
+  searchSource.value = null
+  searchFallbackNote.value = null
   searched.value = false
   results.value = []
   headCarrier.value = null
@@ -1059,7 +1079,23 @@ const searchMeter = computed(() => {
     ? `${shown.toLocaleString()} shown of ${total.toLocaleString()}`
     : shown === 1 ? '1 carrier' : `${shown.toLocaleString()} carriers`
   const time = searchTimeMs.value < 1000 ? `${searchTimeMs.value}ms` : `${(searchTimeMs.value / 1000).toFixed(2)}s`
-  return `${count} · ${time}`
+  const engine = searchSource.value ? (searchSource.value === 'server' ? ' · server' : ' · in browser') : ''
+  return `${count} · ${time}${engine}`
+})
+
+/** Live capacity of the shared query server, or an empty string when it is not configured. */
+const serverLoadLabel = computed(() => {
+  if (!serverConfigured.value || !serverLoad.value) return ''
+  const load = serverLoad.value
+  if (!load.accepting || load.level === 'high') return 'Shared server at capacity'
+  if (load.level === 'medium') return 'Shared server busy'
+  return 'Shared server ready'
+})
+
+const serverLoadTitle = computed(() => {
+  const load = serverLoad.value
+  if (!load) return 'No answer from the shared query server yet.'
+  return `${load.active} of ${load.max_active} query slots busy, ${load.queued} waiting. Above the limit a search runs in this browser.`
 })
 
 const searchStatusTitle = computed(() => {
@@ -1227,7 +1263,24 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
         results.value = earlyBatch
       }
     }
-    let outcome = await searchCarriersWithTotal(
+    const serverAnswer = await searchServerFirst({
+      query: query.value,
+      filters,
+      limit: PAGE_SIZE,
+      offset: 0,
+      sort: currentSort(),
+      signal: searchSignal,
+    })
+    if (thisSeq === currentSearchSeq) {
+      searchSource.value = serverAnswer ? 'server' : (serverConfigured.value ? 'local' : null)
+      searchFallbackNote.value = serverAnswer || !serverConfigured.value ? null : serverFallbackReason.value
+      if (serverAnswer) fetchServerLoad()
+    }
+    let outcome: { rows: CarrierSearchResult[]; total: number } | null = serverAnswer
+      ? { rows: serverAnswer.rows as CarrierSearchResult[], total: serverAnswer.total }
+      : null
+    const servedByServer = !!outcome
+    if (!outcome) outcome = await searchCarriersWithTotal(
       query.value,
       filters,
       PAGE_SIZE,
@@ -1240,16 +1293,34 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
     // The same text is searched across all fields. State, city, and fleet filters stay.
     const scopedField = filters.searchField || 'all'
     if (thisSeq === currentSearchSeq && outcome.rows.length === 0 && scopedField !== 'all' && scopedField !== 'vehicle') {
-      outcome = await searchCarriersWithTotal(
-        query.value,
-        { ...filters, searchField: 'all' },
-        PAGE_SIZE,
-        0,
-        onEarly,
-        currentSort(),
-        searchSignal
-      )
+      const widerFilters = { ...filters, searchField: 'all' as const }
+      const widerServer = servedByServer
+        ? await searchServerFirst({
+            query: query.value,
+            filters: widerFilters,
+            limit: PAGE_SIZE,
+            offset: 0,
+            sort: currentSort(),
+            signal: searchSignal,
+          })
+        : null
+      outcome = widerServer
+        ? { rows: widerServer.rows as CarrierSearchResult[], total: widerServer.total }
+        : await searchCarriersWithTotal(
+            query.value,
+            widerFilters,
+            PAGE_SIZE,
+            0,
+            onEarly,
+            currentSort(),
+            searchSignal
+          )
       if (thisSeq === currentSearchSeq) {
+        if (servedByServer && !widerServer) {
+          searchSource.value = 'local'
+          searchFallbackNote.value = serverFallbackReason.value
+            || 'Shared server dataset does not match this page’s generation — this search ran in your browser.'
+        }
         searchWidenedFrom.value = scopedField
         if (outcome.rows.length > 0) searchField.value = 'all'
       }
@@ -1261,7 +1332,9 @@ async function handleSearch(overrideQuery?: string, isAuto = false) {
       const done = finishMainSearch()
       expireWorkerTransfers()
       searchTimeMs.value = Math.round(done.elapsedMs)
-      recordSearchDuration(done.elapsedMs, done.detail)
+      // The tab meters describe this browser's engine (setup, files, query).
+      // A server answer has no local breakdown, so it does not enter those averages.
+      if (searchSource.value !== 'server') recordSearchDuration(done.elapsedMs, done.detail)
       hasMoreResults.value = outcome.rows.length === PAGE_SIZE
     }
   } catch (err: any) {
@@ -1309,7 +1382,13 @@ async function handleBulkImport() {
 }
 
 function toggleExpand(dot: number) {
-  expandedDot.value = expandedDot.value === dot ? null : dot
+  if (expandedDot.value === dot) {
+    expandedDot.value = null
+    recordUserOpened.value = false
+  } else {
+    expandedDot.value = dot
+    recordUserOpened.value = true
+  }
 }
 
 // Export EVERY carrier matching the current query, not just the rows loaded so far.
@@ -1854,7 +1933,10 @@ const singleMatch = computed(() => {
 watch(
   () => (singleMatch.value ? displayedCarriers.value[0]?.dot ?? null : null),
   (dot, prev) => {
-    if (dot != null && dot !== prev) expandedDot.value = dot
+    if (dot != null && dot !== prev) {
+      if (expandedDot.value !== dot) recordUserOpened.value = false
+      expandedDot.value = dot
+    }
   }
 )
 
@@ -1898,7 +1980,23 @@ async function loadMoreCarriers() {
   const filters = currentFilters()
 
   try {
-    const moreRows = await searchCarriers(query.value, filters, PAGE_SIZE, nextOffset, undefined, currentSort())
+    const serverPage = searchSource.value === 'server'
+      ? await searchServerFirst({
+          query: query.value,
+          filters,
+          limit: PAGE_SIZE,
+          offset: nextOffset,
+          sort: currentSort(),
+        })
+      : null
+    if (searchSource.value === 'server' && !serverPage) {
+      searchSource.value = 'local'
+      searchFallbackNote.value = serverFallbackReason.value
+        || 'Shared server did not return the same dataset generation — the next page ran in your browser.'
+    }
+    const moreRows = serverPage
+      ? serverPage.rows as CarrierSearchResult[]
+      : await searchCarriers(query.value, filters, PAGE_SIZE, nextOffset, undefined, currentSort())
     if (moreRows.length > 0) {
       results.value = [...results.value, ...moreRows]
       currentOffset.value = nextOffset
@@ -2503,6 +2601,13 @@ async function loadMoreCarriers() {
                 @keydown.enter.prevent="handleSearch()"
               />
               <span v-if="searchMeter" class="search-meter" role="status" :title="searchStatusTitle">{{ searchMeter }}</span>
+              <span
+                v-if="serverLoadLabel"
+                class="search-meter"
+                :data-level="serverLoad?.level"
+                role="status"
+                :title="serverLoadTitle"
+              >{{ serverLoadLabel }}</span>
               <button
                 v-if="query"
                 type="button"
@@ -2704,6 +2809,10 @@ async function loadMoreCarriers() {
       </div>
       <div v-show="floatSearch" class="search-stack-spacer" :style="{ height: `${stackHeight}px` }" aria-hidden="true"></div>
 
+      <p v-if="searchFallbackNote && activeTab === 'results'" class="text-[12px] text-slate-600" role="status">
+        {{ searchFallbackNote }}
+      </p>
+
       <p v-if="searchWidenedFrom && activeTab === 'results'" class="text-[12px] text-slate-600" role="status">
         No match in {{ fieldLabel(searchWidenedFrom) }}.
         <template v-if="results.length">Showing all-fields results. The selector is now All Fields.</template>
@@ -2842,7 +2951,7 @@ async function loadMoreCarriers() {
         <div v-else>
           <div ref="listScroll" class="omc-list-scroll">
             <div v-for="c in displayedCarriers" :key="c.dot">
-              <CompactCarrierRow :carrier="c" :vintage="datasetMeta?.generated_at || null" :market="oosMarket" :top="topOf(c.dot)" :query="query" :open="expandedDot === c.dot" :sort-column="sortColumn" :sort-direction="sortDirection" @toggle="toggleExpand(c.dot)" @open-group="openSharedGroup($event.type, $event.key)" @open-top="openTopBoard(c.dot)" @open-event="openRecordAt(c.dot, $event)" @sort="toggleSort">
+              <CompactCarrierRow :carrier="c" :vintage="datasetMeta?.generated_at || null" :market="oosMarket" :top="topOf(c.dot)" :query="query" :open="expandedDot === c.dot" :details-enabled="expandedDot === c.dot && !recordUserOpened ? false : undefined" :sort-column="sortColumn" :sort-direction="sortDirection" @toggle="toggleExpand(c.dot)" @open-group="openSharedGroup($event.type, $event.key)" @open-top="openTopBoard(c.dot)" @open-event="openRecordAt(c.dot, $event)" @sort="toggleSort">
                 <template #watch>
                   <button type="button" :aria-pressed="listHas(c.dot)" :aria-label="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" :title="listHas(c.dot) ? `USDOT ${c.dot} is on ${selectedList?.name || 'the list'}` : `Add USDOT ${c.dot} to ${selectedList?.name || 'the list'}`" @click="toggleFavorite(c)"><Star class="w-4 h-4" :class="listHas(c.dot) ? 'fill-amber-400 text-amber-500' : 'text-slate-400'" /></button>
                 </template>
@@ -2866,8 +2975,9 @@ async function loadMoreCarriers() {
               :market="oosMarket"
               :top="topOf(panelCarrier.dot)"
               :focus-query="query"
+              :user-opened="recordUserOpened"
               :split="!!changeCarrier"
-              @close="expandedDot = null"
+              @close="expandedDot = null; recordUserOpened = false"
               @open-group="openSharedGroup($event.type, $event.key)"
               @open-shipper="openShipperGroup($event)"
               :jump="recordJump && recordJump.dot === panelCarrier.dot ? recordJump : null"

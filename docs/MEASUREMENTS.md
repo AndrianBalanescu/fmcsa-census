@@ -1,5 +1,9 @@
 # Measured receipts
 
+## Production USDOT 53467 check — iBrowse `job_bf9b09d1-79b`, 2026-12-28
+
+**Partial, not an acceptance pass.** A desktop browser submitted `53467`, then opened a record titled WERNER ENTERPRISES INC · USDOT 53467. The browser reported inspection history still loading and did not confirm a completed docket or a search duration before the 300-second job budget was exhausted. Its last console check was clean; the run reported seven cancelled requests and six distinct aborted-request anomalies. The available data generation was `20261228T075339Z-d6c935b7edf6`; this identifies the data, not the deployed app commit. The run did not establish whether app commit `8417e03` was deployed, and does not supersede the earlier timed search receipts.
+
 ## Local generated build browser check — iBrowse `job_14a433b2-9d5`, 2026-12-28
 
 **Partial run — not a completed acceptance.** The iBrowse job never reached a
@@ -739,3 +743,422 @@ clearing service worker and Cache Storage. Execution succeeded · QA
   becoming visible, whether the core card appeared before the optional panels,
   and the shipper GET duration. The run captured only post-load states; do not
   claim the `panelsLoading` gating was visible in action.
+
+## Category-gap precompute — generation `20261228T075339Z-d6c935b7edf6`, measured 2026-12-29
+
+- Inputs for that generation downloaded to scratch and verified against the
+  manifest (`db68b215…`): `roadside_units.parquet` 120,027,827 B,
+  `carriers_details.parquet` 249,559,485 B, `safety.parquet` 7,747,973 B,
+  `vin_plate_index.parquet` 33,272,899 B, `category_pool.json` 108 B.
+- `build_desk_signals.py` (source SHA-256 `33347dbcbbff…`) ran in 11.3 s,
+  previous run 10.6 s. `carrier_signals.parquet` 24,022,495 B against the
+  published 17,988,580 B — +6,033,915 B (+33.54%) — same 1,137,907 rows,
+  21 added columns (7 `gap_*` values plus 14 pool/readiness/receipt columns).
+- Independent recomputation from the raw Parquet files of the seven browser-
+  semantics values (same stop key, floor-of-5 shrink, half-up rounding,
+  suppression pair) checked 5,551,462 gap cells: 0 mismatches, 942 suppressed
+  rows, 0 unexpected non-null gaps on ambiguous duplicate filings.
+- Not covered: missing/invalid pool or VIN producer branches, duplicate-filing
+  browser fallback in a live browser run, and production deployment.
+
+## Fleet summary precompute — generation `20261228T075339Z-d6c935b7edf6`, measured 2026-12-29
+
+- Same verified inputs: `roadside_units.parquet` 120,027,827 B SHA-256 `6b46e6f9…`
+  and `vin_decode.parquet` 3,625,607 B SHA-256 `466d1c74…`.
+- `build_fleet_summary` via `build_carrier_vehicles.py` (source SHA-256
+  `19c4c175…`, before=after): 10.58 s, output
+  `carrier_fleet_summary.parquet` 23,134,115 B SHA-256 `77bf531e…`,
+  571,803 DOT rows, 5,685,811 selected sightings, 28 carriers at the 5,000-row
+  cap, cutoff 20240101. Schema: dot, cutoff, total, distinct_vins,
+  roadside_sha256, roadside_bytes, decode_sha256, decode_bytes, makes,
+  models, years, roadside_types, decoded_vehicle_types, decoded_body_classes.
+  `verify_fleet_summary` accepted the artifact against the two inputs; a
+  legacy summary without receipt columns and a summary with an altered decode
+  receipt were rejected.
+- Independent comparison on 1,315 uncapped carriers (552,117 rows; sample
+  hash(dot)%571=0 or total>=1000): zero differences in totals, distinct VINs
+  and all six grouped fields.
+- Capped carriers (28 with `total = 5000`, cutoff 20240101): every one has a
+  boundary tie on its 5,000th row's `ymd` (7–38 rows share that date), so the
+  row chosen by the 5,000th slot depends on the query plan. Independent
+  recomputation of the same `row_number() OVER (PARTITION BY dot ORDER BY ymd
+  DESC)` window agreed on totals for all 28 and on `distinct_vins` for 27;
+  USDOT 354406 differed by 2 (3,986 vs 3,988) across a 31-row tie at
+  20251103. That is why the browser treats `total >= 5000` as unavailable
+  (`capped`) and leaves those carriers to the full roadside drilldown.
+- Not covered: full browser execution, presentation ordering/percentages,
+  publication/staging runs, and production deployment.
+
+### Cold-lookup profile — summary vs roadside drilldown, measured 2026-12-29
+
+Local DuckDB (native, CLI) against the scratch QA mirror
+`fleet-qa-mirror-3/data` (under the Flomaster scratch dir) — the same verified
+generation inputs as the fleet summary above. Warm OS page cache; **not** a
+browser or duckdb-wasm measurement, and no network transfer is included.
+
+- Summary lookup `WHERE dot = 4259916`: 1 row, 2.4 ms. `dot = 3706`: 1 row,
+  1.1 ms; a repeat of the same query 15.5 ms (statement/plan noise, not a cache
+  miss — both are sub-20 ms). A later re-run of the same single-dot lookup gave
+  17.2 ms, so these are order-of-magnitude receipts (single-digit to tens of ms),
+  not a stable benchmark.
+- Roadside per-dot DNA drilldown (`roadside_units` filtered to one USDOT,
+  4259916): 80 rows, 20 distinct VINs, 8 makes, **8.8 ms**.
+- Full-file scans for contrast: `roadside_units.parquet` — 5,839,206 rows
+  (5,838,364 with a non-null VIN), read in 29.6 ms; `carrier_fleet_summary.parquet`
+  over all 571,803 rows 1.0 ms (a re-run read it in 0.46 ms; the roadside
+  full scan re-ran at 3.6 ms). Both
+  are page-cache reads of local files, so run-to-run spread is large.
+- Capped carrier USDOT 3706: its summary row reads `total = 5000`,
+  `distinct_vins = 3693` in 2.2 ms — the artifact stores the capped window, which
+  is why the browser marks `total >= 5000` unavailable (`capped`) instead of
+  presenting it as a fleet total.
+- First probe attempt failed on a wrong column name (`usdot` → `dot`) and was
+  corrected; only the corrected timings are receipts.
+
+### Open-record path audit — no automatic roadside scan, 2026-12-29
+
+Static caller audit (symbol blast plus grep over `web/app`) of every function
+that can read `roadside_units.parquet`, so the record panel is checked for a
+scan that is not a user drilldown:
+
+- `fetchCarrierFleetDNA` — the full roadside read. Callers: `CarrierRecordRow`
+  `loadFleet` (`web/app/components/CarrierRecordRow.vue:75`), reached only from
+  the `@load-fleet` binding at line 247, which the Fleet block emits from the
+  `Load historical equipment` button (`lab/SemanticCarrierRow.vue:750-756`) and
+  from the `Equipment` button when the summary is absent
+  (`lab/SemanticCarrierRow.vue:777`). Second caller `CarrierDetails.vue:115`
+  `loadFleetDNA`, auto-called from `onMounted` — `CarrierDetails.vue` and
+  `CarrierCard.vue` are imported by no page (only by each other and comments),
+  so that automatic path is not on any rendered route.
+- `fetchRoadsideUnitsForSearch` — from `useDocketInspections.searchWhere`
+  (`app/composables/useDocketInspections.ts:206`), reached only under
+  `if (query)` in `loadDocketPage` (line 234): the docket search box has text.
+  An empty docket query never reads roadside.
+- `fetchTractorsForDates` — one caller, `CarrierDashboard.loadDocketUnits`
+  (line 131, `unitsState` starts `idle`), bound to `@load-units`
+  (line 199): the explicit docket unit button.
+- `fetchTopTractorModels` — one caller, `pages/embed/[dot].vue:68` `loadEmbed`:
+  the embed route, not the search page's record panel.
+- Summary-first order on the open path: `CarrierRecordRow.start()` queues
+  `loadFleetSummary()` before the docket work (lines 162-167).
+
+Browser corroboration, iBrowse `job_6d520de9-ed1` desktop sub-1 (196 requests,
+record opened by the single-match auto-open): `carrier_fleet_summary.parquet`
+HEAD + `GET 200` at t=16474/16482 ms (889 ms), and **zero**
+`roadside_units.parquet` requests in the whole session. The same log does show
+`trailer_seen.parquet` `GET 200` (164 ms) during the record open — a different
+artifact, not `roadside_units`, and not audited here.
+
+Probe receipt caveat: the fallback counters in
+`web/app/composables/useCarrierFleet.ts` (`summaryMs`, `dnaMs`, `unavailable`
+by reason, `fullLoads`, `fullLoadsAfterUnavailable`) had **no reader** — they
+were incremented and never read by any module, so no browser session could
+observe them. They are now published on the tab as `window.__fleetLookupProbe`
+(same file, next to the state) so a session can read the counters; the object
+holds timings and counts only. Until that build was served, "counted fallback
+observability" was a claim about write-only state, and it is reported here as
+such rather than as a working receipt.
+
+Not established by this audit: a browser run that reads
+`window.__fleetLookupProbe` after an explicit drilldown, and the four
+fail-closed branches (missing / unverified / capped) on the mirror servers.
+
+## Server desk search parity and concurrency — generation `20261228T075339Z-d6c935b7edf6`, measured 2026-12-29
+
+- Pinned inputs in scratch: `carriers_details.parquet` 249,559,485 B,
+  `safety.parquet` 7,747,973 B, `inspections_history.parquet` 162,231,206 B,
+  `roadside_units.parquet` 120,027,827 B, `carrier_signals.parquet` 17,988,580 B,
+  `inactive_census.parquet` 154,324,218 B. `vin_plate_index.parquet` was **not**
+  downloaded, so the VIN/plate path was not exercised.
+- Parity method: `scripts/query_api.py` and `scripts/desk_search.py` capture the
+  final `SELECT` SQL for a desk URL, replay it in `@duckdb/duckdb-wasm`
+  1.33.1-dev57.0 (`duckdb-node-blocking`, Node 22.22.3), and compare the returned
+  `dot` sequence and `match_total` with the server's answer.
+- 21 desk URLs: exact key (`q=53467`, `q=MC 653914`), text (`q=WERNER`,
+  `q=WERNER&search_field=name`, `q=JOHN&search_field=officer`), 8 sorts
+  (carrier/dot/fleet/crash/safety/last_insp/filepoints/mcs150), 3 presets
+  (unrated, history_profile, gap_level_3), board steps (run=clean 5,
+  gap=vehicle_oos_rate 5.0), and combined filters (`st.in=TX&power_units.gte=10`,
+  `safety_rating.in=N`, `crash_total.gte=5`, `insp_total.gte=100`).
+- 17 of 21 matched dot-for-dot and total-for-total in duckdb-wasm. 4 raised
+  `Error: Not implemented Error: PlainSkip not implemented` **in the harness**
+  when the server's SQL was replayed through duckdb-wasm in Node (repeatable,
+  unchanged by LIMIT 5 vs 50, wrapping, or removing ORDER BY); three of those
+  were `paged`-CTE plans and one an ordered text match. This is a cross-engine
+  replay limitation, **not a product defect**: the server path runs native
+  DuckDB, and the browser path runs the browser's own SQL. For those 4 an
+  independent native DuckDB query reproduced the same dots and totals
+  (53467 → [53467]; MC 653914 → [1797219]; TX name sort → [3849345, 3871536,
+  2908482, 2944974, 1109584] total 41424; insp_total ≥ 100 → total 117,
+  all 5 returned dots in the matching set).
+- Server answer for the same four shapes, measured against the build's own
+  `web/.output/public/data` (job `job_09ec6ba6-a3e` for the browser side):
+  `q=MC 653914` → 1, NIKO KNEZEVIC; `q=TRUCK&st.in=TX&sort=carrier&order=asc` →
+  41424, first rows 0-2 TRUCKING LLC / 07ANAYA TRUCKING LLC / 1 2 3 TRUCKING INC;
+  `q=TRUCK&f=1&insp_total.gte=100&st.in=TX` → 117; `q=53467&sort=dot&order=asc`
+  → 1, WERNER ENTERPRISES INC.
+- Covered: a live browser page run against a configured server (job
+  `job_3738ec4b-a2c`), the WASM fallback path (job `job_4a8c51da-157`), and the
+  plate/VIN fast paths (plate 3/3 exact; VIN 8/10 exact — the 2 misses are DOTs
+  present in neither `carriers_details` nor `inactive_census`, so `total 0` is
+  correct). Still open: the 503 busy branch seen by a browser, the report-number
+  fallback, and `/api/carriers` legacy parity beyond one lookup.
+- Concurrency (`scripts/load_probe.py`, mixed 6-URL desk workload, 24 requests per
+  round, server `QUERY_MAX_ACTIVE=10`, `QUERY_MAX_QUEUE=40`, `QUERY_WAIT_MS=5000`
+  on a 10-CPU / 16 GB macOS host, loopback, files in page cache): c=4 p50 814 ms,
+  p95 4167 ms, 2.64 req/s; c=10 p50 1713 ms, p95 7472 ms, 2.72 req/s; c=16 p50
+  2609 ms, p95 6638 ms, 3.03 req/s; c=24 p50 2885 ms, p95 7373 ms, 3.03 req/s,
+  all HTTP 200. Throughput flattens at about 3 req/s; latency grows with
+  concurrency, so the wall is CPU on this snapshot, not the slot count.
+- Admission at `QUERY_MAX_ACTIVE=4`, `QUERY_MAX_QUEUE=16`: c=16 with 32 requests
+  produced 17×200 and 15×503, p95 3837 ms. With `QUERY_MAX_QUEUE=0`,
+  `QUERY_MAX_ACTIVE=8`: c=10 produced 8×200 and 8×503, 503s returned in ~3.5 ms.
+- `/api/load` sampled every 150 ms during the c=16 load traced
+  `low(0,0) → high(10,6) → high(10,0) → medium(7,0) → low(4,0) → low(0,0)`,
+  with the `high`-by-ratio and `medium` thresholds firing as configured.
+- Not covered: a VM run (Hostinger or equivalent), cold page cache, sustained
+  multi-minute load, and RAM headroom under higher slot counts.
+
+## Server-first search in a real browser — static build, measured 2026-12-29
+
+- Build: `NUXT_PUBLIC_SERVER_SEARCH_URL=... bun run generate`, served statically
+  (iBrowse QA jobs `job_3738ec4b-a2c` server path, `job_4a8c51da-157` fallback
+  path; desktop 1440×900). Query API on `0.0.0.0:18790` against the pinned
+  2026-12-28 generation.
+- **Server path** (`?q=53467`): search meter read `1 carrier · 245ms · server`,
+  load pill read `Shared server ready`, and the row was WERNER ENTERPRISES INC
+  USDOT 53467, "Showing 1". The API log shows the browser's own requests
+  (`100.70.158.21`): `GET /api/search?q=53467&limit=50&offset=0` → 200,
+  `GET /api/search?q=53467&search_field=dot&limit=50&offset=0` → 200,
+  plus 20 `GET /api/load` polls. 7 searches, all HTTP 200.
+- **Fallback path** (build pointed at `:18999`, connection refused): search meter
+  read `1 carrier · 9.43s · in browser`, the line under the search bar read
+  "Shared server is busy or unreachable — this search ran in your browser.", and
+  the same WERNER row rendered with "Showing 1". No load pill, because the server
+  never answered `/api/load` — correct: unknown load is not shown as a level.
+- The `search_field=dot` request above shows the webapp sends the scoped field,
+  closing the parity gap where the desk URL never carries it.
+- Not covered: the `503`/busy branch (only connection-refused was exercised),
+  and the first two dev-server attempts failed on a stale cached Vite module
+  graph (`entry.js` served as `text/css`); the static build served
+  `application/javascript` and is what these receipts describe.
+## Identity-gate negative fixtures and browser staging attempt — 2026-12-29
+
+- `scripts/query_api.py::pin_data_dir` refused malformed/missing `generation.json`,
+  selector/receipt digest mismatch, missing required dependency, a dependency
+  present on disk but absent from the receipt, a receipt-listed file missing from
+  disk, and altered dependency bytes. A receipt that legitimately omits an
+  optional dependency accepted and pinned; mutating the source directory after
+  startup left the private pinned copy unchanged. These were fixture-directory
+  calls, not a deployed-service test.
+- Browser staging against a build whose query URL was reachable and whose
+  selector/receipt were on an origin that blocked CORS: the page displayed
+  "Shared server skipped: this page could not verify its selected dataset
+  generation and receipt." and did not call `/api/search`. Local HTTPS staging
+  reached the selector over TLS but the remote iBrowse browser rejected the
+  self-signed certificate. This is a verified fail-closed UI response, not a
+  matching-identity parity pass.
+
+## Staging parity on matching identity and the mismatch gate — 2026-12-29
+
+Staging only: static build served through `hybrid-parity/combined_server.py` on
+loopback, `scripts/query_api.py` pinned to the 2026-12-28 generation
+`20261228T075339Z-d6c935b7edf6` (receipt
+`db68b215232ab269c43b8afda5d1e49200868f0f3805db1c1e355ddd7f7578d8`), reached by a
+temporary Cloudflare tunnel. No VM service was restarted or deployed.
+
+- **Client identity mapping fix.** `web/app/composables/useServerSearch.ts`
+  required `manifest_sha256` while `generation.json` carries
+  `publication_manifest_sha256`, so every search skipped the server. The
+  selector now maps `generation`, `publication_manifest_sha256` and
+  `data_base_url` into the receipt identity before validation.
+- **Matching-identity browser path** (iBrowse QA `job_da931e6e-c9e`, desktop:
+  `MC 653914`): `/api/search` → 200, `publication-manifest.json` → 200.
+  Visible status `1 carrier · 1.18s · server · Shared server ready`, "Showing 1",
+  row `NIKO CAR TRANSPORTATION / DOT 1797219 / MC 653914` (the search row and
+  record panel both name USDOT 1797219). One search reached the server; the
+  desktop session's later full-record readers still downloaded the browser
+  parquet files, which is the existing staged-detail path, not a server search.
+- **Server response parity** (loopback `GET /api/search`, same pinned
+  generation and receipt). `MC 653914` → 200, total 1, row dot 1797219 / mc
+  653914 / `NIKO KNEZEVIC`, matching a direct DuckDB read of
+  `carriers_details.parquet` for `mc='653914'`. `NIKO` → total 1317 both pages;
+  limit 5 offset 0 vs 5 returned 5 rows each, no overlap, and the wider
+  limit-10 pages likewise overlapped in no dot. A non-matching term
+  (`zzzz-no-such-carrier-999`) still returns rows (1114), because the desk
+  treats the query as a token match, not an exact MC lookup.
+- **Mismatched generation fails closed.** A second staging query API pinned to
+  a modified `generation.json` (`20261227T000000Z-000000000000`, same receipt
+  digest) while the page selected `20261228T075339Z-d6c935b7edf6` (iBrowse QA
+  `job_ea73de73-ac8`): the browser called `/api/search` (200), then displayed
+  `1 carrier · 92.34s · in browser · Shared server ready · Shared server dataset
+  does not match this page's generation — this search ran in your browser.`
+  The result row still matched (`NIKO KNEZEVIC`), and the engine label read
+  `in browser`. No server rows were rendered on the mismatched identity.
+- **Per-address admission.** Four concurrent loopback `GET /api/search` requests
+  from one address at the default active limit of 2 produced 2×200 and 2×429
+  (`{"error": "too many concurrent searches from this address", ...}`). Each
+  refused search is designed to fall back to the browser; the 429 branch was
+  measured at the API layer here, not re-measured through a browser.
+- **Staged-data gaps, not identity defects.** The 404s seen in both browser jobs
+  are `GET /data/harvest-status.json` and `HEAD`/`GET
+  carrier_fleet_summary.parquet`. Neither file exists in the staged snapshot
+  (`web/public/data` / `stage-data`) and neither is listed in the publication
+  manifest, so they are optional artifacts missing from this staging copy.
+- **Busy (503) fallback in the browser** (iBrowse QA `job_9e9a6707-dc0`,
+  staging proxy pointed at a loopback stub that answers 503 with a `load`
+  body `{"level":"high","active":2,"accepting":false}`). `GET /api/search`
+  was called and returned 503 in 146 ms; `/api/load` returned 503 three times.
+  Visible status: `Shared server is busy or unreachable — this search ran in
+  your browser.` with `Shared server at capacity`, engine label `browser`. The
+  fallback then read `carriers_details.parquet` (238 MB, 88 283 ms slow
+  request) and `safety.parquet` in the browser.
+- **4 s timeout fallback in the browser** (iBrowse QA `job_18b003f0-87d`,
+  staging proxy pointed at a loopback stub whose `/api/load` answers `low`
+  instantly and whose `/api/search` sleeps 20 s). `GET /api/search` was
+  aborted at 4000 ms with `net::ERR_ABORTED` and no status; the proxy log
+  later recorded the stub's slow 200. Visible status: `Shared server is busy or
+  unreachable — this search ran in your browser.` while the load pill still
+  read `Shared server ready` (the pill reflects the cached `/api/load`, so the
+  two lines coexist). Engine label `in browser`; fallback read
+  `carriers_details.parquet` (83 012 ms) and `searchMeter` showed `1 carrier ·
+  86.26s · in browser`.
+- **429 (per-caller limit) fallback in the browser** (iBrowse QA
+  `job_bd917cbc-1d0`, staging proxy pointed at a loopback stub that answers
+  `/api/load` 200 `low` and every other path 429 with
+  `{"error": "too many concurrent searches from this address"}`). `GET
+  /api/search?q=MC+653914...` returned 429 in 189 ms; the stub log recorded the
+  429 and two `/api/load` 200s. Visible status: `Shared server is busy or
+  unreachable — this search ran in your browser.` Engine label `in browser`;
+  fallback read `carriers_details.parquet` (83 782 ms) and the row appeared as
+  `1 carrier · 87.16s · in browser`. The load pill still read `Shared server
+  ready` beside the fallback line: this stub's 429 body carried no `load`
+  object, so the pill kept the earlier `low` answer. `query_api.py` sends
+  `load` in every 429 body and the browser reads it; the stub omitted it. The
+  pill reports slot level, and 429 is per-caller admission, not capacity, so a
+  `ready` pill next to a 429 fallback is consistent with the documented
+  meaning.
+- **Upstream-down (502) fallback in the browser** (iBrowse QA
+  `job_74b8284c-193`, deep link `/?mc=653914`, staging proxy on a cloudflared
+  quick tunnel whose `QUERY_TARGET` is a closed loopback port so `/api/*`
+  answers 502; the staged selector's `data_base_url` and the build's
+  `serverSearchUrl` both point at that tunnel's generation). `GET
+  /api/search?q=653914&search_field=mc&limit=50&offset=0` returned 502 in
+  285 ms; `/api/load` returned 502 three times; the page did not treat the 502
+  as a completed answer. Visible status: `Shared server is busy or unreachable
+  — this search ran in your browser.` Result line: `Showing 1`; row `NIKO
+  KNEZEVIC · interstate · Carrier · $750k · hazmat`, DOT 1797219 / MC 653914;
+  meter `1 carrier · 95.42s · in browser`. Fallback read
+  `carriers_details.parquet` (238 MB, 85 702 ms, 249.6 MB transferred),
+  `inspections_history.parquet` (54 055 ms) and `carrier_signals.parquet`;
+  total session transfer 288.1 MB in 146 requests. The staged copy again
+  returned 404 for `carrier_fleet_summary.parquet` and
+  `data/harvest-status.json` (both absent from the staged snapshot, neither in
+  the publication manifest). Parquet progress read `0 B of 238 MB · 0%`
+  through 47.00 s before jumping to `238 MB of 238 MB · 100%` at 90.75 s.
+- **Connection-refused fallback in the browser** (iBrowse QA
+  `job_87d29c4d-f27`, deep link `/?mc=653914`, staging proxy on a cloudflared
+  quick tunnel, same staged generation and selector; the build's
+  `serverSearchUrl` is `http://127.0.0.1:18999`, a closed high port with no
+  listener). Browser network errors: `net::ERR_CONNECTION_REFUSED` for
+  `GET http://127.0.0.1:18999/api/load` and `GET http://127.0.0.1:18999/api/search`
+  (not mixed content, not a blocked port). Visible status: `Shared server is
+  busy or unreachable — this search ran in your browser.` The search completed
+  without resubmitting: `1 carrier · 124.09s · in browser`, MC 653914
+  (NIKO KNEZEVIC). Progress line at 103.00 s:
+  `Reading the carriers_details.parquet file · 103.00s · carriers_details.parquet
+  · 0 B of 238 MB · 0%`; `carriers_details.parquet` 249.6 MB in 115 071 ms;
+  session transfer 285.7 MB in 131 requests. The staged copy again returned 404
+  for `carrier_fleet_summary.parquet` and `data/harvest-status.json`.
+- **Malformed-receipt skip in the browser** (iBrowse QA `job_0ac9f29a-1db`, deep
+  link `/?mc=653914`, staged generation whose `publication-manifest.json` has an
+  invalid `carriers_details.parquet` sha256 while
+  `generation.json.publication_manifest_sha256` matches the served manifest
+  bytes, so the selector digest check passes and the per-file digest check
+  fails). Visible sentence: `Shared server skipped: this page could not verify
+  its selected dataset generation and receipt.` No `/api/search` request was
+  made in the session. Three `GET /api/load` requests were still sent and each
+  returned 502 (203 ms, 308 ms, 508 ms) even after the skip was announced —
+  `fetchServerLoad` is called for the pill independent of the identity gate.
+  Result: `1 carrier · 93.31s · in browser`, NIKO KNEZEVIC · USDOT 1797219 ·
+  MC 653914, interstate, hazmat, last inspection 544 days ago;
+  `carriers_details.parquet` 249.6 MB in 84 129 ms, session 286.7 MB in
+  134 requests; progress `0 B of 238 MB · 0%` at 41.00 s. The staged copy again
+  returned 404 for `carrier_fleet_summary.parquet` and
+  `data/harvest-status.json`.
+- **Widened-query fallback in the browser** (iBrowse QA `job_a3782825-f7c`, deep
+  link `/?mc=653914`, staged stub answers the scoped
+  `/api/search?q=653914&search_field=mc&limit=50&offset=0` with empty rows and a
+  matching publication, and answers the widened `/api/search?q=653914&limit=50&offset=0`
+  with 502; the staging proxy log recorded the 200 then 502 sequence). Visible
+  widened notice: `No match in MC Number. Showing all-fields results. The
+  selector is now All Fields.` Visible fallback: `Shared server is busy or
+  unreachable — this search ran in your browser.` The pill read `Shared server
+  ready` beside that fallback sentence in the same frame. Result:
+  `1 carrier · 91.92s · in browser`, NIKO KNEZEVIC / NIKO CAR TRANSPORTATION,
+  USDOT 1797219, MC 653914; `carriers_details.parquet` 249.6 MB in 83 381 ms,
+  session 288.1 MB in 154 requests; progress `0 B of 238 MB · 0%` at 79.50 s.
+  Staged copy again 404 for `carrier_fleet_summary.parquet` and
+  `data/harvest-status.json`.
+- **Ordering, NULL and pagination edges on matching identity** (loopback
+  `desk_search.search_carriers` against the same pinned staged generation,
+  capturing the final SQL and replaying it in `@duckdb/duckdb-wasm` 1.33.1-dev57.0
+  via `duckdb-node-blocking`, Node 22.22.3). 11 cases on `q=NIKO` (total 1317):
+  `last_insp` asc/desc, `carrier` asc, `fleet` asc/desc, `mcs150` asc,
+  `crash` desc, offset 5/limit 5, offset 10/limit 5, offset 1300/limit 50 with
+  `sort=dot`, and `carrier` desc at offset 10. All 11 returned the same dot
+  sequence and the same total as the server. The ORDER BY tails are identical in
+  both builders: `NULLS LAST` on `last_insp`/`mcs150`, `coalesce(power_units,0)`
+  and `coalesce(crash_total,0)` for numeric sorts, and `, dot ASC` as the tie
+  break (omitted only for `dot`). The sample contains real ties and NULLs: 15
+  distinct `power_units` values across 229 matching rows, 43 null/blank
+  `mcs150_date` values sorted last, and page 2 / page 3 (offset 5→10, no sort)
+  shared no dot. The `sort=dot` offset-1300 page shared one dot (9315180) with
+  the unsorted offset-10 page, which is expected because the two pages use
+  different orderings.
+- **VM capacity probe (Hostinger, 4 vCPU, 16 GB RAM, 72 days uptime, load
+  0.15–0.50 before the probe).** Temporary loopback instance of the same
+  `scripts/query_api.py` on `127.0.0.1:18792` reading `/opt/fmcsa-query/data`
+  (1.1 GB), `QUERY_MAX_ACTIVE=4`, `QUERY_MAX_QUEUE=16`, `QUERY_MAX_PER_IP=100`,
+  `QUERY_WAIT_MS=2000`, stopped and confirmed gone afterwards. Live
+  `fmcsa-query.service` on 18788 was not restarted or reloaded and its
+  `/api/load` stayed `level: low`, `active: 0`. Results
+  (`scripts/load_probe.py`, 4×c requests each):
+  c=1 — 4×200, throughput 0.71/s, p50 1206 ms, p95 2891 ms;
+  c=2 — 8×200, 0.84/s, p50 1609 ms, p95 6621 ms;
+  c=4 — 16×200, 1.11/s, p50 1840 ms, p95 8807 ms;
+  c=8 — 14×200 + 18×503, 1.71/s, p50 2008 ms, p95 9844 ms;
+  c=16 — 18×200 + 46×503, 4.09/s, p50 2008 ms, p95 5743 ms.
+  VM load average rose to 3.16 (4 vCPU) right after c=16 and settled to 2.91.
+  The 4-slot cap saturates CPU before queue admission helps; sustained
+  throughput on this VM is roughly 1.1 req/s at c=4, not the 3/s seen on the
+  local Mac loopback run. Not covered: cold page cache, probes through the
+  Cloudflare proxy with real headers/shared NAT, and sustained multi-minute
+  load.
+- **One production-shaped pass through the live proxy** (no temp instance; live
+  `fmcsa-query.service` behind `cloudflared` → `srv.ohmycarrier.com`, 4
+  sequential requests with a browser User-Agent, 2026-12-29 07:56 UTC):
+  `/api/search?q=MC 653914&limit=25` 200 in 732 ms, `q=TRUCK` 200 in 3735 ms
+  (121 074 B), `q=53467` 200 in 422 ms, `q=TRUCK&sort=filepoints&order=desc`
+  200 in 6221 ms (121 402 B); `/api/load` before and after stayed `level: low`,
+  `active: 0`. The same four URLs sent with the default Python
+  `urllib` User-Agent returned **403 from Cloudflare** (4/4, p50 102 ms), so
+  non-browser clients are blocked at the edge before reaching query_api; the
+  response header also carries `access-control-allow-origin: https://ohmycarrier.com`.
+  This is one sequential pass, not a concurrent or sustained one, and still no
+  cold-cache measurement.
+- **Real-proxy timeout and per-IP admission pass** (live
+  `https://srv.ohmycarrier.com`, browser User-Agent, 2026-12-29 07:57 UTC, no
+  staged data). Concurrency 2, the 8 desk workload URLs from `load_probe.py`,
+  one round: 8×200, p50 2779 ms, max 6287 ms, **1 of 8 over the browser's
+  4000 ms timeout** (`q=TRUCK&sort=filepoints&order=desc&limit=25`, 6287 ms;
+  `q=TRUCK` 3038 ms, `preset=unrated&q=TRUCK` 3138 ms). Concurrency 4, two
+  rounds of the same 8 URLs: **2×200 + 14×429 in 3538 ms**, p50 220 ms, max
+  3537 ms — every request past the live `max_per_ip: 2` was refused at once
+  while two queries were still running. A 4 s client timeout therefore sits
+  inside observed real-proxy latency for the slow sort, and `max_per_ip: 2`
+  refuses a third concurrent request from one address before the queue is
+  reached. Still no cold-cache or multi-minute sustained run.
+- **Still open.** Cold-cache and multi-minute sustained throughput through the
+  real proxy; the healthy shared-server browser path was not part of these
+  staging runs.

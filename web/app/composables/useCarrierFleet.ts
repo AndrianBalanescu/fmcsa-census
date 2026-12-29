@@ -2,10 +2,12 @@
  * Roadside unit rows from roadside_units.parquet. The harvest writes that file
  * from rbkj-cgst. A card reads one USDOT from it.
  */
+import { reactive } from 'vue'
 import { availableColumns, getDuckDB } from './useDuckDB'
 import { useCarrierRecordStore } from '~/stores/carrierRecord'
-import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
+import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 import { lookupVinDecode, vinPattern, type VinDecodeHit } from './useVinDecode'
+import { getPublishedArtifactGeneration, readPublishedJson } from './usePublishedArtifact'
 
 export interface FleetMakeBreakdown {
   make: string
@@ -27,6 +29,11 @@ export interface FleetVintageBreakdown {
   year: number
   count: number
   percent: number
+}
+
+export interface FleetTypeBreakdown {
+  label: string
+  count: number
 }
 
 export interface RoadsideTractorRecord {
@@ -78,11 +85,136 @@ export interface CarrierFleetDNA {
   makes: FleetMakeBreakdown[]
   models: FleetModelBreakdown[]
   vintage: FleetVintageBreakdown[]
+  roadsideTypes?: FleetTypeBreakdown[] | null
+  decodedVehicleTypes?: FleetTypeBreakdown[] | null
+  decodedBodyClasses?: FleetTypeBreakdown[] | null
   records: RoadsideTractorRecord[]
   /** Power-unit VINs in this fetch, one card per VIN. Counts are stops, not owned trucks. */
   units: FleetUnitCard[]
   /** vin2 on the same stop. A sighting under this USDOT, not a trailer the carrier owns. */
   seconds: FleetUnitCard[]
+}
+
+/** Summary-only results have not loaded any roadside drilldown rows. */
+export type CarrierFleetSummary = Omit<CarrierFleetDNA, 'records' | 'units' | 'seconds'> & {
+  records: null
+  units: null
+  seconds: null
+  roadsideTypes: FleetTypeBreakdown[] | null
+  decodedVehicleTypes: FleetTypeBreakdown[] | null
+  decodedBodyClasses: FleetTypeBreakdown[] | null
+}
+
+export type CarrierFleetSummaryResult =
+  | { kind: 'summary'; data: CarrierFleetSummary }
+  | { kind: 'empty' }
+  | { kind: 'unavailable'; reason: 'missing' | 'stale' | 'capped' | 'unverified' }
+
+interface PublishedManifestEntry {
+  sha256?: unknown
+  bytes?: unknown
+}
+
+interface PublishedManifest {
+  files?: Record<string, PublishedManifestEntry>
+}
+
+interface FleetSummaryReceipt {
+  roadsideSha256: string
+  roadsideBytes: number
+  decodeSha256: string
+  decodeBytes: number
+}
+
+const FLEET_RECEIPT_COLUMNS = ['roadside_sha256', 'roadside_bytes', 'decode_sha256', 'decode_bytes'] as const
+
+function hashText(value: unknown): string | null {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return /^[a-f0-9]{64}$/.test(text) ? text : null
+}
+
+function positiveBytes(value: unknown): number | null {
+  const n = Number(value)
+  return Number.isSafeInteger(n) && n > 0 ? n : null
+}
+
+function fleetRowReceipt(row: Record<string, unknown>): FleetSummaryReceipt | null {
+  const roadsideSha256 = hashText(row.roadside_sha256)
+  const roadsideBytes = positiveBytes(row.roadside_bytes)
+  const decodeSha256 = hashText(row.decode_sha256)
+  const decodeBytes = positiveBytes(row.decode_bytes)
+  if (!roadsideSha256 || !roadsideBytes || !decodeSha256 || !decodeBytes) return null
+  return { roadsideSha256, roadsideBytes, decodeSha256, decodeBytes }
+}
+
+function receiptMatchesManifest(receipt: FleetSummaryReceipt, manifest: PublishedManifest): boolean {
+  const files = manifest.files
+  if (!files || typeof files !== 'object' || Array.isArray(files)) return false
+  const roadside = files['roadside_units.parquet']
+  const decode = files['vin_decode.parquet']
+  return Boolean(
+    roadside && decode
+    && hashText(roadside.sha256) === receipt.roadsideSha256
+    && positiveBytes(roadside.bytes) === receipt.roadsideBytes
+    && hashText(decode.sha256) === receipt.decodeSha256
+    && positiveBytes(decode.bytes) === receipt.decodeBytes
+  )
+}
+
+async function readFleetPublicationManifest(): Promise<PublishedManifest | null> {
+  const result = await readPublishedJson<PublishedManifest>('publication-manifest.json', {
+    cacheMode: 'immutable',
+    generation: getPublishedArtifactGeneration()
+  })
+  if (result.status === 'absent') return null
+  if (result.status === 'error') throw new Error(result.message)
+  return result.data
+}
+
+/* ------------------------------------------------------------------ */
+/* Cold-lookup probes: one number per tab, so a summary-only record and a
+ * summary-unavailable record can be told apart without guessing. */
+/* ------------------------------------------------------------------ */
+export interface FleetLookupProbe {
+  /** Wall clock of the last summary lookup in this tab, milliseconds. */
+  summaryMs: number | null
+  /** Wall clock of the last full roadside DNA load in this tab, milliseconds. */
+  dnaMs: number | null
+  /** Summary-unavailable events in this tab, by reason (missing/stale/capped/unverified). */
+  unavailable: Record<string, number>
+  /** Full roadside loads in this tab (an explicit drilldown, never an automatic one). */
+  fullLoads: number
+  /** Full roadside loads that followed an unavailable summary. */
+  fullLoadsAfterUnavailable: number
+}
+
+const fleetProbeState = reactive<FleetLookupProbe>({ summaryMs: null, dnaMs: null, unavailable: {}, fullLoads: 0, fullLoadsAfterUnavailable: 0 })
+
+/* The counters are read from a browser session, so a tab can show which lookup
+ * path a record actually took. The object holds lookup timings and counts only —
+ * no record fields. */
+if (typeof window !== 'undefined') {
+  ;(window as unknown as { __fleetLookupProbe?: FleetLookupProbe }).__fleetLookupProbe = fleetProbeState
+}
+
+export function useFleetLookupProbe(): FleetLookupProbe { return fleetProbeState }
+
+function noteFleetUnavailable(reason: string) {
+  fleetProbeState.unavailable[reason] = (fleetProbeState.unavailable[reason] || 0) + 1
+}
+
+function clockMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
+}
+
+/** Called by an explicit drilldown before it loads the full roadside unit set. */
+export function noteFleetFullLoad() {
+  fleetProbeState.fullLoads += 1
+}
+
+/** Called when that drilldown happens for a USDOT whose summary was unavailable. */
+export function noteFleetFullLoadAfterUnavailable() {
+  fleetProbeState.fullLoadsAfterUnavailable += 1
 }
 
 const NORM_MAP: Record<string, string> = {
@@ -307,12 +439,16 @@ function groupFleetUnits(records: RoadsideTractorRecord[], slot: 'power' | 'seco
     if (state && !card.states.includes(state)) card.states.push(state)
   }
   return [...grouped.values()].sort((a, b) => b.sightings - a.sightings || a.vin.localeCompare(b.vin))
-}export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[]): Promise<RoadsideTractorRecord[]> {
+}
+
+/** Roadside units on the docket's own dates. Returns null when the roadside
+ *  unit file is absent from this generation — a missing file is not "no units". */
+export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[]): Promise<RoadsideTractorRecord[] | null> {
   const cleanDot = Math.floor(Number(dotNumber))
   const dates = [...new Set(ymdDates.map(d => String(d)))].filter(d => /^\d{8}$/.test(d))
   if (!cleanDot || !dates.length) return []
   const located = await unitSource()
-  if (!located) return []
+  if (!located) return null
   const { conn, source } = located
   const columns = await unitSelect(conn, source)
   const res = await conn.query(`
@@ -519,7 +655,69 @@ export async function carriersForVinSeries(series: string): Promise<SeriesCarrie
   })).filter((row: SeriesCarrierHit) => Number.isSafeInteger(row.dot) && row.dot > 0 && Number.isFinite(row.sightings))
 }
 
+export async function fetchCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetSummaryResult> {
+  const started = clockMs()
+  const result = await readCarrierFleetSummary(dotNumber)
+  fleetProbeState.summaryMs = Math.round(clockMs() - started)
+  if (result.kind === 'unavailable') noteFleetUnavailable(result.reason)
+  return result
+}
+
+async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetSummaryResult> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!Number.isSafeInteger(dot) || dot <= 0) return { kind: 'empty' }
+  const { db, conn } = await getDuckDB()
+  const url = await resolveDataSource(db, 'carrier_fleet_summary.parquet')
+  const state = await probeRemoteParquet(url)
+  if (state === 'absent') return { kind: 'unavailable', reason: 'missing' }
+  if (state === 'unreadable') throw new Error('Could not read the fleet summary file.')
+  const cutoff = fleetYearCutoff()
+  const generation = getPublishedArtifactGeneration()
+  return useCarrierRecordStore().cached(`fleet-summary:${url}:${cutoff}:${generation ?? ''}:${dot}`, async () => {
+    const columns = await availableColumns(conn, url)
+    if (!FLEET_RECEIPT_COLUMNS.every(column => columns.has(column))) {
+      return { kind: 'unavailable', reason: 'unverified' }
+    }
+    const manifest = await readFleetPublicationManifest()
+    if (!manifest) return { kind: 'unavailable', reason: 'unverified' }
+    const rows = (await conn.query(`SELECT * FROM '${url.replace(/'/g, "''")}' WHERE dot = ${dot}`)).toArray()
+    if (!rows.length) {
+      const metadata = (await conn.query(`SELECT cutoff, roadside_sha256, roadside_bytes, decode_sha256, decode_bytes FROM '${url.replace(/'/g, "''")}' LIMIT 1`)).toArray()
+      if (!metadata.length) return { kind: 'unavailable', reason: 'missing' }
+      if (Number(metadata[0]!.cutoff) !== cutoff) return { kind: 'unavailable', reason: 'stale' }
+      const receipt = fleetRowReceipt(metadata[0]!)
+      if (!receipt || !receiptMatchesManifest(receipt, manifest)) return { kind: 'unavailable', reason: 'unverified' }
+      return { kind: 'empty' }
+    }
+    const row = rows[0]!
+    if (Number(row.cutoff) !== cutoff) return { kind: 'unavailable', reason: 'stale' }
+    const receipt = fleetRowReceipt(row)
+    if (!receipt || !receiptMatchesManifest(receipt, manifest)) return { kind: 'unavailable', reason: 'unverified' }
+    const total = Number(row.total)
+    // A tie on the cutoff date may pick different rows in the two query plans.
+    if (total >= FLEET_MAX_ROWS) return { kind: 'unavailable', reason: 'capped' }
+    const makes = (JSON.parse(String(row.makes)) as { make: string; count: number }[])
+      .map(m => ({ make: m.make, count: Number(m.count), percent: Math.round(Number(m.count) / total * 100), color: getBrandColor(m.make) }))
+      .sort((a, b) => b.count - a.count)
+    const models = (JSON.parse(String(row.models)) as { make: string; model: string; count: number }[])
+      .map(m => ({ make: m.make, model: m.model, series: seriesCode(m.model), count: Number(m.count), percent: Math.round(Number(m.count) / total * 100) }))
+      .sort((a, b) => b.count - a.count)
+    const vintage = (JSON.parse(String(row.years)) as { year: number; count: number }[])
+      .map(y => ({ year: Number(y.year), count: Number(y.count), percent: Math.round(Number(y.count) / total * 100) }))
+      .sort((a, b) => b.year - a.year)
+    const parseTypes = (value: unknown): FleetTypeBreakdown[] | null => value == null ? null : (JSON.parse(String(value)) as FleetTypeBreakdown[]).map(item => ({ label: String(item.label), count: Number(item.count) }))
+    return { kind: 'summary', data: { dot, totalUnitsInspected: total, distinctVins: Number(row.distinct_vins), makes, models, vintage, roadsideTypes: parseTypes(row.roadside_types), decodedVehicleTypes: parseTypes(row.decoded_vehicle_types), decodedBodyClasses: parseTypes(row.decoded_body_classes), records: null, units: null, seconds: null } }
+  }, 32)
+}
+
 export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
+  const started = clockMs()
+  const result = await readCarrierFleetDNA(dotNumber)
+  fleetProbeState.dnaMs = Math.round(clockMs() - started)
+  return result
+}
+
+async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
   const { db } = await getDuckDB()

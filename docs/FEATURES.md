@@ -86,6 +86,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 
 | Feature | Status | Where | Artifact |
 |---|---|---|---|
+| Fleet type summary | live when a verified summary is available | `/` opened record | Separate roadside-recorded unit types and NHTSA-decoded vehicle types and body classes; counts are unit-slot sightings. Full roadside equipment remains a separate drilldown: Equipment opens full fleet unit cards, and the docket has its own “Load unit details” control for unit rows. Neither reads `roadside_units.parquet` on its own when the record opens or the docket expands; an unavailable summary shows unavailable and waits for that control. |
 | Filing: name, DBA, address, phone, email, officers | live | list row, opened record | `carriers_details.parquet` |
 | Authority letters and commodity checks | live | opened record, filing sheet | `carriers_details.parquet` |
 | Insurance filings and broker bonds | live | opened record | `insurance_filings.parquet`, `broker_bonds.parquet` |
@@ -101,6 +102,7 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Clean / violation / vehicle-clear / driver-clear runs | live | pulse, opened record | history file |
 | Pulse views: thick candles (opens by URL), big month squares with per-day metric filters, calendar squares, numbered dots, year by month | lab | `/testpulse` | `inspections_history.parquet` |
 | Opened card scrolls as one page in a fullscreen modal | live | opened record | The name, counts, pulse, and docket share one scroll inside a fullscreen modal with a pinned top bar and `X` close button. The identity row is not pinned while the lower half moves. |
+| Progressive record details for a single automatic match | live | opened record | The first docket page starts before optional secondary record reads; the visitor can request full details. Explicitly opened records request details without the extra step. |
 | Inspection docket: MCMIS lines, filters, search | live | opened record | `inspections_history.parquet`, `inspection_violations.parquet` |
 | Docket weigh-station detail | live | opened record, inspection row place | `inspection_analytics.json` `station_lookup`. A scale stop whose report state and location match a published station shows the station code, the station's recorded scale-inspection count, its out-of-service rate, median duration, and the most-inspected company there by name. A scale stop whose location was recorded as the state alone says so instead of showing a bare state as a station. A named scale location with no lookup entry, a road stop, and a generation published before this file show no detail. |
 | Roadside units, VIN, make, trailers seen | live | opened record | `roadside_units.parquet`, `trailer_seen.parquet` |
@@ -152,6 +154,8 @@ A chip is one predicate. `0`, `N`, `Y`, `X`, and a blank stay distinct. The page
 | Filing-change ledger, no age cap | live | harvest | `changes.parquet` |
 | Inspection and crash touch rows, 30 days, no old value | live | harvest | `changes.parquet` |
 | GET JSON query service | live | `scripts/query_api.py`, not the static site | published Parquet dir |
+| Server-first carrier search | enhancement | `GET /api/search` on `scripts/query_api.py`; the desk asks it first when `NUXT_PUBLIC_SERVER_SEARCH_URL` is set, requires the server's pinned publication identity to match the page's selected generation and receipt, and falls back to DuckDB-WASM | receipt-verified pinned Parquet dir |
+| Shared server load indicator and fallback | live | `GET /api/load`; desk pill shows ready / busy / at capacity and names the engine that answered | `scripts/query_api.py` |
 
 ## Lab
 

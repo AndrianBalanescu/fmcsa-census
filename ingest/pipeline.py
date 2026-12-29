@@ -167,6 +167,9 @@ COMPANION_FILES = (
     "snapshot_stats.json",
     "oos_orders.parquet",
     "oos_recent.json",
+    # carrier_fleet_summary.parquet is built by the publish step after
+    # vin_decode.parquet exists, not by this pipeline; verify_publication.py
+    # checks its input receipts and hashes it into publication-manifest.json.
 )
 
 
@@ -385,7 +388,13 @@ def _fetch_soda_page(name, dataset_id, offset, remaining, limit, where=None, sel
             if attempt >= 5:
                 break
             print(f"    [soda] incomplete page for {name} at offset {offset} (attempt {attempt}/5): {error}")
-            time.sleep(15 * attempt)
+            delay = 15 * attempt
+            if error.code == 429:
+                delay = min(180, 20 * (2 ** (attempt - 1)))
+                retry_after = error.headers.get("Retry-After") if error.headers else None
+                if retry_after and str(retry_after).strip().isdigit():
+                    delay = max(delay, min(300, int(str(retry_after).strip())))
+            time.sleep(delay)
         except Exception as error:
             last_error = error
             if attempt >= 5:
@@ -2731,7 +2740,6 @@ def main():
     build_oos_orders(con, oos_csv, OUT_DIR, source_updated_at=oos_updated)
 
     generate_carrier_insights(out_dir=OUT_DIR, raw_dir=RAW_DIR, con=con)
-    build_desk_signals(OUT_DIR)
 
     try:
         build_change_ledger(
@@ -2751,6 +2759,10 @@ def main():
         if os.path.exists(history_part):
             os.remove(history_part)
         raise
+
+    # Desk signals read changes.parquet for the fleet-step boards, so they run
+    # after the ledger has written this generation's file.
+    build_desk_signals(OUT_DIR)
 
     # Input provenance: sha256 of each downloaded source CSV, so anyone can
     # re-download from Socrata and verify our inputs byte-for-byte before the

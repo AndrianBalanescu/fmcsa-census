@@ -8,6 +8,11 @@ this process. Start it beside a directory that already contains the artifacts:
 
 GET /api/carriers?dot=1000206 returns JSON. Repeat `dot`, or pass `dots` with
 commas or spaces, for several USDOTs. A published column is a query parameter.
+GET /api/search runs one browser desk search (q, st.in, power_units.gte, preset,
+avg/gap/run, sort/order, search_field) and returns the same profile rows plus the
+exact match total. GET /api/load and /api/health report the live load level
+(low, medium, high) and admission counters; a request past the queue gets 503 and
+the site falls back to its local DuckDB-WASM search.
 Dotted operators use one dot: name.contains, st.in, power_units.gte, email.null.
 A request with no predicate is refused. NULL, 0, N, Y, and X are not folded
 together. This service does not score a carrier and does not call QCMobile.
@@ -16,11 +21,15 @@ together. This service does not score a carrier and does not call QCMobile.
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
+import time
 from datetime import date, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +41,7 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ingest.census_company_fields import CENSUS_COMPANY_FIELDS
+from scripts import desk_search
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 25
 MAX_OFFSET = 1000
@@ -146,15 +156,153 @@ RESOURCES: dict[str, dict] = {
     },
 }
 
+# Files /api/search and the other published-file routes can read. The server
+# verifies these against the publication receipt, then copies them into a
+# private process-lifetime directory. A missing optional file is a valid older
+# generation only when the receipt also omits it.
+PINNED_PUBLICATION_FILES = (
+    "carriers_details.parquet",
+    "meta.json",
+    "safety.parquet",
+    "carrier_signals.parquet",
+    "carrier_vehicles.parquet",
+    "inspections_history.parquet",
+    "roadside_units.parquet",
+    "vin_plate_index.parquet",
+    "inactive_census.parquet",
+    "category_pool.json",
+    "snapshot_stats.json",
+    "changes.parquet",
+    "carrier_shippers.parquet",
+    "broker_bonds.parquet",
+)
+REQUIRED_PINNED_FILES = ("carriers_details.parquet", "meta.json")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+GENERATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_pinned_directory: Path | None = None
+_pinned_identity: dict | None = None
+_pinned_temp: tempfile.TemporaryDirectory | None = None
+
 RESERVED = {"limit", "offset", "sort", "order", "fields", "format", "type", "q", "dots"}
 OPS_ALL = {"eq", "ne", "in", "null"}
 OPS_NUM = OPS_ALL | {"gt", "gte", "lt", "lte"}
 OPS_TEXT = OPS_ALL | {"contains", "prefix", "ieq"}
-_lock = threading.Lock()
+_schema_lock = threading.Lock()
 _schema_cache: dict[str, set[str]] = {}
 
+# Admission control. A search holds one active slot; overflow waits in a short
+# bounded queue and is refused with 503 once the queue is full. The load level
+# the site shows is derived from the same counters, never from a guess.
+def _env_number(name: str, default: float) -> float:
+    """Read a number from the environment, keeping an explicit 0 distinct from unset."""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
 
-def data_dir() -> Path:
+
+MAX_ACTIVE = max(1, int(_env_number("QUERY_MAX_ACTIVE", 4)))
+MAX_QUEUE = max(0, int(_env_number("QUERY_MAX_QUEUE", 16)))
+MAX_PER_IP = max(1, int(_env_number("QUERY_MAX_PER_IP", 2)))
+WAIT_SECONDS = max(0.0, _env_number("QUERY_WAIT_MS", 2000) / 1000.0)
+_active = 0
+_queued = 0
+_active_by_ip: dict[str, int] = {}
+_gate = threading.Condition()
+
+
+class Busy(RuntimeError):
+    """The queue is full or the wait timed out. The caller should fall back."""
+
+
+class RateLimited(Busy):
+    """This client already holds the per-IP limit. Answered 429, not 503."""
+
+
+def load_state() -> dict:
+    with _gate:
+        active, queued = _active, _queued
+    ratio = active / MAX_ACTIVE if MAX_ACTIVE else 0.0
+    if queued > 0 or ratio >= 0.8:
+        level = "high"
+    elif ratio >= 0.5:
+        level = "medium"
+    else:
+        level = "low"
+    return {
+        "level": level,
+        "active": active,
+        "queued": queued,
+        "max_active": MAX_ACTIVE,
+        "max_queue": MAX_QUEUE,
+        "max_per_ip": MAX_PER_IP,
+        "accepting": active < MAX_ACTIVE or queued < MAX_QUEUE,
+        "ratio": round(ratio, 3),
+    }
+
+
+class slot:
+    """Reserve one active query slot, waiting up to WAIT_SECONDS in the queue.
+
+    Pass the client address to also hold this process's per-IP share, so one
+    caller cannot occupy every slot and starve everyone else.
+    """
+
+    def __init__(self, ip: str | None = None):
+        self.ip = ip
+
+    def _release_ip(self) -> None:
+        if self.ip is None:
+            return
+        held = _active_by_ip.get(self.ip, 0) - 1
+        if held <= 0:
+            _active_by_ip.pop(self.ip, None)
+        else:
+            _active_by_ip[self.ip] = held
+
+    def __enter__(self):
+        global _active, _queued
+        with _gate:
+            if self.ip is not None:
+                held = _active_by_ip.get(self.ip, 0)
+                if held >= MAX_PER_IP:
+                    raise RateLimited("too many concurrent searches from this address")
+                _active_by_ip[self.ip] = held + 1
+            try:
+                if _active < MAX_ACTIVE:
+                    _active += 1
+                    return self
+                if _queued >= MAX_QUEUE:
+                    raise Busy("server is at capacity")
+                _queued += 1
+                deadline = time.monotonic() + WAIT_SECONDS
+                while _active >= MAX_ACTIVE:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        _queued -= 1
+                        _gate.notify()
+                        raise Busy("queue wait timed out")
+                    _gate.wait(remaining)
+                _queued -= 1
+                _active += 1
+            except BaseException:
+                self._release_ip()
+                raise
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        global _active
+        with _gate:
+            _active -= 1
+            self._release_ip()
+            _gate.notify()
+        return False
+
+
+def source_data_dir() -> Path:
     raw = os.environ.get("QUERY_DATA_DIR", "").strip()
     if raw:
         return Path(raw).expanduser().resolve()
@@ -162,6 +310,117 @@ def data_dir() -> Path:
         if candidate.is_dir():
             return candidate
     return ROOT / "web" / "public" / "data"
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def pin_data_dir(source: Path) -> None:
+    """Verify one generation and pin its query dependencies for this process."""
+    global _pinned_directory, _pinned_identity, _pinned_temp
+    source = source.resolve()
+    selector_path = source / "generation.json"
+    if not selector_path.is_file():
+        raise ValueError(f"generation.json is missing in {source}")
+    selector = json.loads(selector_path.read_text(encoding="utf-8"))
+    if not isinstance(selector, dict):
+        raise ValueError("generation.json must contain a JSON object")
+    generation = selector.get("generation")
+    if not isinstance(generation, str) or not GENERATION_ID.fullmatch(generation):
+        raise ValueError("generation.json has an invalid generation id")
+    data_base_url = selector.get("data_base_url")
+    if not isinstance(data_base_url, str):
+        raise ValueError("generation.json is missing data_base_url")
+    parsed_base = urlparse(data_base_url.rstrip("/"))
+    if (
+        parsed_base.scheme != "https" or not parsed_base.netloc
+        or parsed_base.username or parsed_base.password
+        or parsed_base.query or parsed_base.fragment
+        or parsed_base.path.rstrip("/") != f"/generations/{generation}"
+    ):
+        raise ValueError("generation.json data_base_url is not the selected immutable generation")
+    manifest_digest = selector.get("publication_manifest_sha256")
+    if not isinstance(manifest_digest, str) or not HEX64.fullmatch(manifest_digest):
+        raise ValueError("generation.json has an invalid publication_manifest_sha256")
+
+    receipt_path = source / "publication-manifest.json"
+    if not receipt_path.is_file():
+        raise ValueError("publication-manifest.json is missing")
+    raw_receipt = receipt_path.read_bytes()
+    if hashlib.sha256(raw_receipt).hexdigest() != manifest_digest:
+        raise ValueError("publication-manifest.json does not match generation.json")
+    receipt = json.loads(raw_receipt)
+    if not isinstance(receipt, dict) or receipt.get("schema") != "publication-files-v1":
+        raise ValueError("publication-manifest.json has an unsupported schema")
+    files = receipt.get("files")
+    if not isinstance(files, dict):
+        raise ValueError("publication-manifest.json has no files object")
+
+    temp = tempfile.TemporaryDirectory(prefix="fmcsa-query-pin-")
+    pinned = Path(temp.name)
+    try:
+        checked: list[tuple[str, Path, str, int]] = []
+        for name in PINNED_PUBLICATION_FILES:
+            source_file = source / name
+            entry = files.get(name)
+            present = source_file.is_file()
+            if source_file.exists() and not present:
+                raise ValueError(f"publication dependency is not a file: {name}")
+            if entry is None:
+                if present:
+                    raise ValueError(f"publication dependency is present but absent from receipt: {name}")
+                if name in REQUIRED_PINNED_FILES:
+                    raise ValueError(f"required publication dependency is missing: {name}")
+                continue
+            if not isinstance(entry, dict):
+                raise ValueError(f"publication receipt entry is malformed: {name}")
+            expected_digest = entry.get("sha256")
+            expected_bytes = entry.get("bytes")
+            if not isinstance(expected_digest, str) or not HEX64.fullmatch(expected_digest):
+                raise ValueError(f"publication receipt sha256 is malformed: {name}")
+            if not isinstance(expected_bytes, int) or isinstance(expected_bytes, bool) or expected_bytes < 0:
+                raise ValueError(f"publication receipt byte count is malformed: {name}")
+            if not present:
+                raise ValueError(f"publication dependency is missing but listed in receipt: {name}")
+            if source_file.stat().st_size != expected_bytes:
+                raise ValueError(f"publication dependency byte count mismatch: {name}")
+            if _file_sha256(source_file) != expected_digest:
+                raise ValueError(f"publication dependency sha256 mismatch: {name}")
+            checked.append((name, source_file, expected_digest, expected_bytes))
+        for name, source_file, expected_digest, expected_bytes in checked:
+            target = pinned / name
+            shutil.copyfile(source_file, target)
+            if target.stat().st_size != expected_bytes or _file_sha256(target) != expected_digest:
+                raise ValueError(f"pinned publication dependency verification failed: {name}")
+            os.chmod(target, 0o400)
+    except BaseException:
+        temp.cleanup()
+        raise
+
+    _pinned_temp = temp
+    _pinned_directory = pinned
+    _pinned_identity = {
+        "generation": generation,
+        "manifest_sha256": manifest_digest,
+        "data_base_url": data_base_url.rstrip("/"),
+    }
+
+
+def pinned_identity() -> dict:
+    if _pinned_identity is None:
+        raise RuntimeError("query data directory is not pinned")
+    return dict(_pinned_identity)
+
+
+def data_dir() -> Path:
+    if _pinned_directory is None:
+        raise RuntimeError("query data directory is not pinned")
+    return _pinned_directory
 
 
 def snapshot_label(directory: Path) -> str | None:
@@ -184,12 +443,14 @@ def quote_ident(name: str) -> str:
 
 def file_columns(con: duckdb.DuckDBPyConnection, path: Path) -> set[str]:
     key = str(path)
-    cached = _schema_cache.get(key)
+    with _schema_lock:
+        cached = _schema_cache.get(key)
     if cached is not None:
         return cached
     rows = con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [str(path)]).fetchall()
     cols = {str(row[0]) for row in rows}
-    _schema_cache[key] = cols
+    with _schema_lock:
+        _schema_cache[key] = cols
     return cols
 
 
@@ -405,12 +666,11 @@ def run_query(resource_name: str, query: dict[str, list[str]]) -> tuple[int, dic
     if not clauses:
         raise ValueError("add a column, dots, or q; an empty query is refused")
 
-    with _lock:
-        con = duckdb.connect()
-        try:
-            present = file_columns(con, path)
-        finally:
-            con.close()
+    con = duckdb.connect()
+    try:
+        present = file_columns(con, path)
+    finally:
+        con.close()
     missing = [name for name in selected if name not in present]
     filtered = [name for name in selected if name in present]
     if not filtered:
@@ -433,17 +693,16 @@ def run_query(resource_name: str, query: dict[str, list[str]]) -> tuple[int, dic
         f"LIMIT ? OFFSET ?"
     )
     bind = [str(path), *params, limit, offset]
-    with _lock:
-        con = duckdb.connect()
-        try:
-            cursor = con.execute(sql, bind)
-            names = [item[0] for item in cursor.description]
-            rows = [
-                {name: json_ready(value) for name, value in zip(names, row)}
-                for row in cursor.fetchall()
-            ]
-        finally:
-            con.close()
+    con = duckdb.connect()
+    try:
+        cursor = con.execute(sql, bind)
+        names = [item[0] for item in cursor.description]
+        rows = [
+            {name: json_ready(value) for name, value in zip(names, row)}
+            for row in cursor.fetchall()
+        ]
+    finally:
+        con.close()
     body = {
         "resource": resource_name,
         "file": resource["file"],
@@ -464,20 +723,42 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
+    def cors_origin(self) -> str:
+        configured = os.environ.get("QUERY_CORS", "*").strip()
+        if configured == "*":
+            return "*"
+        allowed = [item.strip() for item in configured.split(",") if item.strip()]
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and origin in allowed:
+            return origin
+        return allowed[0] if allowed else "*"
+
+    def client_key(self) -> str:
+        # Behind the cloudflared tunnel every request arrives from loopback, so the
+        # socket peer is the tunnel itself. Trust CF-Connecting-IP only when the
+        # peer is loopback (the server binds 127.0.0.1 in production).
+        peer = self.client_address[0]
+        if peer in ("127.0.0.1", "::1"):
+            forwarded = (self.headers.get("CF-Connecting-IP") or "").strip()
+            if forwarded:
+                return forwarded
+        return peer
+
     def _send(self, status: int, payload: dict) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
-        origin = os.environ.get("QUERY_CORS", "*")
-        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Origin", self.cors_origin())
+        self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(raw)
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", os.environ.get("QUERY_CORS", "*"))
+        self.send_header("Access-Control-Allow-Origin", self.cors_origin())
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
         self.send_header("Content-Length", "0")
@@ -493,15 +774,52 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "data_dir": str(directory),
                 "snapshot": snapshot_label(directory),
+                "publication": pinned_identity(),
                 "files": files,
+                "load": load_state(),
             })
             return
+        if route == "/api/load":
+            self._send(200, load_state())
+            return
         name = route.removeprefix("/api/")
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        if name == "search":
+            try:
+                limit = parse_int_param(query.get("limit", []), "limit", 25, 1000)
+                offset = parse_int_param(query.get("offset", []), "offset", 0, 50000)
+                with slot(self.client_key()):
+                    status, payload = desk_search.search_carriers(data_dir(), query, limit, offset)
+                    if status == 200:
+                        payload = {**payload, "publication": pinned_identity()}
+            except RateLimited as exc:
+                self._send(429, {"error": str(exc), "load": load_state()})
+                return
+            except Busy as exc:
+                self._send(503, {"error": str(exc), "load": load_state()})
+                return
+            except ValueError as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            except Exception as exc:
+                self._send(500, {"error": type(exc).__name__})
+                return
+            self._send(status, payload)
+            return
         if name not in RESOURCES:
-            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/health"]})
+            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/health", "/api/load"]})
             return
         try:
-            status, payload = run_query(name, parse_qs(parsed.query, keep_blank_values=True))
+            with slot(self.client_key()):
+                status, payload = run_query(name, query)
+                if status == 200:
+                    payload = {**payload, "publication": pinned_identity()}
+        except RateLimited as exc:
+            self._send(429, {"error": str(exc), "load": load_state()})
+            return
+        except Busy as exc:
+            self._send(503, {"error": str(exc), "load": load_state()})
+            return
         except ValueError as exc:
             self._send(400, {"error": str(exc)})
             return
@@ -512,6 +830,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve() -> None:
+    pin_data_dir(source_data_dir())
     host = os.environ.get("QUERY_HOST", "127.0.0.1")
     port = int(os.environ.get("QUERY_PORT", "8787"))
     server = ThreadingHTTPServer((host, port), Handler)

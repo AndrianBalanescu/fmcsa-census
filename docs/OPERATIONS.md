@@ -293,6 +293,44 @@ Use these steps for a new installation or recovery. The observed deployment is i
 For the isolated VM systemd harvester, configuration, receipt checks, and limits, see [portable runbook](../scripts/portable/README.md).
 Do not change `/opt/ohmycarrier` or its refresh timer. That directory is a different app.
 
+## Shared query server (optional)
+
+`scripts/query_api.py` can answer desk searches so a first visit does not wait
+for the browser to fetch the Parquet files. It is optional: with
+`NUXT_PUBLIC_SERVER_SEARCH_URL` unset the site searches in the browser only.
+
+- Run it beside the published generation:
+  `QUERY_DATA_DIR=/data/generations/<id> QUERY_PORT=18788 python3 scripts/query_api.py`.
+  That directory must contain `generation.json`, `publication-manifest.json`,
+  and the receipt-listed files. Startup fails unless the selector's receipt digest
+  verifies, every search dependency matches its SHA-256 and byte count, and any
+  optional dependency absent from the selector receipt is also absent on disk.
+  The service copies that verified dependency set into a private read-only
+  process directory and keeps using it for the process lifetime; it never follows
+  a later selector or changed source file. Every successful search carries the
+  pinned `publication` identity, and the browser rejects rows whose generation,
+  receipt digest, or data base differs from its own selected generation.
+- Set `NUXT_PUBLIC_SERVER_SEARCH_URL` to its public origin at build time. The
+  desk calls `GET /api/search` and `GET /api/load`; any other origin is a
+  cross-origin request, so set `QUERY_CORS` to the site origin (default `*`).
+- Admission limits: `QUERY_MAX_ACTIVE` (default 4), `QUERY_MAX_QUEUE`
+  (default 16), `QUERY_MAX_PER_IP` (default 2), `QUERY_WAIT_MS`
+  (default 2000). A request past the queue, or that waits longer than
+  `QUERY_WAIT_MS`, gets HTTP 503 with the current `load` object. A client that
+  already holds `QUERY_MAX_PER_IP` slots is refused immediately with HTTP 429 —
+  that is per-caller fairness, not server capacity, and one abusive caller can no
+  longer occupy every slot. An explicit `0` queue is honoured as zero.
+- The desk falls back to DuckDB-WASM on 503, 429, a 4 s timeout, or any network
+  error, and says so under the search bar. It also *skips* the server outright
+  when the last `/api/load` reported `high` or `accepting: false`, and for 30 s
+  after any 503/429/timeout, so a busy server never costs a visitor the timeout
+  before falling back. Measure a change with
+  `python3 scripts/load_probe.py --base http://127.0.0.1:18788`.
+- Size the slot count on the actual host: throughput on the 2026-12-28 snapshot
+  flattened at about 3 req/s on a 10-CPU host with the files in page cache. That
+  figure is a host and snapshot measurement, not a capacity guarantee. Do not
+  raise it without a fresh probe.
+
 ## Monitoring and recovery
 
 - Ingest creates or comments on an issue labeled

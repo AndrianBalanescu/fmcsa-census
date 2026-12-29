@@ -12,19 +12,21 @@ export type { SharedEquipmentHit } from './duckdb/sharedEquipment'
 export { getCarrierChanges, getChangeTypeCarrierPage, getFilingChangeCarrierPage, getInsightKeyCarrierPage, getCarrierChangeSummary, getChangeFeedMetadata } from './duckdb/changeFeed'
 export type { CarrierChange, ChangeFeedMetadata } from './duckdb/changeFeed'
 import { normalizeChangeTimestamp } from './duckdb/changeFeed'
+import { vehicleClause } from './duckdb/vehicleFilters'
+export { getVehicleVocabulary } from './duckdb/vehicleFilters'
+export type { VehicleVocabulary } from './duckdb/vehicleFilters'
 import { siteUrl } from './useSiteUrl'
 import { onPublishedArtifactGenerationChange, readDatasetMeta, readPublishedJson } from './usePublishedArtifact'
 import {
   missingPredicateColumns,
   predicateCacheKey,
   predicateUsesSafety,
-  predicateUsesVehicles,
   type CarrierPredicate,
   type SortKey
 } from './useCarrierFilters'
 import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource, withDatasetCacheFallback } from './useDatasetCache'
 import { FILE_POINTS_FLOOR, HEAVY_COUNT_LEADERS, HOLY_COW_POINTS } from './useFilePoints'
-import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause, vehicleClauses } from './carrierSql'
+import { assertPredicateColumns, censusClauses, safetyClauses, sqlLiteral, stateClause } from './carrierSql'
 import { isSnapshotPreset, snapshotPresetNeeds, snapshotPresetSql, type SnapshotPresetId } from './useSnapshotPresets'
 import { boardStepCacheKey, type BoardStep } from './useBoardStep'
 import { ddMonYyToYmd } from './federalDates'
@@ -485,92 +487,6 @@ async function signalsSource(): Promise<string | null> {
     })
   }
   return signalsSourceTask
-}
-
-// Vehicle attributes: carrier_vehicles.parquet, one row per USDOT with makes, models,
-// years, trailer_bodies, trailer_lengths, and body_classes list columns decoded from
-// the roadside VINs. A vehicle filter is a USDOT membership test against this file.
-let vehicleSourceTask: Promise<string | null> | null = null
-
-/** Resolved carrier_vehicles.parquet URL, or null when this snapshot has no file. */
-function vehicleUrl(): Promise<string | null> {
-  if (!vehicleSourceTask) {
-    vehicleSourceTask = (async () => {
-      const { db } = await getDuckDB()
-      const url = await resolveDataSource(db, 'carrier_vehicles.parquet')
-      if (!(await remoteParquetAvailable(url))) return null
-      return url
-    })().catch((err) => {
-      vehicleSourceTask = null
-      throw err
-    })
-  }
-  return vehicleSourceTask
-}
-
-// The columns vehicleClauses reads. A generation that predates a column must fail the
-// filter instead of matching every carrier on the empty list.
-const VEHICLE_COLUMNS = ['dot', 'makes', 'models', 'years', 'trailer_bodies', 'trailer_lengths']
-
-/** SQL AND-fragment for the vehicle predicates. Empty when none. Throws when the file is missing. */
-async function vehicleClause(
-  conn: any,
-  predicates: CarrierPredicate[],
-  dotExpr: string
-): Promise<string> {
-  const wanted = predicates.filter(predicateUsesVehicles)
-  if (!wanted.length) return ''
-  const url = await vehicleUrl()
-  if (!url) throw new Error('This snapshot has no carrier_vehicles file, so a vehicle filter cannot run.')
-  const columns = await availableColumns(conn, url)
-  for (const name of VEHICLE_COLUMNS) {
-    if (!columns.has(name)) {
-      throw new Error(`carrier_vehicles.parquet is missing ${name}, so a vehicle filter cannot run.`)
-    }
-  }
-  const source = url.startsWith('omc_cache_') ? `'${url}'` : `'${sqlLiteral(url)}'`
-  return vehicleClauses(wanted, dotExpr, source).join(' AND ')
-}
-
-export interface VehicleVocabulary {
-  makes: { value: string; label: string; count: number }[]
-  models: { value: string; label: string; count: number }[]
-  trailerBodies: { value: string; label: string; count: number }[]
-}
-
-let vocabularyTask: Promise<VehicleVocabulary | null> | null = null
-
-/** Distinct values the vehicle filters offer, most seen first. Null when the file is absent. */
-export function getVehicleVocabulary(): Promise<VehicleVocabulary | null> {
-  if (!vocabularyTask) {
-    vocabularyTask = (async () => {
-      const { conn } = await getDuckDB()
-      const url = await vehicleUrl()
-      if (!url) return null
-      const source = url.startsWith('omc_cache_') ? `'${url}'` : `'${sqlLiteral(url)}'`
-      const read = async (column: string) => {
-        const res = await conn.query(
-          `SELECT b AS value, count(*)::INTEGER AS n FROM (SELECT unnest(${column}) AS b FROM ${source}) GROUP BY 1 ORDER BY n DESC, value ASC`
-        )
-        const rows = res.toArray().map((row: any) => ({
-          value: String(row.value),
-          label: String(row.value),
-          count: Number(row.n)
-        }))
-        return rows
-      }
-      return {
-        makes: await read('makes'),
-        models: await read('models'),
-        trailerBodies: await read('trailer_bodies')
-      }
-    })().catch((err) => {
-      vocabularyTask = null
-      console.warn('Could not read the vehicle vocabulary:', err)
-      return null
-    })
-  }
-  return vocabularyTask
 }
 
 // Interfata completa cu TOATE semnalele pentru tabelul dens
@@ -1726,6 +1642,56 @@ async function loadCategoryPool(): Promise<CategoryStopCounts | null> {
   const { conn } = await getDuckDB()
   const res = await conn.query(categoryStopSql(source, 'WHERE dot > 0', false))
   return mapCategoryStops(res.toArray()[0] as Record<string, unknown> | undefined)
+}
+
+export interface PublishedCategoryInputs {
+  stops: CategoryStopCounts | null
+  pool: CategoryStopCounts
+  vinSeen: number
+  computed?: {
+    powerUnits: number | null
+    vehicleInsp: number | null
+    inspTotal: number | null
+    crashTotal: number | null
+    crashRate: number | null
+    gaps: Record<'unsafe' | 'crash' | 'hos' | 'maint' | 'drugs' | 'hazmat' | 'fitness', number | null>
+  }
+}
+
+/** Missing rows or an older/incomplete schema are unavailable, not zero. */
+export async function getPublishedCategoryInputs(dots: number[]): Promise<Map<number, PublishedCategoryInputs>> {
+  const out = new Map<number, PublishedCategoryInputs>()
+  const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => Number.isSafeInteger(dot) && dot > 0))]
+  if (!ids.length) return out
+  const signals = await signalsSource()
+  if (!signals) return out
+  const { conn } = await getDuckDB()
+  const columns = await describeSource(conn, signals)
+  const keys = ['stops', 'unsafe', 'hos', 'maint', 'drugs', 'hazmat', 'fitness'] as const
+  const gapKeys = ['unsafe', 'crash', 'hos', 'maint', 'drugs', 'hazmat', 'fitness'] as const
+  const computedColumns = ['category_filing_present', 'category_power_units', 'category_vehicle_insp', 'category_insp_total', 'category_crash_total', 'category_crash_rate', ...gapKeys.map(key => `gap_${key}`)]
+  const hasComputed = computedColumns.every(key => columns.has(key))
+  if (!['category_inputs_ready', ...keys.map(key => `category_pool_${key}`)].every(key => columns.has(key))) return out
+  const res = await queryDuckDB(`SELECT dot, category_inputs_ready, vin_seen,
+    cat_stops, cat_unsafe, cat_hos, cat_maint, cat_drugs, cat_hazmat, cat_fitness,
+    ${keys.map(key => `category_pool_${key}`).join(', ')}${hasComputed ? `, ${computedColumns.join(', ')}` : ''}
+    FROM ${signals} WHERE dot IN (${ids.join(',')})`)
+  for (const row of res.toArray() as Array<Record<string, unknown>>) {
+    const dot = Number(row.dot)
+    if (!dot || row.category_inputs_ready !== true || keys.some(key => row[`category_pool_${key}`] == null)) continue
+    const pool = mapCategoryStops(Object.fromEntries(keys.map(key => [key, row[`category_pool_${key}`]])))
+    if (pool.stops < 1) continue
+    const stops = row.cat_stops == null ? null : mapCategoryStops(Object.fromEntries(keys.map(key => [key, row[`cat_${key}`]])))
+    const numberOrNull = (value: unknown) => value == null ? null : Number(value)
+    const computed = hasComputed && row.category_filing_present === true ? {
+      powerUnits: numberOrNull(row.category_power_units), vehicleInsp: numberOrNull(row.category_vehicle_insp),
+      inspTotal: numberOrNull(row.category_insp_total), crashTotal: numberOrNull(row.category_crash_total),
+      crashRate: numberOrNull(row.category_crash_rate),
+      gaps: Object.fromEntries(gapKeys.map(key => [key, numberOrNull(row[`gap_${key}`])])) as NonNullable<PublishedCategoryInputs['computed']>['gaps'],
+    } : undefined
+    out.set(dot, { stops, pool, vinSeen: row.vin_seen == null ? 0 : Number(row.vin_seen), computed })
+  }
+  return out
 }
 
 /** Stop counts for the listed USDOTs. Missing dots are absent from the map. */
