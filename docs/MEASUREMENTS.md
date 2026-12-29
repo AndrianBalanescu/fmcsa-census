@@ -1391,9 +1391,10 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   single-match record even before `detailsEnabled`; the docket/roadside/history
   reads stay behind `detailsEnabled`. Not changed by this session. For the
   remaining NET meter gap: the worker prelude broadcasts each XHR `done` size
-  once per request, and `connection.ts` adds every `data.bytes` where
-  `!data.done` as progress, so a range scan reports the same bytes twice in one
-  message shape; also `responseText.length` is used when `responseType` is
-  empty. The gap stayed ~20 MB before and after Timing-Allow-Origin, so it is
-  not a main-thread Resource Timing double count — it is in the worker
-  accounting path. Open.
+  once per request (`start` carries no bytes, `done` carries the size), so the
+  `!data.done` progress branch in `connection.ts` never fires in practice —
+  that earlier double-count hypothesis is retracted. The data host sends no
+  `content-encoding`, so compression is not the difference either. What remains
+  is that the meter counts every completed XHR's `byteLength` including
+  requests the QA network panel may not count (aborted/cancelled ones), which is
+  not proven. Open.
