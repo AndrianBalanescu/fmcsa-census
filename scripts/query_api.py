@@ -733,6 +733,25 @@ class Handler(BaseHTTPRequestHandler):
             return origin
         return allowed[0] if allowed else "*"
 
+    def origin_rejected(self, route: str) -> bool:
+        """With an explicit allowlist, refuse callers that did not come from it.
+
+        Browser fetches from the site send Origin; an unallowed one, or a
+        tunnel call with no Origin (curl, another site, a preview origin), is
+        refused before any query runs. Loopback publisher health checks have
+        no CF-Connecting-IP and stay available.
+        """
+        configured = os.environ.get("QUERY_CORS", "*").strip()
+        if configured == "*":
+            return False
+        allowed = [item.strip() for item in configured.split(",") if item.strip()]
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            return origin not in allowed
+        if route == "/api/health":
+            return False
+        return bool((self.headers.get("CF-Connecting-IP") or "").strip())
+
     def client_key(self) -> str:
         # Behind the cloudflared tunnel every request arrives from loopback, so the
         # socket peer is the tunnel itself. Trust CF-Connecting-IP only when the
@@ -756,6 +775,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_OPTIONS(self) -> None:
+        if self.origin_rejected(self.path.split("?", 1)[0].rstrip("/") or "/"):
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", self.cors_origin())
         self.send_header("Vary", "Origin")
@@ -767,6 +791,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
+        if self.origin_rejected(route):
+            self._send(403, {"error": "origin not allowed"})
+            return
         if route == "/api/health":
             directory = data_dir()
             files = {spec["file"]: (directory / spec["file"]).is_file() for spec in RESOURCES.values()}

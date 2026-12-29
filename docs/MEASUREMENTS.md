@@ -1190,3 +1190,25 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
 - **Still open.** Cold-cache and multi-minute sustained throughput through the
   real proxy; trimming the post-search browser Parquet reads on a server-served
   row.
+
+- **Security hardening (2026-12-29 08:22–08:24 UTC).** `scripts/query_api.py` now
+  enforces `QUERY_CORS` as an allowlist: with an explicit list, a request whose
+  `Origin` is not on it, or a tunnel request with no `Origin`, answers HTTP 403
+  before any query runs; preflight from a disallowed origin answers 403;
+  loopback `/api/health` without `CF-Connecting-IP` stays 200 for the publisher.
+  Verified through the live tunnel: `Origin: https://ohmycarrier.com` 200,
+  `https://www.ohmycarrier.com` 200, no Origin 403, `https://evil.example` 403,
+  `OPTIONS` allowed 204 / disallowed 403, `/api/load` no Origin 403. A Cloudflare
+  WAF custom rule on zone `ohmycarrier.com` now blocks `srv.ohmycarrier.com/api/*`
+  unless `Origin` is one of the two site origins (edge returns 403 for no Origin
+  and for `evil.example`, 200 for the site origin). VM SSH: password login and
+  root password login are now disabled (`00-hardening.conf`:
+  `PasswordAuthentication no`, `PermitRootLogin prohibit-password`), key login
+  still works; before the change `sshd -T` reported
+  `passwordauthentication yes` and `permitrootlogin yes`. `ufw` is inactive;
+  `fail2ban` is inactive. Local leftover staging: none — no `cloudflared`,
+  `combined_server`, stub or `query_api` process is running on the Mac, every
+  recorded staging PID is dead, and the five temporary `trycloudflare.com`
+  hostnames are NXDOMAIN. Cloudflare account tunnels: `pocketflare` healthy
+  (the VM tunnel, ingress `srv.ohmycarrier.com`→18788, `loadeta.com`→8090, else
+  404), `checkago-homelab` healthy (separate homelab), four others down/inactive.
