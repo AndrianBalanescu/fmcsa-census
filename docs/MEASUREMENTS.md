@@ -1245,3 +1245,25 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   same file set as the `?q=` deep link before the fix (`job_78210e58-52f`,
   meter `1 carrier · 589ms`). The QA also notes the footer NET meter reads 51 MB
   while the browser measured 29.8 MB (unexplained, not investigated).
+
+- **External reachability audit of the Hostinger VM (2026-12-29 09:13–09:14 UTC).**
+  From this machine, against the VM's public IPv4 `2.25.136.222`: ports **22,
+  80, 443, 3000, 3001, 7880, 7881, 8081, 3333 OPEN**; **18788, 18791, 18792
+  closed/filtered** and 8091 closed. So the query API's loopback bind holds —
+  the tunnel is the only path to `query_api.py` — but Docker-published 3000/3001,
+  the bun service on 8081/3333 and LiveKit 7880/7881 answer directly on the
+  public IP with `ufw` inactive. Those predate this session and are not part of
+  the hybrid path.
+- **Second paired live comparison (same pinned generation
+  `20261229T032350Z-a264cb1b3855`, local `desk_search` vs
+  `https://srv.ohmycarrier.com`):** 7 queries — `MC 653914` (total 1),
+  `1797219` dot (1), `NIKO` offset 25 (1299), `TRUCK sort=filepoints desc`
+  (310 424), `NIKO sort=last_insp asc` (1299), `NIKO sort=mcs150 asc` (1299,
+  NULLs last), `TRUCK preset=unrated` (300 620). All 7 `http: 200`,
+  `dots_match: true`, totals equal. Server latency this pass: 460, 461, 3070,
+  **14 276** (filepoints desc), 3974, 3602, 2921 ms — the 14.3 s answer is above
+  the 12 s client timeout, so the browser would have fallen back on that sort
+  even though the server answered correctly.
+- **Diagnostic residue check:** grep of all 54 production `_nuxt/*.js` chunks for
+  `dataTrace` / `hsTrace` found none; both temporary diagnostics are absent
+  from the deployed build (source also clean).
