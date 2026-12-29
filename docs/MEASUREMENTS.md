@@ -1299,3 +1299,17 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   14:48:08 retry is running from the VM script that already contains
   `sync_query_service`, so its publish will repin `/opt/fmcsa-query/data`
   and restart `fmcsa-query.service` automatically.
+
+- **Harvest published and the repin hook ran (2026-12-29 15:25 UTC).** Run
+  14:48 finished at 15:25:11 with `DONE generation=20261229T152240Z-04894c80833b`
+  (uploaded 114 objects, server-side copied 34), then logged
+  `Query service repinned to generation 20261229T152240Z-04894c80833b`;
+  `fmcsa-query.service` ActiveEnterTimestamp moved from 08:22:53 to 15:25:12
+  UTC, and no `/opt/fmcsa-query/data.previous` or `.next.*` dir remains.
+  Independent check right after: public `data/generation.json` generation
+  `20261229T152240Z-04894c80833b` (receipt `79a1bc2c…`), `/api/health`
+  publication generation the same, `/api/search?q=MC 653914&search_field=mc`
+  returns total 1 / dot 1797219 with the same publication, and
+  `ohmycarrier.com` still embeds `serverSearchUrl:"https://srv.ohmycarrier.com"`.
+  The repin hook is now proven once end-to-end. The 15:25:15 timer tick saw
+  `changed=true` inside the 6 h publish interval and deferred, as designed.
