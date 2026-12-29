@@ -1230,3 +1230,18 @@ temporary Cloudflare tunnel. No VM service was restarted or deployed.
   which re-fires the `route.query` watcher; the second `applyUrlState` →
   `handleSearch` is where the local branch runs. Which field makes that second
   `searchServerFirst` return null is not yet logged.
+
+- **Abort guard closes the 191 MB pull on the `?mc=` deep link (2026-12-29
+  09:08–09:12 UTC, commit `f26cb71`).** Trace `job_cb56cc58-83a` printed two
+  `handleSearch` entries on `/?mc=653914`: seq 3 `{server:false, aborted:true}`
+  and seq 4 `{server:true}`. Seq 3 was superseded mid-request; `searchServerFirst`
+  returned null on abort and the code fell through to `searchCarriersWithTotal`,
+  which resolved `carriers_details.parquet`. `handleSearch` now returns when the
+  signal is aborted or the sequence is superseded. Post-fix QA
+  `job_2094501c-5ef` on `/?mc=653914`: one `/api/search` 200 at t=1362 ms,
+  session **29.8 MB in 137 requests**, largest `carrier_signals.parquet` 18.0 MB,
+  `inspection_pulse.parquet` and `trailer_seen.parquet` present, **no
+  `carriers_details.parquet` and no `safety.parquet` request**. Same 29.8 MB and
+  same file set as the `?q=` deep link before the fix (`job_78210e58-52f`,
+  meter `1 carrier · 589ms`). The QA also notes the footer NET meter reads 51 MB
+  while the browser measured 29.8 MB (unexplained, not investigated).
