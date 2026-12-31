@@ -3,11 +3,12 @@
  * from rbkj-cgst. A card reads one USDOT from it.
  */
 import { reactive } from 'vue'
+import { readCarrierDetail, readCarrierEquipment } from './useCarrierDetail'
 import { availableColumns, getDuckDB } from './useDuckDB'
 import { useCarrierRecordStore } from '~/stores/carrierRecord'
 import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 import { lookupVinDecode, vinPattern, type VinDecodeHit } from './useVinDecode'
-import { getPublishedArtifactGeneration, readPublishedJson } from './usePublishedArtifact'
+import { getPublishedArtifactGeneration, readDatasetMeta, readPublishedJson } from './usePublishedArtifact'
 
 export interface FleetMakeBreakdown {
   make: string
@@ -318,8 +319,13 @@ function parseInspDateKey(raw: string | undefined): string {
 // the card's "24-month window" claim and the docket's newest rows fall inside
 // the fetched join window; sort newest-first so FLEET_MAX_ROWS truncation drops
 // the oldest rows, not arbitrary ones.
-function fleetYearCutoff(): number {
-  return (new Date().getFullYear() - 2) * 10000 + 101
+/** Cutoff from the selected snapshot's dataset_version, the same rule the harvest uses. Never the wall clock. */
+async function fleetYearCutoff(): Promise<number | null> {
+  const meta = await readDatasetMeta({ cacheMode: 'revalidate', revalidateTtlMs: 60_000 })
+  if (meta.status !== 'ok' && meta.status !== 'empty') return null
+  const version = meta.data.dataset_version
+  if (typeof version !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(version)) return null
+  return (Number(version.slice(0, 4)) - 2) * 10000 + 101
 }
 
 async function unitSource(): Promise<{ conn: any; source: string } | null> {
@@ -340,7 +346,7 @@ async function unitSelect(conn: { query: (sql: string) => Promise<{ toArray: () 
   return extra.length ? `${UNIT_COLUMNS}, ${extra.join(', ')}` : UNIT_COLUMNS
 }
 
-async function fetchAllFleetRows(dot: number): Promise<any[] | null> {
+async function fetchAllFleetRows(dot: number, cutoff: number): Promise<any[] | null> {
   const located = await unitSource()
   if (!located) return null
   const { conn, source } = located
@@ -355,7 +361,7 @@ async function fetchAllFleetRows(dot: number): Promise<any[] | null> {
   const res = await conn.query(`
     SELECT ${columns}
     FROM '${source}'
-    WHERE dot = ${dot} AND ymd >= ${fleetYearCutoff()}
+    WHERE dot = ${dot} AND ymd >= ${cutoff}
     ORDER BY ymd DESC${tie ? ', ' + tie : ''}
     LIMIT ${FLEET_MAX_ROWS}
   `)
@@ -683,13 +689,26 @@ export async function fetchCarrierFleetSummary(dotNumber: number): Promise<Carri
 async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetSummaryResult> {
   const dot = Math.floor(Number(dotNumber))
   if (!Number.isSafeInteger(dot) || dot <= 0) return { kind: 'empty' }
+  const cutoff = await fleetYearCutoff()
+  if (cutoff === null) return { kind: 'unavailable', reason: 'unverified' }
+  const generation = getPublishedArtifactGeneration()
+  const detail = await readCarrierDetail(dot)
+  if (detail) {
+    const row = detail.fleet
+    // A null row with the file present is a carrier with no fleet; the file
+    // being absent stays unavailable so the Equipment control still offers the
+    // full roadside drilldown.
+    if (row === null) return detail.sections.fleet ? { kind: 'empty' } : { kind: 'unavailable', reason: 'missing' }
+    if (!FLEET_RECEIPT_COLUMNS.every(column => column in row)) return { kind: 'unavailable', reason: 'unverified' }
+    return useCarrierRecordStore().cached(`fleet-summary:detail:${cutoff}:${generation ?? ''}:${dot}`, async () => {
+      return parseSummary(row, await readFleetPublicationManifest())
+    }, 32)
+  }
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'carrier_fleet_summary.parquet')
   const state = await probeRemoteParquet(url)
   if (state === 'absent') return { kind: 'unavailable', reason: 'missing' }
   if (state === 'unreadable') throw new Error('Could not read the fleet summary file.')
-  const cutoff = fleetYearCutoff()
-  const generation = getPublishedArtifactGeneration()
   return useCarrierRecordStore().cached(`fleet-summary:${url}:${cutoff}:${generation ?? ''}:${dot}`, async () => {
     const columns = await availableColumns(conn, url)
     if (!FLEET_RECEIPT_COLUMNS.every(column => columns.has(column))) {
@@ -706,7 +725,11 @@ async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetS
       if (!receipt || !receiptMatchesManifest(receipt, manifest)) return { kind: 'unavailable', reason: 'unverified' }
       return { kind: 'empty' }
     }
-    const row = rows[0]!
+    return parseSummary(rows[0]!, manifest)
+  }, 32)
+
+  function parseSummary(row: Record<string, unknown>, manifest: PublishedManifest | null): CarrierFleetSummaryResult {
+    if (!manifest) return { kind: 'unavailable', reason: 'unverified' }
     if (Number(row.cutoff) !== cutoff) return { kind: 'unavailable', reason: 'stale' }
     const receipt = fleetRowReceipt(row)
     if (!receipt || !receiptMatchesManifest(receipt, manifest)) return { kind: 'unavailable', reason: 'unverified' }
@@ -724,7 +747,7 @@ async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetS
       .sort((a, b) => b.year - a.year)
     const parseTypes = (value: unknown): FleetTypeBreakdown[] | null => value == null ? null : (JSON.parse(String(value)) as { label: string; count: number; vins?: number }[]).map(item => ({ label: String(item.label), count: Number(item.count), vins: item.vins == null ? null : Number(item.vins) }))
     return { kind: 'summary', data: { dot, totalUnitsInspected: total, distinctVins: Number(row.distinct_vins), makes, models, vintage, roadsideTypes: parseTypes(row.roadside_types), decodedVehicleTypes: parseTypes(row.decoded_vehicle_types), decodedBodyClasses: parseTypes(row.decoded_body_classes), records: null, units: null, seconds: null } }
-  }, 32)
+  }
 }
 
 export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
@@ -734,17 +757,31 @@ export async function fetchCarrierFleetDNA(dotNumber: number): Promise<CarrierFl
   return result
 }
 
-async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
-  const dot = Math.floor(Number(dotNumber))
-  if (!dot || dot <= 0) return null
-  const { db } = await getDuckDB()
-  const roadsideUrl = await resolveDataSource(db, 'roadside_units.parquet')
-  return useCarrierRecordStore().cached(`fleet:${roadsideUrl}:${dot}`, async () => {
-  try {
-    const data = await fetchAllFleetRows(dot)
-    if (data === null) throw new Error('This snapshot does not include the roadside unit file.')
-    if (!data.length) return null
+/** Build decode hits from the server's equipment payload; the server already joined vin_decode. */
+function hitsFromEquipment(decoded: Array<Record<string, unknown>>): Map<string, VinDecodeHit> {
+  const found = new Map<string, VinDecodeHit>()
+  for (const row of decoded) {
+    const pattern = String(row.pattern || '')
+    if (!pattern) continue
+    const make = String(row.make || '')
+    const model = String(row.model || '')
+    const rawYear = row.model_year == null ? null : Number(row.model_year)
+    found.set(pattern, {
+      pattern, sampleVin: '', make, model,
+      year: rawYear != null && Number.isInteger(rawYear) && rawYear >= 1980 && rawYear <= 2039 ? rawYear : null,
+      trim: '', series: '', vehicleType: String(row.vehicle_type || ''),
+      bodyClass: String(row.body_class || ''), gvwr: '', engineModel: String(row.engine_model || ''),
+      fuel: '', driveType: '', trailerType: String(row.trailer_type || ''),
+      trailerBody: String(row.trailer_body || ''), trailerLength: '', axles: '',
+      plantCity: '', plantCountry: '', errorCode: '', errorText: '',
+      decoded: !!make, partial: !!make && !model
+    })
+  }
+  return found
+}
 
+function buildFleetDNA(dot: number, data: any[], hits: Map<string, VinDecodeHit>): CarrierFleetDNA {
+  fleetDecodeHits = hits
     const makeCounts: Record<string, number> = {}
     const makeVins: Record<string, Set<string>> = {}
     const modelCounts: Record<string, { make: string; model: string; count: number }> = {}
@@ -766,9 +803,7 @@ async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA |
         .map(([label, count]) => ({ label, count, vins: typeVins[kind][label]?.size ?? 0 }))
         .sort((a, b) => b.vins - a.vins || b.count - a.count || a.label.localeCompare(b.label))
 
-    const hits = await decodeHitsForRows(data)
-    fleetDecodeHits = hits
-    for (const r of data) {
+  for (const r of data) {
       const rec = mapFleetRow(r, hits)
       const vin1 = String(r.vin || '').trim().toUpperCase()
       const vin2 = String(r.vin2 || '').trim().toUpperCase()
@@ -837,11 +872,34 @@ async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA |
       decodedVehicleTypes: toTypeList('vehicle'),
       decodedBodyClasses: toTypeList('body'),
       records,
-      units: groupFleetUnits(records, 'power'),
-      seconds: groupFleetUnits(records, 'second')
-    }
-  } catch (err) {
-    throw err instanceof Error ? err : new Error(String(err))
+    units: groupFleetUnits(records, 'power'),
+    seconds: groupFleetUnits(records, 'second')
   }
+}
+
+async function readCarrierFleetDNA(dotNumber: number): Promise<CarrierFleetDNA | null> {
+  const dot = Math.floor(Number(dotNumber))
+  if (!dot || dot <= 0) return null
+  const equipment = await readCarrierEquipment(dot)
+  if (equipment) {
+    const columns = equipment.columns
+    const data = equipment.rows.map(row => Object.fromEntries(columns.map((name, i) => [name, row[i]])))
+    if (!data.length) return null
+    const key = `fleet:server:${equipment.cutoff}:${getPublishedArtifactGeneration() ?? ''}:${dot}`
+    return useCarrierRecordStore().cached(key, async () => buildFleetDNA(dot, data, hitsFromEquipment(equipment.decoded)), 32)
+  }
+  const { db } = await getDuckDB()
+  const roadsideUrl = await resolveDataSource(db, 'roadside_units.parquet')
+  return useCarrierRecordStore().cached(`fleet:${roadsideUrl}:${dot}`, async () => {
+    try {
+      const cutoff = await fleetYearCutoff()
+      if (cutoff === null) throw new Error('The selected snapshot has no readable dataset_version.')
+      const data = await fetchAllFleetRows(dot, cutoff)
+      if (data === null) throw new Error('This snapshot does not include the roadside unit file.')
+      if (!data.length) return null
+      return buildFleetDNA(dot, data, await decodeHitsForRows(data))
+    } catch (err) {
+      throw err instanceof Error ? err : new Error(String(err))
+    }
   }, 32)
 }

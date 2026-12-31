@@ -2,6 +2,7 @@ import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { getDuckDB, queryDuckDB } from './duckdb/connection'
 import { availableColumns, colExpr } from './duckdb/datasetSchema'
 import { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere, pulseSource, runOrder, runOrderNewestFirst, type InspectionRecord } from './duckdb/inspectionHistory'
+import { readCarrierDetail } from './useCarrierDetail'
 export { availableColumns } from './duckdb/datasetSchema'
 export { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere } from './duckdb/inspectionHistory'
 export type { InspectionRecord } from './duckdb/inspectionHistory'
@@ -1325,6 +1326,11 @@ export async function getHistoryRunLengths(dotNumber: number): Promise<HistoryRu
 export async function getCurrentCleanStreak(dotNumber: number): Promise<number | null> {
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return null
+  const detail = await readCarrierDetail(cleanDot)
+  if (detail?.signal && 'current_clean_streak' in detail.signal) {
+    const value = detail.signal.current_clean_streak
+    return value != null ? Number(value) : 0
+  }
   const { db, conn } = await getDuckDB()
 
   // Fast path: carrier_signals.parquet has current_clean_streak precalculated by harvest

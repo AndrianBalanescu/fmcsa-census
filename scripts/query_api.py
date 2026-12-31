@@ -8,6 +8,8 @@ this process. Start it beside a directory that already contains the artifacts:
 
 GET /api/carriers?dot=1000206 returns JSON. Repeat `dot`, or pass `dots` with
 commas or spaces, for several USDOTs. A published column is a query parameter.
+GET /api/carrier-detail?dot=1000206 returns fleet, signal, the newest 25
+inspections, their citations, and the full inspection count for one USDOT.
 GET /api/search runs one browser desk search (q, st.in, power_units.gte, preset,
 avg/gap/run, sort/order, search_field) and returns the same profile rows plus the
 exact match total. GET /api/load and /api/health report the live load level
@@ -160,14 +162,21 @@ RESOURCES: dict[str, dict] = {
 # verifies these against the publication receipt, then copies them into a
 # private process-lifetime directory. A missing optional file is a valid older
 # generation only when the receipt also omits it.
+CARRIER_DETAIL_FILES = (
+    "carrier_fleet_summary.parquet",
+    "carrier_signals.parquet",
+    "inspections_history.parquet",
+    "inspection_violations.parquet",
+    "roadside_units.parquet",
+    "vin_decode.parquet",
+    "inspection_pulse.parquet",
+)
 PINNED_PUBLICATION_FILES = (
     "carriers_details.parquet",
     "meta.json",
     "safety.parquet",
-    "carrier_signals.parquet",
+    *CARRIER_DETAIL_FILES,
     "carrier_vehicles.parquet",
-    "inspections_history.parquet",
-    "roadside_units.parquet",
     "vin_plate_index.parquet",
     "inactive_census.parquet",
     "category_pool.json",
@@ -208,10 +217,15 @@ MAX_ACTIVE = max(1, int(_env_number("QUERY_MAX_ACTIVE", 4)))
 MAX_QUEUE = max(0, int(_env_number("QUERY_MAX_QUEUE", 16)))
 MAX_PER_IP = max(1, int(_env_number("QUERY_MAX_PER_IP", 2)))
 WAIT_SECONDS = max(0.0, _env_number("QUERY_WAIT_MS", 2000) / 1000.0)
+RATE_LIMIT_COUNT = max(0, int(_env_number("QUERY_RATE_LIMIT_COUNT", 120)))
+RATE_LIMIT_WINDOW = max(1.0, _env_number("QUERY_RATE_LIMIT_WINDOW", 60))
+CACHE_MAX_ENTRIES = max(0, int(_env_number("QUERY_CACHE_ENTRIES", 128)))
+CACHE_MAX_BYTES = max(0, int(_env_number("QUERY_CACHE_BYTES", 16 * 1024 * 1024)))
 _active = 0
 _queued = 0
 _active_by_ip: dict[str, int] = {}
 _gate = threading.Condition()
+_rate_windows: dict[str, tuple[float, int]] = {}
 
 
 class Busy(RuntimeError):
@@ -220,6 +234,77 @@ class Busy(RuntimeError):
 
 class RateLimited(Busy):
     """This client already holds the per-IP limit. Answered 429, not 503."""
+
+
+def check_rate_limit(ip: str | None) -> None:
+    """Refuse a client that exceeds the request budget for the sliding window."""
+    if RATE_LIMIT_COUNT <= 0 or not ip:
+        return
+    now = time.monotonic()
+    with _gate:
+        started, count = _rate_windows.get(ip, (now, 0))
+        if now - started >= RATE_LIMIT_WINDOW:
+            started, count = now, 0
+        count += 1
+        _rate_windows[ip] = (started, count)
+        if len(_rate_windows) > 4096:
+            for key, (begin, _seen) in list(_rate_windows.items()):
+                if now - begin >= RATE_LIMIT_WINDOW:
+                    _rate_windows.pop(key, None)
+    if count > RATE_LIMIT_COUNT:
+        raise RateLimited("request rate exceeded for this address")
+
+
+class SearchCache:
+    """Small bounded LRU for identical search answers on this pinned generation."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[tuple, tuple[int, dict, int]] = {}
+        self._order: list[tuple] = []
+        self._bytes = 0
+
+    def get(self, key: tuple) -> tuple[int, dict] | None:
+        if CACHE_MAX_ENTRIES <= 0 or CACHE_MAX_BYTES <= 0:
+            return None
+        with self._lock:
+            item = self._items.get(key)
+            if item is None:
+                return None
+            self._order.remove(key)
+            self._order.append(key)
+            status, payload, size = item
+            return status, json.loads(json.dumps(payload))
+
+    def put(self, key: tuple, status: int, payload: dict) -> None:
+        if CACHE_MAX_ENTRIES <= 0 or CACHE_MAX_BYTES <= 0:
+            return
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        size = len(raw)
+        if size > CACHE_MAX_BYTES:
+            return
+        with self._lock:
+            if key in self._items:
+                self._bytes -= self._items[key][2]
+                self._order.remove(key)
+            self._items[key] = (status, payload, size)
+            self._order.append(key)
+            self._bytes += size
+            while self._order and (len(self._order) > CACHE_MAX_ENTRIES or self._bytes > CACHE_MAX_BYTES):
+                oldest = self._order.pop(0)
+                self._bytes -= self._items.pop(oldest, (0, {}, 0))[2]
+
+
+_search_cache = SearchCache()
+
+
+def cache_key(query: dict[str, list[str]], limit: int, offset: int) -> tuple:
+    identity = pinned_identity()
+    return (
+        identity["generation"], identity["manifest_sha256"], identity["data_base_url"],
+        limit, offset,
+        tuple(sorted((str(name), tuple(values)) for name, values in query.items())),
+    )
 
 
 def load_state() -> dict:
@@ -592,6 +677,134 @@ def json_ready(value: object) -> object:
     return str(value)
 
 
+def carrier_detail(directory: Path, dot: int) -> dict:
+    """Read the page once so citations follow exactly the returned inspection IDs.
+
+    Every section degrades on its own file. ``sections`` says which files were
+    present, so a missing fleet summary is not read as a carrier with no fleet,
+    and a missing citation file is not read as clean inspections.
+    """
+    with duckdb.connect() as con:
+        def section(filename: str, sql: str, *params: object) -> list[dict] | None:
+            if not (directory / filename).is_file():
+                return None
+            result = con.execute(sql, [str(directory / filename), dot, *params])
+            names = [column[0] for column in result.description]
+            return [dict(zip(names, map(json_ready, row))) for row in result.fetchall()]
+
+        lookup = "SELECT * FROM read_parquet(?) WHERE dot = ? LIMIT 1"
+        fleet = section("carrier_fleet_summary.parquet", lookup)
+        signal = section("carrier_signals.parquet", "SELECT dot, current_clean_streak FROM read_parquet(?) WHERE dot = ? LIMIT 1")
+        states = section("inspections_history.parquet", """
+            SELECT DISTINCT upper(trim(st)) AS state FROM read_parquet(?)
+            WHERE dot = ? AND length(trim(st)) = 2 ORDER BY 1
+        """)
+        page = section("inspections_history.parquet", """
+            SELECT *, count(*) OVER () AS page_total FROM read_parquet(?) WHERE dot = ?
+            ORDER BY date DESC, st DESC, lvl DESC, fac DESC, loc DESC,
+                     report_no DESC, inspection_id DESC, gcvw DESC, dur_min DESC
+            LIMIT 25
+        """) or []
+        total = page[0]["page_total"] if page else 0
+        for row in page:
+            del row["page_total"]
+        ids = [row["inspection_id"] for row in page if row["inspection_id"] is not None]
+        violations = None
+        if (directory / "inspection_violations.parquet").is_file():
+            violations = section("inspection_violations.parquet", """
+                SELECT inspection_id, violation_id, seq_no, viol_code, viol_desc, oos, unit, ymd
+                FROM read_parquet(?) WHERE dot = ? AND inspection_id IN (SELECT unnest(?))
+                ORDER BY ymd DESC NULLS LAST, inspection_id, seq_no, violation_id
+            """, ids) if ids else []
+    return {"dot": dot, "fleet": fleet[0] if fleet else None, "signal": signal[0] if signal else None,
+            "history": {"rows": page, "total": total, "states": [r['state'] for r in states]}, "violations": violations,
+            "sections": {"fleet": (directory / "carrier_fleet_summary.parquet").is_file(),
+                         "signal": (directory / "carrier_signals.parquet").is_file(),
+                         "violations": (directory / "inspection_violations.parquet").is_file()}}
+
+
+def carrier_pulse(directory: Path, dots: list[int]) -> dict:
+    """Daily inspection pulse for many USDOTs in one read. Only the listed DOTs are returned."""
+    if not (directory / "inspection_pulse.parquet").is_file():
+        return {"pulse": None}
+    with duckdb.connect() as con:
+        result = con.execute("""
+            SELECT dot::INTEGER AS dot, date::INTEGER AS date, count(*)::INTEGER AS inspections,
+              sum(CASE WHEN coalesce(oos,0)>0 OR coalesce(v_oos,0)>0 OR coalesce(d_oos,0)>0
+                       THEN 1 ELSE 0 END)::INTEGER AS "oosEvents"
+            FROM read_parquet(?) WHERE dot IN (SELECT unnest(?)) GROUP BY dot, date ORDER BY dot, date
+        """, [str(directory / "inspection_pulse.parquet"), dots])
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, map(json_ready, row))) for row in result.fetchall()]
+    by_dot: dict[str, list[dict]] = {str(dot): [] for dot in dots}
+    for row in rows:
+        by_dot[str(row.pop("dot"))].append(row)
+    return {"pulse": by_dot}
+
+def carrier_equipment(directory: Path, dot: int) -> dict:
+    """Equipment is requested separately; keep the same order and cap as the harvest."""
+    cutoff = (date.fromisoformat(snapshot_label(directory)).year - 2) * 10000 + 101
+    with duckdb.connect(config={'threads': 2}) as con:
+        result = con.execute('''
+            SELECT * FROM read_parquet(?) WHERE dot = ? AND ymd >= ?
+            ORDER BY ymd DESC, report_state, report_number, vin, vin2 LIMIT 25000
+        ''', [str(directory / 'roadside_units.parquet'), dot, cutoff])
+        columns = [col[0] for col in result.description]
+        rows = result.fetchall()
+        slots = [columns.index(key) for key in ('vin', 'vin2')]
+        patterns = {vin[:8] + vin[9] for row in rows for slot in slots
+                    if len(vin := (row[slot] or '').strip().upper()) == 17}
+        decoded = []
+        if patterns:
+            result = con.execute('''
+                SELECT pattern, make, model, model_year, engine_model, trailer_body,
+                       trailer_type, vehicle_type, body_class FROM read_parquet(?)
+                WHERE pattern IN (SELECT unnest(?)) ORDER BY pattern
+            ''', [str(directory / 'vin_decode.parquet'), sorted(patterns)])
+            names = [col[0] for col in result.description]
+            decoded = [dict(zip(names, row)) for row in result.fetchall()]
+    return {'dot': dot, 'cutoff': cutoff, 'columns': columns, 'rows': rows, 'decoded': decoded}
+
+
+def _query_detail(query: dict[str, list[str]]) -> tuple[int, dict]:
+    values = query.get("dot", [])
+    if len(values) != 1 or not re.fullmatch(r"[0-9]{1,10}", values[0]):
+        raise ValueError("expected one positive integer dot")
+    dot = int(values[0])
+    if not 0 < dot <= 0xFFFFFFFF:
+        raise ValueError("dot outside unsigned 32-bit carrier range")
+    directory = data_dir()
+    if 'inspection_ids' in query:
+        values = query['inspection_ids']
+        if len(values) != 1:
+            raise ValueError('inspection_ids must be one comma-separated value')
+        ids = [part.strip() for part in values[0].split(',') if part.strip()]
+        if not ids or len(ids) > 200 or any(not re.fullmatch(r'[0-9]{1,12}', item) for item in ids):
+            raise ValueError('inspection_ids must contain 1 to 200 inspection IDs')
+        path = directory / 'inspection_violations.parquet'
+        if not path.is_file():
+            return 503, {'error': 'inspection violations unavailable'}
+        with duckdb.connect() as con:
+            result = con.execute('''
+                SELECT inspection_id, violation_id, seq_no, viol_code, viol_desc, oos, unit, ymd
+                FROM read_parquet(?) WHERE dot = ? AND inspection_id IN (SELECT unnest(?))
+                ORDER BY ymd DESC NULLS LAST, inspection_id, seq_no, violation_id
+            ''', [str(path), dot, ids])
+            names = [column[0] for column in result.description]
+            violations = [dict(zip(names, map(json_ready, row))) for row in result.fetchall()]
+        return 200, {'dot': dot, 'violations': violations, 'sections': {'violations': True}}
+    if 'equipment' in query:
+        if query['equipment'] != ['1']:
+            raise ValueError('equipment must be 1')
+        if not all((directory / name).is_file() for name in ('roadside_units.parquet', 'vin_decode.parquet')):
+            return 503, {'error': 'equipment unavailable'}
+        return 200, carrier_equipment(directory, dot)
+    # Only the history file is required: fleet, signal and citations each degrade alone.
+    if not (directory / "inspections_history.parquet").is_file():
+        return 503, {"error": "carrier detail unavailable", "missing": ["inspections_history.parquet"]}
+    return 200, carrier_detail(directory, dot)
+
+
 def run_query(resource_name: str, query: dict[str, list[str]]) -> tuple[int, dict]:
     resource = RESOURCES[resource_name]
     directory = data_dir()
@@ -791,6 +1004,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
+        query = parse_qs(parsed.query, keep_blank_values=True)
         if self.origin_rejected(route):
             self._send(403, {"error": "origin not allowed"})
             return
@@ -806,19 +1020,21 @@ class Handler(BaseHTTPRequestHandler):
                 "load": load_state(),
             })
             return
-        if route == "/api/load":
-            self._send(200, load_state())
-            return
-        name = route.removeprefix("/api/")
-        query = parse_qs(parsed.query, keep_blank_values=True)
-        if name == "search":
+        if route == "/api/pulse":
             try:
-                limit = parse_int_param(query.get("limit", []), "limit", 25, 1000)
-                offset = parse_int_param(query.get("offset", []), "offset", 0, 50000)
+                check_rate_limit(self.client_key())
+                values = query.get("dots", [])
+                if len(values) != 1:
+                    raise ValueError("dots must be one comma-separated value")
+                parts = [part.strip() for part in values[0].split(",") if part.strip()]
+                if not parts or len(parts) > 50 or any(not re.fullmatch(r"[0-9]{1,10}", part) for part in parts):
+                    raise ValueError("dots must contain 1 to 50 positive integers")
+                dots = sorted({int(part) for part in parts})
+                if any(not 0 < dot <= 0xFFFFFFFF for dot in dots):
+                    raise ValueError("dot outside unsigned 32-bit carrier range")
                 with slot(self.client_key()):
-                    status, payload = desk_search.search_carriers(data_dir(), query, limit, offset)
-                    if status == 200:
-                        payload = {**payload, "publication": pinned_identity()}
+                    status, payload = 200, carrier_pulse(data_dir(), dots)
+                    payload = {**payload, "publication": pinned_identity()}
             except RateLimited as exc:
                 self._send(429, {"error": str(exc), "load": load_state()})
                 return
@@ -833,12 +1049,47 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(status, payload)
             return
-        if name not in RESOURCES:
-            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/health", "/api/load"]})
+        if route == "/api/load":
+            self._send(200, load_state())
+            return
+        name = route.removeprefix("/api/")
+        if name == "search":
+            try:
+                limit = parse_int_param(query.get("limit", []), "limit", 25, 1000)
+                offset = parse_int_param(query.get("offset", []), "offset", 0, 50000)
+                check_rate_limit(self.client_key())
+                key = cache_key(query, limit, offset)
+                cached = _search_cache.get(key)
+                if cached is None:
+                    with slot(self.client_key()):
+                        status, payload = desk_search.search_carriers(data_dir(), query, limit, offset)
+                        if status == 200:
+                            _search_cache.put(key, status, payload)
+                else:
+                    status, payload = cached
+                if status == 200:
+                    payload = {**payload, "publication": pinned_identity()}
+            except RateLimited as exc:
+                self._send(429, {"error": str(exc), "load": load_state()})
+                return
+            except Busy as exc:
+                self._send(503, {"error": str(exc), "load": load_state()})
+                return
+            except ValueError as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            except Exception as exc:
+                self._send(500, {"error": type(exc).__name__})
+                return
+            self._send(status, payload)
+            return
+        if name not in RESOURCES and name != "carrier-detail":
+            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/carrier-detail", "/api/health", "/api/load"]})
             return
         try:
+            check_rate_limit(self.client_key())
             with slot(self.client_key()):
-                status, payload = run_query(name, query)
+                status, payload = _query_detail(query) if name == "carrier-detail" else run_query(name, query)
                 if status == 200:
                     payload = {**payload, "publication": pinned_identity()}
         except RateLimited as exc:

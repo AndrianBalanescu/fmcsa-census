@@ -17,6 +17,8 @@ import {
 import { fetchRoadsideUnitsForSearch, type RoadsideTractorRecord } from './useCarrierFleet'
 import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 import { catalogSmsEntry, fetchViolationCatalog, smsCatalogCode } from './useCarrierViolations'
+import { readCarrierDetail } from './useCarrierDetail'
+import { mapInspectionRow } from './duckdb/inspectionHistory'
 
 export const DOCKET_PAGE_SIZE = 25
 
@@ -79,6 +81,8 @@ export function docketFiltersActive(filters?: DocketFilters): boolean {
 export async function listCarrierInspectionStates(dotNumber: number): Promise<string[]> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return []
+  const detail = await readCarrierDetail(dot)
+  if (detail) return detail.history.states
   const { db, conn } = await getDuckDB()
 
   // Fast path: carrier_signals carries sorted json list of distinct states
@@ -229,9 +233,14 @@ export async function loadDocketPage(request: DocketPageRequest): Promise<Docket
   const end = request.end ?? null
   const ranged = start != null && end != null
   const filters = request.filters
+  const defaultFirstPage = page === 1 && pageSize === DOCKET_PAGE_SIZE && !query && start == null && end == null && !docketFiltersActive(filters)
+  const detail = defaultFirstPage ? await readCarrierDetail(request.dot) : null
   let rows: InspectionRecord[]
   let total: number
-  if (query) {
+  if (detail) {
+    total = detail.history.total
+    rows = detail.history.rows.map(row => mapInspectionRow({ dot: request.dot, dur_min: null, gcvw: null, ...row }))
+  } else if (query) {
     const extra = await searchWhere(request.dot, query, ranged ? start : null, ranged ? end : null, filters)
     total = await countCarrierInspections(request.dot, extra)
     rows = total ? await queryCarrierInspectionsWhere(request.dot, extra, pageSize, offset) : []

@@ -5,6 +5,8 @@
 import { getDuckDB, lookupCarrierNames } from './useDuckDB'
 import { remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
 import { siteUrl } from './useSiteUrl'
+import { readCarrierCitationLines } from './useCarrierDetail'
+import { readCarrierDetail } from './useCarrierDetail'
 
 export interface CarrierViolationRecord {
   uniqueId: string
@@ -70,6 +72,20 @@ export async function fetchInspectionViolations(dotNumber: number, inspectionIds
   const ids = [...new Set(inspectionIds.map(id => String(id || '').trim()).filter(id => /^\d{1,12}$/.test(id)))]
   if (!dot || dot <= 0) return []
   if (!ids.length) return []
+  const detail = await readCarrierDetail(dot)
+  if (detail) {
+    const covered = new Set(detail.history.rows.map(row => String(row.inspection_id ?? '')))
+    if (ids.every(id => covered.has(id))) {
+      const wanted = new Set(ids)
+      if (detail.violations !== null) return detail.violations.filter(row => wanted.has(String(row.inspection_id))).map(mapInspectionViolation)
+      if (!detail.sections.violations) return null
+    }
+  }
+  const lines = await readCarrierCitationLines(dot, ids)
+  if (lines !== null) {
+    const wanted = new Set(ids)
+    return lines.filter(row => wanted.has(String(row.inspection_id))).map(mapInspectionViolation)
+  }
   try {
     const { db, conn } = await getDuckDB()
     const url = await resolveDataSource(db, 'inspection_violations.parquet')

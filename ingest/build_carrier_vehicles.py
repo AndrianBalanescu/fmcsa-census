@@ -19,6 +19,7 @@ not ownership. A generation without the decode cannot build this file.
 import argparse
 import datetime
 import hashlib
+import json
 import os
 import sys
 import time
@@ -51,8 +52,18 @@ def _input_receipt(roadside: str, decode: str) -> tuple[str, int, str, int]:
     return roadside_sha256, roadside_bytes, decode_sha256, decode_bytes
 
 
-def verify_fleet_summary(summary: str, roadside: str, decode: str) -> None:
-    """Fail when the summary has no matching receipt for these exact inputs."""
+def _fleet_cutoff(roadside: str, meta: str | None) -> int:
+    path = meta or os.path.join(os.path.dirname(roadside), 'meta.json')
+    with open(path, encoding='utf-8') as stream:
+        snapshot = json.load(stream)
+    version = snapshot.get('dataset_version') if isinstance(snapshot, dict) else None
+    if not isinstance(version, str) or datetime.date.fromisoformat(version).isoformat() != version:
+        raise ValueError(f'{path}: expected dataset_version in YYYY-MM-DD format')
+    return (int(version[:4]) - 2) * 10000 + 101
+
+
+def verify_fleet_summary(summary: str, roadside: str, decode: str, meta: str | None = None) -> None:
+    """Require one matching snapshot cutoff and source receipt across all rows."""
     if not os.path.isfile(summary) or os.path.getsize(summary) == 0:
         raise ValueError("fleet summary is missing or empty")
     for label, path in (("roadside parquet", roadside), ("VIN decode parquet", decode)):
@@ -63,27 +74,26 @@ def verify_fleet_summary(summary: str, roadside: str, decode: str) -> None:
         columns = {row[0] for row in con.execute(
             f"DESCRIBE SELECT * FROM read_parquet('{_sql_string(summary)}')"
         ).fetchall()}
-        missing = [name for name in SUMMARY_RECEIPT_COLUMNS if name not in columns]
+        missing = [name for name in (*SUMMARY_RECEIPT_COLUMNS, 'cutoff') if name not in columns]
         if missing:
             raise ValueError(f"fleet summary has no source receipt: {', '.join(missing)}")
         rows = con.execute(f"""
-            SELECT DISTINCT roadside_sha256, roadside_bytes, decode_sha256, decode_bytes
+            SELECT DISTINCT roadside_sha256, roadside_bytes, decode_sha256, decode_bytes, cutoff
             FROM read_parquet('{_sql_string(summary)}')
         """).fetchall()
     finally:
         con.close()
     if len(rows) != 1:
         raise ValueError("fleet summary rows do not carry one complete source receipt")
-    roadside_sha256, roadside_bytes, decode_sha256, decode_bytes = rows[0]
-    actual = _input_receipt(roadside, decode)
-    if (roadside_sha256, roadside_bytes, decode_sha256, decode_bytes) != actual:
+    if rows[0][4] != _fleet_cutoff(roadside, meta):
+        raise ValueError('fleet summary cutoff does not match dataset_version')
+    if rows[0][:4] != _input_receipt(roadside, decode):
         raise ValueError("fleet summary receipt does not match its roadside and decode inputs")
 
 
-def build_fleet_summary(roadside: str, decode: str, output: str) -> None:
+def build_fleet_summary(roadside: str, decode: str, output: str, cutoff: int) -> None:
     """Aggregate the same capped power-unit observations used by the browser."""
     max_rows = 25000
-    cutoff = (datetime.date.today().year - 2) * 10000 + 101
     temporary = output + '.part'
     roadside_sha256, roadside_bytes, decode_sha256, decode_bytes = _input_receipt(roadside, decode)
     road, dec, part = map(_sql_string, (roadside, decode, temporary))
@@ -177,11 +187,9 @@ def build_fleet_summary(roadside: str, decode: str, output: str) -> None:
         if _input_receipt(roadside, decode) != (roadside_sha256, roadside_bytes, decode_sha256, decode_bytes):
             raise RuntimeError("fleet summary inputs changed while the summary was being built")
         if rows == 0:
-            os.remove(temporary)
-            if os.path.exists(output):
-                os.remove(output)
-            return
+            raise RuntimeError(f'fleet summary built no rows for cutoff {cutoff}')
         os.replace(temporary, output)
+        print(f'carrier_fleet_summary rows={rows:,} cutoff={cutoff}')
     except Exception:
         if os.path.exists(temporary):
             os.remove(temporary)
@@ -272,14 +280,16 @@ def main() -> None:
     parser.add_argument("--decode", default="data/export/vin_decode.parquet")
     parser.add_argument("--out", default="data/export/carrier_vehicles.parquet")
     parser.add_argument("--summary-out", default=None)
+    parser.add_argument("--meta", help="Snapshot meta.json (default: beside roadside parquet)")
     parser.add_argument("--verify-summary", action="store_true")
     args = parser.parse_args()
     summary_out = args.summary_out or os.path.join(os.path.dirname(args.out), 'carrier_fleet_summary.parquet')
     if args.verify_summary:
-        verify_fleet_summary(summary_out, args.roadside, args.decode)
+        verify_fleet_summary(summary_out, args.roadside, args.decode, args.meta)
         return
+    cutoff = _fleet_cutoff(args.roadside, args.meta)
     build(args.roadside, args.decode, args.out)
-    build_fleet_summary(args.roadside, args.decode, summary_out)
+    build_fleet_summary(args.roadside, args.decode, summary_out, cutoff)
 
 
 if __name__ == "__main__":

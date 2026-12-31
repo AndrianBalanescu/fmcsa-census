@@ -1,0 +1,386 @@
+/**
+ * Server-side carrier detail for one USDOT: fleet and signal rows, the newest inspection page with its
+ * full count, and the MCMIS citation lines for exactly those rows. The shared query server answers one
+ * small request, so the browser does not download the full history or violation Parquets.
+ *
+ * Every answer is checked against the selected publication (generation.json plus the hashed
+ * publication-manifest.json receipt) before use. Without NUXT_PUBLIC_SERVER_SEARCH_URL, or on any
+ * mismatch, timeout, or malformed payload, this returns null and callers keep their local read path.
+ */
+import { useRuntimeConfig } from '#imports'
+import { siteUrl } from './useSiteUrl'
+import { getPublishedArtifactGeneration } from './usePublishedArtifact'
+
+export interface CarrierDetailHistory {
+  rows: Array<Record<string, unknown>>
+  total: number
+  /** Distinct two-letter report states on this DOT's history, newest file only. */
+  states: string[]
+}
+
+export interface CarrierDetail {
+  /** Null is a confirmed miss in the selected publication, not a failed request. */
+  fleet: Record<string, unknown> | null
+  signal: Record<string, unknown> | null
+  history: CarrierDetailHistory
+  /** Citation lines for the returned history rows only. */
+  violations: Array<Record<string, unknown>> | null
+  sections: { fleet: boolean; signal: boolean; violations: boolean }
+}
+
+export interface CarrierEquipment {
+  dot: number
+  cutoff: number
+  columns: string[]
+  rows: unknown[][]
+  decoded: Array<Record<string, unknown>>
+}
+
+interface PublicationIdentity {
+  generation: string
+  manifestSha256: string
+  dataBaseUrl: string
+}
+
+const GENERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const HEX64 = /^[0-9a-f]{64}$/
+const PAGE_ROWS = 25
+const MAX_CACHE_ENTRIES = 32
+const IDENTITY_TIMEOUT_MS = 4000
+const DETAIL_TIMEOUT_MS = 20000
+const REQUIRED_RECEIPT_FILES = ['carriers_details.parquet', 'meta.json'] as const
+const OPTIONAL_RECEIPT_FILES = [
+  'carrier_fleet_summary.parquet',
+  'carrier_signals.parquet',
+  'inspections_history.parquet',
+  'inspection_violations.parquet',
+  'roadside_units.parquet',
+  'vin_decode.parquet',
+] as const
+
+const detailCache = new Map<string, Promise<CarrierDetail | null>>()
+const citationCache = new Map<string, Promise<Array<Record<string, unknown>> | null>>()
+const equipmentCache = new Map<string, Promise<CarrierEquipment | null>>()
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isReceiptEntry(value: unknown): boolean {
+  return isRecord(value) && typeof value.sha256 === 'string' && HEX64.test(value.sha256)
+    && typeof value.bytes === 'number' && Number.isSafeInteger(value.bytes) && value.bytes >= 0
+}
+
+function isPrimitiveRow(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && Object.values(value).every(
+    entry => entry === null || ['number', 'string', 'boolean'].includes(typeof entry)
+  )
+}
+
+function sameDot(row: Record<string, unknown>, dot: number): boolean {
+  return row.dot === undefined || row.dot === dot
+}
+
+/** Read generation.json, then accept the receipt only when its exact bytes match the selector hash. */
+async function currentPublication(signal: AbortSignal): Promise<PublicationIdentity | null> {
+  const selectorRes = await fetch(siteUrl('data/generation.json'), { cache: 'no-store', signal })
+  if (!selectorRes.ok) return null
+  const selector: unknown = await selectorRes.json()
+  if (!isRecord(selector)) return null
+  const { generation, publication_manifest_sha256: manifestSha256, data_base_url: dataBaseUrl } = selector
+  if (typeof generation !== 'string' || !GENERATION_ID.test(generation)
+    || typeof manifestSha256 !== 'string' || !HEX64.test(manifestSha256)
+    || typeof dataBaseUrl !== 'string' || !dataBaseUrl) return null
+
+  let selectorUrl: URL
+  try {
+    selectorUrl = new URL(dataBaseUrl)
+  } catch {
+    return null
+  }
+  if (selectorUrl.protocol !== 'https:' || selectorUrl.username || selectorUrl.password
+    || selectorUrl.search || selectorUrl.hash
+    || selectorUrl.pathname.replace(/\/$/, '') !== `/generations/${generation}`) return null
+  const pageBase = siteUrl('data/').replace(/\/?data\/$/, '').replace(/\/$/, '')
+  if (dataBaseUrl.replace(/\/$/, '') !== pageBase) return null
+
+  const receiptRes = await fetch(siteUrl('data/publication-manifest.json'), { cache: 'no-store', signal })
+  if (!receiptRes.ok || (receiptRes.headers.get('content-type') || '').toLowerCase().includes('text/html')) return null
+  const bytes = await receiptRes.arrayBuffer()
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const receivedSha = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  if (receivedSha !== manifestSha256) return null
+
+  const receipt: unknown = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)))
+  if (!isRecord(receipt) || receipt.schema !== 'publication-files-v1' || !isRecord(receipt.files)) return null
+  const files = receipt.files
+  for (const name of REQUIRED_RECEIPT_FILES) if (!isReceiptEntry(files[name])) return null
+  for (const name of OPTIONAL_RECEIPT_FILES) {
+    if (files[name] !== undefined && !isReceiptEntry(files[name])) return null
+  }
+  return { generation, manifestSha256, dataBaseUrl: dataBaseUrl.replace(/\/$/, '') }
+}
+
+function answersSelectedPublication(body: Record<string, unknown>, selected: PublicationIdentity): boolean {
+  const pub = body.publication
+  return isRecord(pub) && pub.generation === selected.generation
+    && pub.manifest_sha256 === selected.manifestSha256
+    && typeof pub.data_base_url === 'string'
+    && pub.data_base_url.replace(/\/$/, '') === selected.dataBaseUrl
+}
+
+function samePublication(left: PublicationIdentity, right: PublicationIdentity): boolean {
+  return left.generation === right.generation && left.manifestSha256 === right.manifestSha256
+    && left.dataBaseUrl === right.dataBaseUrl
+}
+
+/** Accept only the exact shape the server writes. Anything else is treated as unavailable. */
+function validDetail(body: unknown, dot: number, selected: PublicationIdentity): body is CarrierDetail & { publication: unknown } {
+  if (!isRecord(body) || body.error || body.dot !== dot || !answersSelectedPublication(body, selected)) return false
+  const { fleet, signal, history, violations, sections } = body
+  if (fleet !== null && (!isPrimitiveRow(fleet) || !sameDot(fleet, dot))) return false
+  if (signal !== null && (!isPrimitiveRow(signal) || !sameDot(signal, dot))) return false
+  if (!isRecord(sections) || typeof sections.fleet !== 'boolean' || typeof sections.signal !== 'boolean'
+    || typeof sections.violations !== 'boolean') return false
+  if ((!sections.fleet && fleet !== null) || (!sections.signal && signal !== null)) return false
+  if (!isRecord(history) || !Number.isSafeInteger(history.total) || (history.total as number) < 0) return false
+  const total = history.total as number
+  if (!Array.isArray(history.rows) || history.rows.length !== Math.min(PAGE_ROWS, total)) return false
+  if (!Array.isArray(history.states) || !history.states.every(state => typeof state === 'string'
+    && /^[A-Z]{2}$/.test(state))) return false
+  const covered = new Set<string>()
+  for (const row of history.rows) {
+    if (!isPrimitiveRow(row) || !sameDot(row, dot) || !Number.isSafeInteger(row.date)
+      || !Number.isSafeInteger(row.lvl) || !('inspection_id' in row)) return false
+    for (const field of ['viol', 'oos', 'd_oos', 'v_oos', 'dur_min', 'gcvw']) {
+      if (row[field] != null && !Number.isSafeInteger(row[field])) return false
+    }
+    if (row.inspection_id != null) {
+      if (!/^\d{1,12}$/.test(String(row.inspection_id))) return false
+      covered.add(String(row.inspection_id))
+    }
+  }
+  if (violations !== null && !Array.isArray(violations)) return false
+  if (sections.violations && !Array.isArray(violations)) return false
+  if (!sections.violations && violations !== null) return false
+  for (const line of violations ?? []) {
+    if (!isPrimitiveRow(line) || !sameDot(line, dot) || !('viol_code' in line) || !('violation_id' in line)
+      || (line.ymd !== null && !Number.isSafeInteger(line.ymd)) || (line.oos != null && typeof line.oos !== 'boolean')
+      || line.inspection_id == null || !covered.has(String(line.inspection_id))) return false
+  }
+  return true
+}
+
+async function selectedServer(): Promise<{ base: string; selected: PublicationIdentity; current: () => boolean } | null> {
+  if (import.meta.server) return null
+  const base = String((useRuntimeConfig().public as Record<string, unknown>).serverSearchUrl || '').trim().replace(/\/+$/, '')
+  if (!base) return null
+  const pageBase = siteUrl('data/')
+  const version = getPublishedArtifactGeneration()
+  const current = () => siteUrl('data/') === pageBase && getPublishedArtifactGeneration() === version
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), IDENTITY_TIMEOUT_MS)
+  try {
+    const selected = await currentPublication(controller.signal)
+    return selected && current() ? { base, selected, current } : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function verifiedRequest<T>(url: string, dot: number, isPayload: (body: Record<string, unknown>) => body is Record<string, unknown> & T): Promise<T | null> {
+  const context = await selectedServer()
+  if (!context) return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${context.base}/api/carrier-detail?dot=${dot}${url}`, { cache: 'no-store', signal: controller.signal })
+    if (!response.ok) return null
+    const body: unknown = await response.json()
+    if (!isRecord(body) || body.dot !== dot || !answersSelectedPublication(body, context.selected)
+      || !isPayload(body)) return null
+    const verifyController = new AbortController()
+    const verifyTimer = setTimeout(() => verifyController.abort(), IDENTITY_TIMEOUT_MS)
+    try {
+      const latest = await currentPublication(verifyController.signal)
+      return latest && samePublication(latest, context.selected) && context.current() ? body as T : null
+    } finally { clearTimeout(verifyTimer) }
+  } catch { return null } finally { clearTimeout(timer) }
+}
+
+/** Citation lookup for any page, bounded to its requested inspection IDs. */
+export async function readCarrierCitationLines(dot: number, ids: string[]): Promise<Array<Record<string, unknown>> | null> {
+  const clean = [...new Set(ids.map(String).filter(id => /^\d{1,12}$/.test(id)))].sort()
+  if (!clean.length || clean.length > 200) return null
+  const context = await selectedServer()
+  if (!context) return null
+  const key = `${context.selected.generation}|${context.selected.manifestSha256}|${dot}|${clean.join(',')}`
+  let task = citationCache.get(key)
+  if (!task) {
+    task = verifiedRequest(`&inspection_ids=${encodeURIComponent(clean.join(','))}`, dot, (body): body is Record<string, unknown> & { violations: Array<Record<string, unknown>> } => {
+      return Array.isArray(body.violations) && body.violations.every(row => isPrimitiveRow(row)
+        && row.inspection_id != null && clean.includes(String(row.inspection_id))
+        && typeof row.viol_code === 'string' && (row.oos == null || typeof row.oos === 'boolean'))
+    }).then(body => body?.violations ?? null)
+    citationCache.set(key, task)
+    if (citationCache.size > MAX_CACHE_ENTRIES) citationCache.delete(citationCache.keys().next().value!)
+  }
+  return task
+}
+
+/** Equipment is only fetched after the visitor opens Equipment; never with the initial card. */
+export async function readCarrierEquipment(dot: number): Promise<CarrierEquipment | null> {
+  const context = await selectedServer()
+  if (!context) return null
+  const key = `${context.selected.generation}|${context.selected.manifestSha256}|${dot}`
+  let task = equipmentCache.get(key)
+  if (!task) {
+    task = verifiedRequest('&equipment=1', dot, (body): body is Record<string, unknown> & CarrierEquipment => {
+      if (!Number.isSafeInteger(body.cutoff) || !Array.isArray(body.columns)
+        || !body.columns.every(column => typeof column === 'string') || !Array.isArray(body.rows)
+        || !Array.isArray(body.decoded) || !body.decoded.every(isPrimitiveRow)) return false
+      const columns = body.columns as string[]
+      return columns.includes('vin') && columns.includes('vin2') && columns.includes('dot')
+        && (body.rows as unknown[]).every(row => Array.isArray(row) && row.length === columns.length)
+    }).then(body => body as CarrierEquipment | null)
+    equipmentCache.set(key, task)
+    if (equipmentCache.size > MAX_CACHE_ENTRIES) equipmentCache.delete(equipmentCache.keys().next().value!)
+  }
+  return task
+}
+
+async function requestDetail(base: string, dot: number, selected: PublicationIdentity): Promise<CarrierDetail | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
+  try {
+    const res = await fetch(`${base}/api/carrier-detail?dot=${dot}`, { cache: 'no-store', signal: controller.signal })
+    if (!res.ok) return null
+    const body: unknown = await res.json()
+    return validDetail(body, dot, selected) ? body : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface PulseDay { date: number; inspections: number; oosEvents: number }
+
+const pulseBatchCache = new Map<string, Promise<Map<number, PulseDay[]> | null>>()
+
+/**
+ * Daily pulse for several USDOTs in one server request. Callers that ask in the same tick share it,
+ * so a list of rows costs one request instead of one per row. Null means use the local path.
+ */
+export async function readCarrierPulseBatch(dots: number[]): Promise<Map<number, PulseDay[]> | null> {
+  const clean = [...new Set(dots.filter(dot => Number.isSafeInteger(dot) && dot > 0 && dot <= 0xffffffff))].sort((a, b) => a - b)
+  if (!clean.length) return null
+  const context = await selectedServer()
+  if (!context) return null
+  const out = new Map<number, PulseDay[]>()
+  // The server takes at most 50 DOTs per read and holds two concurrent slots per address,
+  // so chunks go one after another rather than in parallel.
+  for (let start = 0; start < clean.length; start += 50) {
+    const chunk = clean.slice(start, start + 50)
+    const key = `${context.selected.generation}|${context.selected.manifestSha256}|${chunk.join(',')}`
+    let task = pulseBatchCache.get(key)
+    if (!task) {
+      task = verifiedBatch(chunk, context).then(body => {
+        if (!body) return null
+        const found = new Map<number, PulseDay[]>()
+        for (const dot of chunk) {
+          const rows = body.get(String(dot))
+          if (!Array.isArray(rows)) return null
+          found.set(dot, rows.map(row => ({ date: Number(row.date), inspections: Number(row.inspections), oosEvents: Number(row.oosEvents) })))
+        }
+        return found
+      })
+      pulseBatchCache.set(key, task)
+      if (pulseBatchCache.size > MAX_CACHE_ENTRIES) pulseBatchCache.delete(pulseBatchCache.keys().next().value!)
+    }
+    const found = await task
+    if (!found) {
+      if (pulseBatchCache.get(key) === task) pulseBatchCache.delete(key)
+      return null
+    }
+    for (const [dot, days] of found) out.set(dot, days)
+  }
+  return out
+}
+
+async function verifiedBatch(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Array<Record<string, unknown>>> | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${context.base}/api/pulse?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response.ok) return null
+    const body: unknown = await response.json()
+    if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
+    if (!isRecord(body.pulse)) return null
+    const byDot = body.pulse
+    for (const dot of dots) {
+      const rows = byDot[String(dot)]
+      if (!Array.isArray(rows) || !rows.every(row => isPrimitiveRow(row) && Number.isSafeInteger(row.date)
+        && Number.isSafeInteger(row.inspections) && Number.isSafeInteger(row.oosEvents))) return null
+    }
+    const latest = await currentPublication(controller.signal)
+    if (!latest || !samePublication(latest, context.selected) || !context.current()) return null
+    return new Map(dots.map(dot => [String(dot), byDot[String(dot)] as Array<Record<string, unknown>>]))
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Verified detail for one USDOT on the selected publication, or null when the server is not configured
+ * or any check fails. Concurrent calls share one request. The cache key carries the generation and
+ * receipt hash, so a publication change cannot reuse an earlier answer.
+ */
+export async function readCarrierDetail(dotNumber: number): Promise<CarrierDetail | null> {
+  if (import.meta.server) return null
+  const base = String((useRuntimeConfig().public as Record<string, unknown>).serverSearchUrl || '').trim().replace(/\/+$/, '')
+  const dot = dotNumber
+  if (!base || !Number.isSafeInteger(dot) || dot <= 0 || dot > 0xffffffff) return null
+
+  const pageBase = siteUrl('data/')
+  const version = getPublishedArtifactGeneration()
+  const current = () => siteUrl('data/') === pageBase && getPublishedArtifactGeneration() === version
+  const identityTimer = new AbortController()
+  const timeout = setTimeout(() => identityTimer.abort(), IDENTITY_TIMEOUT_MS)
+  let selected: PublicationIdentity | null
+  try {
+    selected = await currentPublication(identityTimer.signal)
+  } catch {
+    selected = null
+  } finally {
+    clearTimeout(timeout)
+  }
+  if (!selected || !current()) return null
+
+  const key = `${base}|${selected.dataBaseUrl}|${selected.generation}|${selected.manifestSha256}|${dot}`
+  let task = detailCache.get(key)
+  if (!task) {
+    task = requestDetail(base, dot, selected).then(async detail => {
+      if (!detail) return null
+      const verifyController = new AbortController()
+      const verifyTimer = setTimeout(() => verifyController.abort(), IDENTITY_TIMEOUT_MS)
+      try {
+        const latest = await currentPublication(verifyController.signal)
+        return latest && samePublication(latest, selected!) ? detail : null
+      } catch {
+        return null
+      } finally {
+        clearTimeout(verifyTimer)
+      }
+    })
+    detailCache.set(key, task)
+    if (detailCache.size > MAX_CACHE_ENTRIES) detailCache.delete(detailCache.keys().next().value!)
+  }
+  const detail = await task
+  if (!detail && detailCache.get(key) === task) detailCache.delete(key)
+  return current() ? detail : null
+}

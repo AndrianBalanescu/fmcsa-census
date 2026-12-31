@@ -1,6 +1,7 @@
 import { getDuckDB } from './useDuckDB'
 import { pulseSource } from './duckdb/inspectionHistory'
 import { withDatasetCacheFallback } from './useDatasetCache'
+import { readCarrierPulseBatch } from './useCarrierDetail'
 
 export interface InspectionPulseDay {
   date: number
@@ -54,13 +55,20 @@ async function readPulses(dots: number[]): Promise<Map<number, InspectionPulseDa
   })
 }
 
+function withoutOosDays(rows: Array<{ date: number; inspections: number; oosEvents: number }>): InspectionPulseDay[] {
+  return rows.map(row => ({ ...row, withoutOos: row.inspections - row.oosEvents }))
+}
+
 async function flushPulses() {
   const waiters = new Map(pulseWaiters)
   pulseWaiters.clear()
   const dots = [...waiters.keys()]
   if (!dots.length) return
   try {
-    const found = await readPulses(dots)
+    // One server request covers every row that asked in this tick. Null (no server,
+    // mismatch, timeout) keeps the national pulse Parquet as the local path.
+    const served = await readCarrierPulseBatch(dots)
+    const found = served ? new Map(dots.map(dot => [dot, withoutOosDays(served.get(dot) ?? [])] as const)) : await readPulses(dots)
     for (const dot of dots) {
       const days = found.get(dot) || []
       pulseCache.set(dot, days)
