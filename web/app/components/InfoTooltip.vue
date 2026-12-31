@@ -109,7 +109,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #5b7685;
+  color: #526777;
   background: #edf4f7;
   border: 1px solid #d3e2e8;
   border-radius: 999px;

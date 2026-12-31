@@ -196,7 +196,7 @@ onUnmounted(() => { dialog.value?.close() })
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 750;
-  color: #8aa0ad;
+  color: #526777;
 }
 .stats-board-modal-body :deep(ol a) { min-width: 0; color: inherit; text-decoration: none; }
 .stats-board-modal-body :deep(ol a strong) {

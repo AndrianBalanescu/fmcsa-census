@@ -637,9 +637,9 @@ const censusUrl = computed(() =>
   font-variant-numeric: tabular-nums;
   line-height: 1;
   cursor: pointer;
-  height: 16px;
-  min-width: 0;
-  padding: 0 4px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
   border-radius: 999px;
   white-space: nowrap;
   flex: none;

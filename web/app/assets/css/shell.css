@@ -426,7 +426,7 @@ html, body {
 
 .tdot-nav-sublink {
   display: block;
-  padding: 0.28rem 0.5rem;
+  padding: 0.35rem 0.5rem;
   border-radius: 0.4rem;
   border-left: 2px solid var(--tdot-sidebar-border);
   color: var(--tdot-sidebar-muted, var(--tdot-sidebar-text));

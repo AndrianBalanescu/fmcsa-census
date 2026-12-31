@@ -183,7 +183,7 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
   white-space: nowrap;
   color: #183d44;
 }
-.insights-step .was { color: #8aa0ad; font-weight: 500; text-decoration: line-through; }
+.insights-step .was { color: #526777; font-weight: 500; text-decoration: line-through; }
 .insights-step .arrow { color: var(--omc-slate-400); font-weight: 500; }
 .insights-step .now { font-weight: 750; }
 .insights-step b { color: #065f46; font-weight: 750; }
@@ -191,7 +191,7 @@ function emptyText(kind: 'trucks' | 'cdl'): string {
 .insights-empty { padding: 12px 8px; color: var(--omc-muted); font-size: 12px; margin: 0; }
 .insights-empty.is-error { color: #9a3412; }
 .step { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
-.was { color: var(--omc-slate-500); text-decoration: line-through; }
+.was { color: #526777; text-decoration: line-through; }
 .arrow { color: var(--omc-slate-400); }
 .now { font-weight: 750; color: var(--omc-ink); }
 </style>

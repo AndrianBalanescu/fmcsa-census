@@ -299,7 +299,7 @@ onUnmounted(() => {
   font-size: 11px;
   font-weight: 750;
   letter-spacing: .01em;
-  color: #6a828c;
+  color: #5a717b;
 }
 .desk-select.dense .desk-select-label { font-size: 10px; }
 .desk-select-btn {

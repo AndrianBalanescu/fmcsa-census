@@ -233,6 +233,17 @@ function writeList(list: CarrierPredicate[]) {
   emit('update:predicates', list)
 }
 
+/** Chip removal bypasses the editors, so the watch that rebuilds drafts is
+ *  skipped on purpose (ownKey). Clear this item's draft here, or its select
+ *  keeps showing the value the chip just dropped. */
+function removePredicate(id: string) {
+  const list = props.predicates.filter(item => item.id !== id)
+  if (predicateCacheKey(list) === predicateCacheKey(props.predicates)) return
+  const item = FILTER_CATALOG.find(entry => entry.id === id)
+  if (item) drafts[item.id] = emptyDraft()
+  writeList(list)
+}
+
 function commitItem(item: CatalogItem) {
   const draft = drafts[item.id]
   if (!draft) return
@@ -524,7 +535,7 @@ function onMoreClick(event: MouseEvent) {
       </span>
       <span v-for="predicate in predicates" :key="predicate.id" class="filter-chip">
         <button type="button" class="filter-chip-label" @click="focusPredicate(predicate)">{{ predicateLabel(predicate) }}</button>
-        <button type="button" class="filter-chip-x" :aria-label="`Remove ${predicateLabel(predicate)}`" @click="writeList(predicates.filter(item => item.id !== predicate.id))"><X class="w-3 h-3" /></button>
+        <button type="button" class="filter-chip-x" :aria-label="`Remove ${predicateLabel(predicate)}`" @click="removePredicate(predicate.id)"><X class="w-3 h-3" /></button>
       </span>
       <DeskSelect
         v-if="!menuOpen"
