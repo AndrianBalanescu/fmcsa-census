@@ -195,7 +195,9 @@ function minutes(n: number): string {
 .level-facts div { min-width: 0; }
 .level-facts dt { font-size: 10.5px; color: #6a8290; font-weight: 650; }
 .level-facts dd { margin: 0; font-size: 13px; font-weight: 750; color: #173040; font-variant-numeric: tabular-nums; }
-.level-src { align-self: flex-end; font-size: 10px; color: var(--omc-faint); text-decoration: none; font-variant-numeric: tabular-nums; }
+/* Right-aligned under the cards, so keep the flex alignment and give the
+ * 10px text a 24px box; inline-flex centres it instead of stretching. */
+.level-src { align-self: flex-end; display: inline-flex; align-items: center; min-height: 24px; font-size: 10px; color: var(--omc-faint); text-decoration: none; font-variant-numeric: tabular-nums; }
 .level-src:hover { color: #087365; }
 @media (max-width: 720px) {
   .level-grid { grid-template-columns: 1fr; }
