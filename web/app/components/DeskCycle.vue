@@ -269,7 +269,7 @@ function swatch(make: string) {
 .desk-legend i { width: 8px; height: 8px; border-radius: 2px; }
 .desk-legend b { font-variant-numeric: tabular-nums; font-weight: 720; }
 .desk-note { margin: 0; font-size: 11px; line-height: 1.4; color: #58707e; }
-.desk-src { align-self: flex-end; text-decoration: none; }
+.desk-src { align-self: flex-end; display: inline-flex; align-items: center; min-height: 24px; text-decoration: none; }
 .desk-src:hover { color: #087365; }
 .desk-next { margin-top: 8px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid #d6e2e6; background: var(--omc-surface); color: #244653; font-size: 12px; font-weight: 650; cursor: pointer; }
 @media (max-width: 720px) {
