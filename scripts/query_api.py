@@ -694,7 +694,8 @@ def carrier_detail(directory: Path, dot: int) -> dict:
 
         lookup = "SELECT * FROM read_parquet(?) WHERE dot = ? LIMIT 1"
         fleet = section("carrier_fleet_summary.parquet", lookup)
-        signal = section("carrier_signals.parquet", "SELECT dot, current_clean_streak FROM read_parquet(?) WHERE dot = ? LIMIT 1")
+        # The whole signal row: the browser reads history mix, OOS-rate place and top shipper from it.
+        signal = section("carrier_signals.parquet", "SELECT * FROM read_parquet(?) WHERE dot = ? LIMIT 1")
         states = section("inspections_history.parquet", """
             SELECT DISTINCT upper(trim(st)) AS state FROM read_parquet(?)
             WHERE dot = ? AND length(trim(st)) = 2 ORDER BY 1

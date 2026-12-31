@@ -2586,6 +2586,14 @@ export interface OosRatePlace {
 export async function getOosRatePlaces(dotNumber: number, signal?: AbortSignal): Promise<{ vehicle: OosRatePlace | null; driver: OosRatePlace | null } | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
+  const detail = await readCarrierDetail(dot)
+  const served = detail?.signal
+  if (served && ('vehicle_place' in served || 'driver_place' in served)) {
+    return {
+      vehicle: served.vehicle_place == null ? null : { place: Number(served.vehicle_place), carriers: Number(served.vehicle_of || 0) },
+      driver: served.driver_place == null ? null : { place: Number(served.driver_place), carriers: Number(served.driver_of || 0) },
+    }
+  }
   const { db, conn } = await getDuckDB()
   const signals = await signalsSource()
   if (signals) {
@@ -2645,6 +2653,16 @@ export interface HistoryMix {
 export async function getHistoryMix(dotNumber: number, signal?: AbortSignal): Promise<HistoryMix | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
+  const detail = await readCarrierDetail(dot)
+  const served = detail?.signal
+  if (served && 'history_total' in served) {
+    return {
+      rows: Number(served.history_total || 0),
+      states: Number(served.history_states || 0),
+      scaleRows: Number(served.history_scale_rows || 0),
+      roadRows: Number(served.history_road_rows || 0),
+    }
+  }
   const { db, conn } = await getDuckDB()
   const signals = await signalsSource()
   if (signals) {
@@ -2689,6 +2707,13 @@ export interface ShipperShare {
 export async function getTopShipperShare(dotNumber: number, signal?: AbortSignal): Promise<ShipperShare | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
+  const detail = await readCarrierDetail(dot)
+  const served = detail?.signal
+  if (served && 'shipper_named_loads' in served) {
+    const top = String(served.shipper_top || '').trim()
+    const loads = Number(served.shipper_top_loads || 0)
+    return top && loads > 0 ? { shipper: top, loads, namedLoads: Number(served.shipper_named_loads || loads) } : null
+  }
   const { db, conn } = await getDuckDB()
   const signals = await signalsSource()
   if (signals) {
