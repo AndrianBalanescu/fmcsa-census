@@ -113,7 +113,8 @@ onBeforeUnmount(() => {
   background: #edf4f7;
   border: 1px solid #d3e2e8;
   border-radius: 999px;
-  padding: 1px 5px;
+  padding: 5px 6px;
+  min-height: 24px;
   font-size: 10.5px;
   font-weight: 650;
   line-height: 1.2;

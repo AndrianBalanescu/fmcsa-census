@@ -201,9 +201,10 @@ watch([packedGroups, colCount, () => props.rows], () => {
 .pulse-kpi {
   position: relative;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+  min-height: 24px;
   padding: 2px 16px 2px 6px;
   border: 1px solid #e4eef1;
   border-radius: 6px;

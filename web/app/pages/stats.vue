@@ -2070,7 +2070,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .kpi-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kpi-card-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #526b7a; white-space: nowrap; }
 .kpi-card-val { display: block; font: 800 22px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; color: #122a36; margin: 3px 0 1px; letter-spacing: -0.5px; }
-.kpi-card-foot { display: block; font-size: 11px; color: #627b8a; line-height: 1.35; }
+.kpi-card-foot { display: block; font-size: 11px; color: #526777; line-height: 1.35; }
 
 /* Volume + duration stay numeric. The next four are charts. */
 .obs-quad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 0 8px; }
@@ -2086,15 +2086,15 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-slice-legend li { display: flex; align-items: baseline; gap: 5px; margin: 2px 0; white-space: nowrap; }
 .obs-slice-legend i { width: 8px; height: 8px; border-radius: 2px; flex: none; align-self: center; }
 .obs-slice-legend b { font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.obs-slice-legend small { color: #627b8a; font-size: 10.5px; }
-.obs-slice-note { color: #627b8a !important; font-size: 10.5px !important; white-space: normal !important; display: block !important; margin-top: 4px !important; }
+.obs-slice-legend small { color: #526777; font-size: 10.5px; }
+.obs-slice-note { color: #526777 !important; font-size: 10.5px !important; white-space: normal !important; display: block !important; margin-top: 4px !important; }
 .obs-trigger-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .obs-trigger-list li { display: grid; grid-template-columns: 86px 1fr auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; font-size: 11.5px; }
 .obs-trigger-list span { grid-row: 1 / span 2; color: #24434d; }
 .obs-trigger-list div { height: 8px; background: #e6eef2; border-radius: 99px; overflow: hidden; }
 .obs-trigger-list i { display: block; height: 100%; border-radius: inherit; }
 .obs-trigger-list strong { font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: #122936; }
-.obs-trigger-list small { grid-column: 2 / span 2; color: #627b8a; font-size: 10.5px; }
+.obs-trigger-list small { grid-column: 2 / span 2; color: #526777; font-size: 10.5px; }
 .obs-mini-stats { list-style: none; margin: 6px 0 0; padding: 0; }
 .obs-mini-stats li { display: flex; align-items: baseline; gap: 6px; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #e7eef2; font-size: 11.5px; color: #3d5562; }
 .obs-mini-stats li:last-child { border-bottom: 0; }
@@ -2129,8 +2129,8 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-table th.col-carrier { min-width: 270px; }
 
 .obs-loc-cell { display: flex; flex-direction: column; gap: 1px; }
-.obs-code-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: #5b7482; font-weight: 600; }
-.obs-inline-muted { font-size: 11px; color: #627b8a; }
+.obs-code-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: #526777; font-weight: 600; }
+.obs-inline-muted { font-size: 11px; color: #526777; }
 .obs-mono-muted { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #536c7a; }
 
 /* Carrier Cell in Weigh Station Table: Structured 2-Line Row */
@@ -2140,7 +2140,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-carrier-cnt { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; font-weight: 700; color: #0a6b5f; background: #eef6f5; padding: 1px 5px; border-radius: 4px; border: 1px solid #c9e4de; white-space: nowrap; flex-shrink: 0; }
 
 .insights-entity-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; max-width: 100%; }
-.insights-subtext-line { display: block; font-size: 10.5px; color: #627b8a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.insights-subtext-line { display: block; font-size: 10.5px; color: #526777; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 .insights-modal-entity { display: flex; flex-direction: column; gap: 4px; }
 .insights-chip-pair { display: inline-flex; align-items: center; gap: 4px; }
 
@@ -2233,7 +2233,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-state-pill { border: 1px solid #c6dce0; background: #eef7f6; color: #0b645b; font-weight: 700; font-size: 11.5px; padding: 3px 8px; border-radius: 6px; }
 .obs-state-pill:hover { background: #0b645b; color: var(--omc-surface); }
 .obs-loc-name { font-weight: 700; color: #142a38; }
-.obs-loc-sub, .obs-cell-sub { display: block; font-size: 11px; color: #647d8c; }
+.obs-loc-sub, .obs-cell-sub { display: block; font-size: 11px; color: #526777; }
 .obs-facility-badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .obs-facility-badge.fixed { background: #e6f4f1; color: #096358; border: 1px solid #bce3db; }
 .obs-facility-badge.roadside { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
@@ -2243,7 +2243,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-rate-val { display: inline-flex; align-items: center; gap: 6px; }
 .obs-rate-val strong { font-size: 12.5px; font-weight: 800; color: #1e3a47; }
 .obs-rate-val strong.high-oos { color: #b45309; }
-.obs-sub-stats { font-size: 10.5px; color: #607987; display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.obs-sub-stats { font-size: 10.5px; color: #526777; display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .obs-dot-sep { opacity: 0.6; }
 .obs-rate-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 68px; }
 .obs-mini-bar { width: 52px; height: 5px; background: #e8eff3; border-radius: 999px; overflow: hidden; }
@@ -2255,7 +2255,7 @@ useHead({ title: 'Analytics & Stats — OhMyCarrier', meta: [{ name: 'descriptio
 .obs-hour-row { grid-template-columns: 52px 1fr 78px !important; }
 .obs-dow-row { grid-template-columns: 48px 1fr 84px !important; }
 .obs-weight-row { grid-template-columns: 220px 1fr 145px !important; }
-.obs-weight-row strong small { font-weight: 500; color: #607887; font-size: 11px; }
+.obs-weight-row strong small { font-weight: 500; color: #526777; font-size: 11px; }
 .insights-bar-row i.oos-bar { background: linear-gradient(90deg, #d97706, #b45309) !important; }
 .insights-bar-row i.dur-bar { background: linear-gradient(90deg, #2563eb, #1d4ed8) !important; }
 .obs-clock-highlights { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

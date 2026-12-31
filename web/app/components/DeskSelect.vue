@@ -319,7 +319,7 @@ onUnmounted(() => {
   box-shadow: none;
 }
 .desk-select.dense .desk-select-btn { height: 26px; font-size: 12px; min-width: 48px; }
-.desk-select:not(.on) .desk-select-btn em { color: #6a828c; }
+.desk-select:not(.on) .desk-select-btn em { color: #5a717b; }
 .desk-select-btn em {
   font-style: normal;
   max-width: 148px;
@@ -398,5 +398,5 @@ onUnmounted(() => {
 }
 .desk-select-check { width: 14px; height: 14px; flex: none; }
 .desk-select-check.hide { opacity: 0; }
-.desk-select-empty { margin: 0; padding: 8px; font-size: 12px; color: #6a828c; grid-column: 1 / -1; }
+.desk-select-empty { margin: 0; padding: 8px; font-size: 12px; color: #5a717b; grid-column: 1 / -1; }
 </style>
