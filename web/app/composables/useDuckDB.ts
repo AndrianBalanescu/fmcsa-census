@@ -2,7 +2,7 @@ import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { getDuckDB, queryDuckDB } from './duckdb/connection'
 import { availableColumns, colExpr } from './duckdb/datasetSchema'
 import { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere, pulseSource, runOrder, runOrderNewestFirst, type InspectionRecord } from './duckdb/inspectionHistory'
-import { readCarrierDetail } from './useCarrierDetail'
+import { readCarrierDetail, readCarrierRunLengthsBatch } from './useCarrierDetail'
 export { availableColumns } from './duckdb/datasetSchema'
 export { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere } from './duckdb/inspectionHistory'
 export type { InspectionRecord } from './duckdb/inspectionHistory'
@@ -1175,6 +1175,16 @@ async function readHistoryRunLengths(dots: number[]): Promise<Map<number, Histor
   const out = new Map<number, HistoryRunLengths>()
   for (const dot of dots) out.set(dot, emptyHistoryRunLengths())
   if (!dots.length) return out
+  // The shared server answers every visible DOT in one request; null (no server,
+  // mismatch, timeout) keeps the national pulse read below.
+  const served = await readCarrierRunLengthsBatch(dots)
+  if (served) {
+    for (const dot of dots) {
+      const row = served.get(dot)
+      out.set(dot, mapHistoryRunLengths(row, row as { vclear_now?: number; dclear_now?: number } | undefined))
+    }
+    return out
+  }
   const { db, conn } = await getDuckDB()
   const { url: historyUrl, order, newest: orderNewest } = await pulseSource(db, conn)
   const historySource = `'${sqlLiteral(historyUrl)}'`
@@ -4018,9 +4028,9 @@ async function searchCarriersInner(
       if (digits) {
         const parsedNum = parseInt(digits, 10)
         if (Number.isSafeInteger(parsedNum) && parsedNum > 0 && parsedNum <= 4294967295) {
-          conditions.push(`(c.mc = ${parsedNum} OR CAST(coalesce(c.mc, 0) AS VARCHAR) LIKE '${digits}%')`)
+          conditions.push(`(c.mc = ${parsedNum} OR CAST(c.mc AS VARCHAR) LIKE '${digits}%')`)
         } else {
-          conditions.push(`CAST(coalesce(c.mc, 0) AS VARCHAR) LIKE '${digits}%'`)
+          conditions.push(`CAST(c.mc AS VARCHAR) LIKE '${digits}%'`)
         }
       }
     } else {
@@ -4059,7 +4069,7 @@ async function searchCarriersInner(
           }
           if (digits.length >= 3) {
             orClauses.push(`CAST(c.dot AS VARCHAR) LIKE '${digits}%'`)
-            orClauses.push(`CAST(coalesce(c.mc, 0) AS VARCHAR) LIKE '${digits}%'`)
+            orClauses.push(`CAST(c.mc AS VARCHAR) LIKE '${digits}%'`)
           }
           if (digits.length >= 7) {
             orClauses.push(`c.phone LIKE '%${digits}%'`)
@@ -4123,9 +4133,9 @@ async function searchCarriersInner(
     const words = q.toUpperCase().split(/\s+/).filter(Boolean).map(w => sqlLiteral(w))
     const numCheck = digits ? `
       WHEN CAST(c.dot AS VARCHAR) = '${digits}' THEN 100
-      WHEN CAST(coalesce(c.mc, 0) AS VARCHAR) = '${digits}' THEN 98
+      WHEN CAST(c.mc AS VARCHAR) = '${digits}' THEN 98
       WHEN CAST(c.dot AS VARCHAR) LIKE '${digits}%' THEN 92
-      WHEN CAST(coalesce(c.mc, 0) AS VARCHAR) LIKE '${digits}%' THEN 90
+      WHEN CAST(c.mc AS VARCHAR) LIKE '${digits}%' THEN 90
     ` : ''
 
     const multiOfficerCheck = words.length > 1

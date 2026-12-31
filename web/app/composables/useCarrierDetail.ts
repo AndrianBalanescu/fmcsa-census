@@ -335,6 +335,85 @@ async function verifiedBatch(dots: number[], context: { base: string; selected: 
   }
 }
 
+const runLengthCache = new Map<string, Promise<Map<number, Record<string, unknown>> | null>>()
+
+const RUN_LENGTH_INT_FIELDS = [
+  'clean', 'clean_start', 'clean_end', 'violations', 'viol_start', 'viol_end',
+  'vclear', 'vclear_start', 'vclear_end', 'voos', 'voos_start', 'voos_end',
+  'dclear', 'dclear_start', 'dclear_end', 'doos', 'doos_start', 'doos_end',
+  'vclear_now', 'dclear_now',
+] as const
+
+function isRunLengthRow(value: unknown): value is Record<string, unknown> {
+  if (!isPrimitiveRow(value)) return false
+  return RUN_LENGTH_INT_FIELDS.every(field => {
+    const entry = value[field]
+    return entry == null || Number.isSafeInteger(entry)
+  })
+}
+
+/**
+ * Longest inspection runs for several USDOTs in one server request, so a list of rows no longer reads
+ * the national pulse Parquet. Same SQL as the local reader. Null keeps the local read path.
+ */
+export async function readCarrierRunLengthsBatch(dots: number[]): Promise<Map<number, Record<string, unknown>> | null> {
+  const clean = [...new Set(dots.filter(dot => Number.isSafeInteger(dot) && dot > 0 && dot <= 0xffffffff))].sort((a, b) => a - b)
+  if (!clean.length) return null
+  const context = await selectedServer()
+  if (!context) return null
+  const out = new Map<number, Record<string, unknown>>()
+  for (let start = 0; start < clean.length; start += 50) {
+    const chunk = clean.slice(start, start + 50)
+    const key = `${context.selected.generation}|${context.selected.manifestSha256}|${chunk.join(',')}`
+    let task = runLengthCache.get(key)
+    if (!task) {
+      task = verifiedRunLengths(chunk, context).then(body => {
+        if (!body) return null
+        const found = new Map<number, Record<string, unknown>>()
+        for (const dot of chunk) {
+          const row = body.get(String(dot))
+          if (!isRunLengthRow(row)) return null
+          found.set(dot, row)
+        }
+        return found
+      })
+      runLengthCache.set(key, task)
+      if (runLengthCache.size > MAX_CACHE_ENTRIES) runLengthCache.delete(runLengthCache.keys().next().value!)
+    }
+    const found = await task
+    if (!found) {
+      if (runLengthCache.get(key) === task) runLengthCache.delete(key)
+      return null
+    }
+    for (const [dot, row] of found) out.set(dot, row)
+  }
+  return out
+}
+
+async function verifiedRunLengths(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Record<string, unknown>> | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${context.base}/api/run-lengths?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response.ok) return null
+    const body: unknown = await response.json()
+    if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
+    if (!isRecord(body.runLengths)) return null
+    const rows = body.runLengths
+    for (const dot of dots) {
+      const row = rows[String(dot)]
+      if (!isRecord(row) || !isRunLengthRow(row)) return null
+    }
+    const latest = await currentPublication(controller.signal)
+    if (!latest || !samePublication(latest, context.selected) || !context.current()) return null
+    return new Map(dots.map(dot => [String(dot), rows[String(dot)] as Record<string, unknown>]))
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Verified detail for one USDOT on the selected publication, or null when the server is not configured
  * or any check fails. Concurrent calls share one request. The cache key carries the generation and

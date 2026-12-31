@@ -741,6 +741,109 @@ def carrier_pulse(directory: Path, dots: list[int]) -> dict:
         by_dot[str(row.pop("dot"))].append(row)
     return {"pulse": by_dot}
 
+
+RUN_LENGTH_BEST_SQL = """
+WITH ordered AS (
+  SELECT dot::INTEGER AS dot, date::INTEGER AS date,
+    row_number() OVER (PARTITION BY dot ORDER BY ord) AS n,
+    (viol IS NOT NULL AND oos IS NOT NULL AND d_oos IS NOT NULL AND v_oos IS NOT NULL
+      AND viol = 0 AND oos = 0 AND d_oos = 0 AND v_oos = 0) AS clean,
+    (viol IS NOT NULL AND viol > 0) AS marked,
+    (coalesce(v_oos, 0) > 0) AS vehicle_oos,
+    (coalesce(d_oos, 0) > 0) AS driver_oos
+  FROM read_parquet(?) WHERE dot IN (SELECT unnest(?))
+),
+tagged AS (
+  SELECT dot, date, n, 'clean' AS kind FROM ordered WHERE clean
+  UNION ALL SELECT dot, date, n, 'viol' FROM ordered WHERE marked
+  UNION ALL SELECT dot, date, n, 'vclear' FROM ordered WHERE NOT vehicle_oos
+  UNION ALL SELECT dot, date, n, 'voos' FROM ordered WHERE vehicle_oos
+  UNION ALL SELECT dot, date, n, 'dclear' FROM ordered WHERE NOT driver_oos
+  UNION ALL SELECT dot, date, n, 'doos' FROM ordered WHERE driver_oos
+),
+best AS (
+  SELECT dot, kind, cnt, start_date, end_date FROM (
+    SELECT dot, kind, cnt, start_date, end_date,
+      row_number() OVER (PARTITION BY dot, kind ORDER BY cnt DESC, end_date DESC, start_date DESC) AS rk
+    FROM (
+      SELECT dot, kind, count(*)::INTEGER AS cnt,
+        min(date)::INTEGER AS start_date, max(date)::INTEGER AS end_date
+      FROM (
+        SELECT dot, date, kind, n - row_number() OVER (PARTITION BY dot, kind ORDER BY n) AS grp
+        FROM tagged
+      )
+      GROUP BY dot, kind, grp
+    )
+  )
+  WHERE rk = 1
+)
+SELECT dot,
+  coalesce(max(CASE WHEN kind = 'clean' THEN cnt END), 0)::INTEGER AS clean,
+  max(CASE WHEN kind = 'clean' THEN start_date END) AS clean_start,
+  max(CASE WHEN kind = 'clean' THEN end_date END) AS clean_end,
+  coalesce(max(CASE WHEN kind = 'viol' THEN cnt END), 0)::INTEGER AS violations,
+  max(CASE WHEN kind = 'viol' THEN start_date END) AS viol_start,
+  max(CASE WHEN kind = 'viol' THEN end_date END) AS viol_end,
+  coalesce(max(CASE WHEN kind = 'vclear' THEN cnt END), 0)::INTEGER AS vclear,
+  max(CASE WHEN kind = 'vclear' THEN start_date END) AS vclear_start,
+  max(CASE WHEN kind = 'vclear' THEN end_date END) AS vclear_end,
+  coalesce(max(CASE WHEN kind = 'voos' THEN cnt END), 0)::INTEGER AS voos,
+  max(CASE WHEN kind = 'voos' THEN start_date END) AS voos_start,
+  max(CASE WHEN kind = 'voos' THEN end_date END) AS voos_end,
+  coalesce(max(CASE WHEN kind = 'dclear' THEN cnt END), 0)::INTEGER AS dclear,
+  max(CASE WHEN kind = 'dclear' THEN start_date END) AS dclear_start,
+  max(CASE WHEN kind = 'dclear' THEN end_date END) AS dclear_end,
+  coalesce(max(CASE WHEN kind = 'doos' THEN cnt END), 0)::INTEGER AS doos,
+  max(CASE WHEN kind = 'doos' THEN start_date END) AS doos_start,
+  max(CASE WHEN kind = 'doos' THEN end_date END) AS doos_end
+FROM best GROUP BY dot
+"""
+
+RUN_LENGTH_NOW_SQL = """
+WITH ordered AS (
+  SELECT dot::INTEGER AS dot,
+    row_number() OVER (PARTITION BY dot ORDER BY newest) AS n,
+    (coalesce(v_oos, 0) > 0) AS vehicle_oos,
+    (coalesce(d_oos, 0) > 0) AS driver_oos
+  FROM read_parquet(?) WHERE dot IN (SELECT unnest(?))
+),
+first_vehicle AS (SELECT dot, min(n) AS first_oos FROM ordered WHERE vehicle_oos GROUP BY dot),
+first_driver AS (SELECT dot, min(n) AS first_oos FROM ordered WHERE driver_oos GROUP BY dot)
+SELECT o.dot,
+  sum(CASE WHEN NOT o.vehicle_oos AND o.n < coalesce(v.first_oos, 2147483647) THEN 1 ELSE 0 END)::INTEGER AS vclear_now,
+  sum(CASE WHEN NOT o.driver_oos AND o.n < coalesce(d.first_oos, 2147483647) THEN 1 ELSE 0 END)::INTEGER AS dclear_now
+FROM ordered o
+LEFT JOIN first_vehicle v ON v.dot = o.dot
+LEFT JOIN first_driver d ON d.dot = o.dot
+GROUP BY o.dot
+"""
+
+
+def carrier_run_lengths(directory: Path, dots: list[int]) -> dict:
+    """Longest inspection runs per USDOT, in one read. Rows are the same SQL the list used locally.
+
+    Only the narrow pulse file is read: ord is the forward run order and newest the reverse one.
+    A generation without the pulse file answers null, so the browser keeps its history-file read.
+    """
+    path = directory / "inspection_pulse.parquet"
+    if not path.is_file():
+        return {"runLengths": None, "sections": {"pulse": False}}
+    with duckdb.connect() as con:
+        best = con.execute(RUN_LENGTH_BEST_SQL, [str(path), dots])
+        best_names = [column[0] for column in best.description]
+        rows = {str(dot): {"dot": dot} for dot in dots}
+        for row in best.fetchall():
+            record = dict(zip(best_names, map(json_ready, row)))
+            rows[str(record.pop("dot"))].update(record)
+        now = con.execute(RUN_LENGTH_NOW_SQL, [str(path), dots])
+        now_names = [column[0] for column in now.description]
+        for row in now.fetchall():
+            record = dict(zip(now_names, map(json_ready, row)))
+            rows[str(record.pop("dot"))].update(record)
+    for record in rows.values():
+        record.setdefault("vclear_now", 0)
+        record.setdefault("dclear_now", 0)
+    return {"runLengths": rows, "sections": {"pulse": True}}
 def carrier_equipment(directory: Path, dot: int) -> dict:
     """Equipment is requested separately; keep the same order and cap as the harvest."""
     cutoff = (date.fromisoformat(snapshot_label(directory)).year - 2) * 10000 + 101
@@ -1020,7 +1123,40 @@ class Handler(BaseHTTPRequestHandler):
                 "load": load_state(),
             })
             return
-        if route == "/api/pulse":
+        if route in ("/api/pulse", "/api/run-lengths"):
+            try:
+                check_rate_limit(self.client_key())
+                values = query.get("dots", [])
+                if len(values) != 1:
+                    raise ValueError("dots must be one comma-separated value")
+                parts = [part.strip() for part in values[0].split(",") if part.strip()]
+                if not parts or len(parts) > 50 or any(not re.fullmatch(r"[0-9]{1,10}", part) for part in parts):
+                    raise ValueError("dots must contain 1 to 50 positive integers")
+                dots = sorted({int(part) for part in parts})
+                if any(not 0 < dot <= 0xFFFFFFFF for dot in dots):
+                    raise ValueError("dot outside unsigned 32-bit carrier range")
+                with slot(self.client_key()):
+                    status = 200
+                    if route == "/api/pulse":
+                        payload = carrier_pulse(data_dir(), dots)
+                    else:
+                        payload = carrier_run_lengths(data_dir(), dots)
+                    payload = {**payload, "publication": pinned_identity()}
+            except RateLimited as exc:
+                self._send(429, {"error": str(exc), "load": load_state()})
+                return
+            except Busy as exc:
+                self._send(503, {"error": str(exc), "load": load_state()})
+                return
+            except ValueError as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            except Exception as exc:
+                self._send(500, {"error": type(exc).__name__})
+                return
+            self._send(status, payload)
+            return
+
             try:
                 check_rate_limit(self.client_key())
                 values = query.get("dots", [])
