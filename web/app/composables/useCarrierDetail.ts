@@ -295,6 +295,7 @@ export async function readCarrierSignalRows(dots: number[]): Promise<CarrierSign
   if (!clean.length) return null
   const context = await selectedServer()
   if (!context) return null
+  if (Date.now() < signalCooldownUntil) return null
   signalContext = context
   const prefix = `${context.selected.generation}|${context.selected.manifestSha256}`
   const uncached = clean.filter(dot => !signalRowCache.has(`${prefix}|${dot}`))
@@ -316,6 +317,9 @@ export async function readCarrierSignalRows(dots: number[]): Promise<CarrierSign
 }
 
 let signalSections: { signals: boolean; trailers: boolean } | null = null
+/** Epoch ms before which a failed server answer is not tried again, so one rejection
+ *  does not turn every later caller into another request. */
+let signalCooldownUntil = 0
 
 function queueSignalDot(dot: number): Promise<void> {
   const known = signalWaiters.get(dot)
@@ -347,19 +351,42 @@ async function flushSignalQueue(): Promise<void> {
 async function fetchSignalRows(dots: number[]): Promise<void> {
   const context = signalContext
   if (!context) return
+  // A rate limit is this client's own burst, so it is worth one short wait; anything
+  // else marks the answer unavailable for a few seconds instead of repeating it.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 800))
+    const outcome = await attemptSignalRows(context, dots)
+    if (outcome === 'ok') {
+      signalCooldownUntil = 0
+      signalServerOk = true
+      return
+    }
+    if (outcome !== 'rate-limited') break
+  }
+  signalServerOk = false
+  signalCooldownUntil = Date.now() + 5000
+}
+
+type SignalFetchOutcome = 'ok' | 'rate-limited' | 'unavailable'
+
+async function attemptSignalRows(
+  context: { base: string; selected: PublicationIdentity; current: () => boolean },
+  dots: number[],
+): Promise<SignalFetchOutcome> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
     const response = await fetch(`${context.base}/api/carrier-signals?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
-    if (!response.ok) { signalServerOk = false; return }
+    if (response.status === 429) return 'rate-limited'
+    if (!response.ok) return 'unavailable'
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)
       || !isRecord(body.sections) || typeof body.sections.signals !== 'boolean'
       || typeof body.sections.trailers !== 'boolean'
       || (body.signals != null && !isRecord(body.signals))
-      || (body.trailers != null && !isRecord(body.trailers))) { signalServerOk = false; return }
+      || (body.trailers != null && !isRecord(body.trailers))) return 'unavailable'
     const latest = await currentPublication(controller.signal)
-    if (!latest || !samePublication(latest, context.selected) || !context.current()) { signalServerOk = false; return }
+    if (!latest || !samePublication(latest, context.selected) || !context.current()) return 'unavailable'
     const prefix = `${context.selected.generation}|${context.selected.manifestSha256}`
     const signals = body.signals as Record<string, unknown> | null
     const trailers = body.trailers as Record<string, unknown> | null
@@ -371,9 +398,9 @@ async function fetchSignalRows(dots: number[]): Promise<void> {
       trailerRowCache.set(key, isRecord(trailer) ? { trailers: Number(trailer.trailers || 0), shared: Number(trailer.shared || 0) } : null)
     }
     signalSections = { signals: body.sections.signals as boolean, trailers: body.sections.trailers as boolean }
-    signalServerOk = true
+    return 'ok'
   } catch {
-    signalServerOk = false
+    return 'unavailable'
   } finally {
     clearTimeout(timer)
   }
