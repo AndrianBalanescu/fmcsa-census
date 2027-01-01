@@ -75,7 +75,7 @@ sync_query_service() {
         fi
         cp "$STATE_DIR/export/$name" "$staging/$name"
     done
-    for name in carrier_signals.parquet roadside_units.parquet carrier_fleet_summary.parquet inspection_violations.parquet inspection_pulse.parquet vin_decode.parquet; do
+    for name in carrier_signals.parquet roadside_units.parquet carrier_fleet_summary.parquet inspection_violations.parquet inspection_pulse.parquet vin_decode.parquet trailer_seen.parquet violations.parquet; do
         if [[ -s "$STATE_DIR/export/$name" ]]; then cp "$STATE_DIR/export/$name" "$staging/$name"; fi
     done
     chmod 755 "$staging"
