@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { ddMonYyToDateSql } from './federalDates'
 import { availableColumns, getDuckDB, getRoadsideWindow, getVinSeenCounts } from './useDuckDB'
+import { readCarrierSignalRows } from './useCarrierDetail'
 import { resolveDataSource } from './useDatasetCache'
 
 /** Distinct 17-character VINs on roadside unit rows, keyed by USDOT.
@@ -102,6 +103,14 @@ async function flush() {
 
 async function attachTrailers(conn: { query: (sql: string) => Promise<{ toArray: () => Array<{ dot?: number; trailers?: number; shared?: number }> }> }, dots: number[]) {
   try {
+    // The query server answers the same columns for these USDOTs, so a list of rows no
+    // longer downloads the whole national trailer file. A generation whose server cannot
+    // answer keeps the local read; a confirmed miss is zero, not "unknown".
+    const served = await readCarrierSignalRows(dots)
+    if (served?.trailersPresent) {
+      for (const dot of dots) trailersByDot[String(dot)] = served.trailers.get(dot) ?? { trailers: 0, shared: 0 }
+      return
+    }
     const { db } = await getDuckDB()
     const url = await resolveDataSource(db, 'trailer_seen.parquet')
     const src = quote(url)

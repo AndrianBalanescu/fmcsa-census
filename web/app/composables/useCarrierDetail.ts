@@ -27,7 +27,9 @@ export interface CarrierDetail {
   violations: Array<Record<string, unknown>> | null
   /** Roadside units attached to the returned first page. Null when the server could not supply them. */
   pageEquipment?: CarrierEquipment | null
-  sections: { fleet: boolean; signal: boolean; violations: boolean }
+  /** Section with the most citation rows on this carrier. Null is a confirmed miss, not a failed read. */
+  citedSection?: { section: string; cites: number } | null
+  sections: { fleet: boolean; signal: boolean; violations: boolean; citedSection?: boolean }
 }
 
 export interface CarrierEquipment {
@@ -148,11 +150,14 @@ function samePublication(left: PublicationIdentity, right: PublicationIdentity):
 /** Accept only the exact shape the server writes. Anything else is treated as unavailable. */
 function validDetail(body: unknown, dot: number, selected: PublicationIdentity): body is CarrierDetail & { publication: unknown } {
   if (!isRecord(body) || body.error || body.dot !== dot || !answersSelectedPublication(body, selected)) return false
-  const { fleet, signal, history, violations, sections } = body
+  const { fleet, signal, history, violations, sections, citedSection } = body
   if (fleet !== null && (!isPrimitiveRow(fleet) || !sameDot(fleet, dot))) return false
   if (signal !== null && (!isPrimitiveRow(signal) || !sameDot(signal, dot))) return false
   if (!isRecord(sections) || typeof sections.fleet !== 'boolean' || typeof sections.signal !== 'boolean'
-    || typeof sections.violations !== 'boolean') return false
+    || typeof sections.violations !== 'boolean'
+    || (sections.citedSection !== undefined && typeof sections.citedSection !== 'boolean')) return false
+  if (citedSection != null && (!isRecord(citedSection) || typeof citedSection.section !== 'string'
+    || !Number.isSafeInteger(citedSection.cites) || (citedSection.cites as number) < 0)) return false
   if ((!sections.fleet && fleet !== null) || (!sections.signal && signal !== null)) return false
   if (!isRecord(history) || !Number.isSafeInteger(history.total) || (history.total as number) < 0) return false
   const total = history.total as number
@@ -255,6 +260,123 @@ export async function readCarrierEquipment(dot: number): Promise<CarrierEquipmen
     if (equipmentCache.size > MAX_CACHE_ENTRIES) equipmentCache.delete(equipmentCache.keys().next().value!)
   }
   return task
+}
+
+export interface CarrierSignalBatch {
+  /** Per-DOT harvest signal row. A missing key is a confirmed miss for that USDOT. */
+  signals: Map<number, Record<string, unknown>>
+  /** Per-DOT trailer counts from trailer_seen.parquet. A missing key is a confirmed miss. */
+  trailers: Map<number, { trailers: number; shared: number }>
+  /** False when that file is absent from the selected publication. */
+  signalsPresent: boolean
+  trailersPresent: boolean
+}
+
+const signalRowCache = new Map<string, Record<string, unknown> | null>()
+const trailerRowCache = new Map<string, { trailers: number; shared: number } | null>()
+const signalWaiters = new Map<number, { promise: Promise<void>; settle: () => void }>()
+let signalQueue: number[] = []
+let signalFlush: Promise<void> | null = null
+let signalContext: { base: string; selected: PublicationIdentity; current: () => boolean } | null = null
+/** False after a request the server did not answer; callers keep their local read. */
+let signalServerOk: boolean | null = null
+
+/**
+ * Per-DOT signal rows and trailer counts for a list of USDOTs in one server request.
+ *
+ * The list rows print gap cells, VIN counts and trailer counts from these harvest columns, so
+ * without this every search pulled the whole national carrier_signals file. USDOTs queued in
+ * the same tick share one request and repeats are answered from the cache. Null means the
+ * server cannot answer: the caller keeps its local read instead of reading a miss as zero.
+ */
+export async function readCarrierSignalRows(dots: number[]): Promise<CarrierSignalBatch | null> {
+  if (import.meta.server) return null
+  const clean = [...new Set(dots.filter(dot => Number.isSafeInteger(dot) && dot > 0 && dot <= 0xffffffff))].sort((a, b) => a - b)
+  if (!clean.length) return null
+  const context = await selectedServer()
+  if (!context) return null
+  signalContext = context
+  const prefix = `${context.selected.generation}|${context.selected.manifestSha256}`
+  const uncached = clean.filter(dot => !signalRowCache.has(`${prefix}|${dot}`))
+  if (uncached.length) await Promise.all(uncached.map(queueSignalDot))
+  if (signalServerOk !== true) return null
+  const signals = new Map<number, Record<string, unknown>>()
+  const trailers = new Map<number, { trailers: number; shared: number }>()
+  for (const dot of clean) {
+    const row = signalRowCache.get(`${prefix}|${dot}`)
+    if (row) signals.set(dot, row)
+    const trailer = trailerRowCache.get(`${prefix}|${dot}`)
+    if (trailer) trailers.set(dot, trailer)
+  }
+  return {
+    signals, trailers,
+    signalsPresent: signalSections?.signals ?? true,
+    trailersPresent: signalSections?.trailers ?? true,
+  }
+}
+
+let signalSections: { signals: boolean; trailers: boolean } | null = null
+
+function queueSignalDot(dot: number): Promise<void> {
+  const known = signalWaiters.get(dot)
+  if (known) return known.promise
+  let settle!: () => void
+  const promise = new Promise<void>((resolve) => { settle = resolve })
+  signalWaiters.set(dot, { promise, settle })
+  signalQueue.push(dot)
+  if (!signalFlush) signalFlush = Promise.resolve().then(flushSignalQueue)
+  return promise
+}
+
+async function flushSignalQueue(): Promise<void> {
+  // The server takes at most 50 USDOTs per read, so a longer list goes in chunks.
+  const dots = signalQueue.splice(0, 50)
+  try {
+    if (dots.length) await fetchSignalRows(dots)
+  } finally {
+    for (const dot of dots) {
+      const waiter = signalWaiters.get(dot)
+      signalWaiters.delete(dot)
+      waiter?.settle()
+    }
+    signalFlush = null
+    if (signalQueue.length) signalFlush = Promise.resolve().then(flushSignalQueue)
+  }
+}
+
+async function fetchSignalRows(dots: number[]): Promise<void> {
+  const context = signalContext
+  if (!context) return
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${context.base}/api/carrier-signals?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response.ok) { signalServerOk = false; return }
+    const body: unknown = await response.json()
+    if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)
+      || !isRecord(body.sections) || typeof body.sections.signals !== 'boolean'
+      || typeof body.sections.trailers !== 'boolean'
+      || (body.signals != null && !isRecord(body.signals))
+      || (body.trailers != null && !isRecord(body.trailers))) { signalServerOk = false; return }
+    const latest = await currentPublication(controller.signal)
+    if (!latest || !samePublication(latest, context.selected) || !context.current()) { signalServerOk = false; return }
+    const prefix = `${context.selected.generation}|${context.selected.manifestSha256}`
+    const signals = body.signals as Record<string, unknown> | null
+    const trailers = body.trailers as Record<string, unknown> | null
+    for (const dot of dots) {
+      const key = `${prefix}|${dot}`
+      const row = signals?.[String(dot)]
+      signalRowCache.set(key, isRecord(row) ? row : null)
+      const trailer = trailers?.[String(dot)]
+      trailerRowCache.set(key, isRecord(trailer) ? { trailers: Number(trailer.trailers || 0), shared: Number(trailer.shared || 0) } : null)
+    }
+    signalSections = { signals: body.sections.signals as boolean, trailers: body.sections.trailers as boolean }
+    signalServerOk = true
+  } catch {
+    signalServerOk = false
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function requestDetail(base: string, dot: number, selected: PublicationIdentity): Promise<CarrierDetail | null> {

@@ -374,10 +374,20 @@ export interface CitedSection {
 }
 
 /** The section text with the most citation rows for this USDOT.
- *  Null means the read failed. An empty section means the file returned no section text. */
+ *  Null means the read failed. An empty section means the file returned no section text.
+ *  The server answers this from the first response, so a card never downloads the whole
+ *  national citation file for one phrase; only a generation whose server predates the
+ *  field keeps the local read. */
 export async function fetchTopCitedSection(dotNumber: number): Promise<CitedSection | null> {
   const dot = Math.floor(Number(dotNumber))
   if (!dot || dot <= 0) return null
+  const detail = await readCarrierDetail(dot)
+  if (detail && typeof detail.sections.citedSection === 'boolean') {
+    if (!detail.sections.citedSection || !detail.citedSection) return null
+    const section = String(detail.citedSection.section || '').trim()
+    const cites = Number(detail.citedSection.cites || 0)
+    return section && cites > 0 ? { section, cites } : null
+  }
   try {
     const located = await violationSource()
     if (!located) return null

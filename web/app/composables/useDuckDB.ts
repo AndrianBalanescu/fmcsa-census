@@ -2,7 +2,7 @@ import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { getDuckDB, queryDuckDB } from './duckdb/connection'
 import { availableColumns, colExpr } from './duckdb/datasetSchema'
 import { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere, pulseSource, runOrder, runOrderNewestFirst, type InspectionRecord } from './duckdb/inspectionHistory'
-import { readCarrierDetail, readCarrierRunLengthsBatch } from './useCarrierDetail'
+import { readCarrierDetail, readCarrierRunLengthsBatch, readCarrierSignalRows } from './useCarrierDetail'
 export { availableColumns } from './duckdb/datasetSchema'
 export { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere } from './duckdb/inspectionHistory'
 export type { InspectionRecord } from './duckdb/inspectionHistory'
@@ -1679,6 +1679,13 @@ export async function getPublishedCategoryInputs(dots: number[]): Promise<Map<nu
   const out = new Map<number, PublishedCategoryInputs>()
   const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => Number.isSafeInteger(dot) && dot > 0))]
   if (!ids.length) return out
+  // The query server answers the same columns for the listed USDOTs, so a list of rows
+  // no longer downloads the whole national carrier_signals file.
+  const served = await readCarrierSignalRows(ids)
+  if (served?.signalsPresent) {
+    for (const row of served.signals.values()) addPublishedSignalRow(out, row, computedFromRow(row))
+    return out
+  }
   const signals = await signalsSource()
   if (!signals) return out
   const { conn } = await getDuckDB()
@@ -1693,21 +1700,38 @@ export async function getPublishedCategoryInputs(dots: number[]): Promise<Map<nu
     ${keys.map(key => `category_pool_${key}`).join(', ')}${hasComputed ? `, ${computedColumns.join(', ')}` : ''}
     FROM ${signals} WHERE dot IN (${ids.join(',')})`)
   for (const row of res.toArray() as Array<Record<string, unknown>>) {
-    const dot = Number(row.dot)
-    if (!dot || row.category_inputs_ready !== true || keys.some(key => row[`category_pool_${key}`] == null)) continue
-    const pool = mapCategoryStops(Object.fromEntries(keys.map(key => [key, row[`category_pool_${key}`]])))
-    if (pool.stops < 1) continue
-    const stops = row.cat_stops == null ? null : mapCategoryStops(Object.fromEntries(keys.map(key => [key, row[`cat_${key}`]])))
-    const numberOrNull = (value: unknown) => value == null ? null : Number(value)
-    const computed = hasComputed && row.category_filing_present === true ? {
-      powerUnits: numberOrNull(row.category_power_units), vehicleInsp: numberOrNull(row.category_vehicle_insp),
-      inspTotal: numberOrNull(row.category_insp_total), crashTotal: numberOrNull(row.category_crash_total),
-      crashRate: numberOrNull(row.category_crash_rate),
-      gaps: Object.fromEntries(gapKeys.map(key => [key, numberOrNull(row[`gap_${key}`])])) as NonNullable<PublishedCategoryInputs['computed']>['gaps'],
-    } : undefined
-    out.set(dot, { stops, pool, vinSeen: row.vin_seen == null ? 0 : Number(row.vin_seen), computed })
+    addPublishedSignalRow(out, row, hasComputed)
   }
   return out
+}
+
+const GAP_KEYS = ['unsafe', 'crash', 'hos', 'maint', 'drugs', 'hazmat', 'fitness'] as const
+/** The pool columns mapCategoryStops reads; crash is not one of them. */
+const SIGNAL_KEYS = ['stops', 'unsafe', 'hos', 'maint', 'drugs', 'hazmat', 'fitness'] as const
+const COMPUTED_SIGNAL_COLUMNS = ['category_filing_present', 'category_power_units', 'category_vehicle_insp',
+  'category_insp_total', 'category_crash_total', 'category_crash_rate',
+  ...GAP_KEYS.map(key => `gap_${key}`)] as const
+
+/** True when one signal row carries every computed column the record prints. */
+function computedFromRow(row: Record<string, unknown>): boolean {
+  return COMPUTED_SIGNAL_COLUMNS.every(key => key in row)
+}
+
+function addPublishedSignalRow(out: Map<number, PublishedCategoryInputs>, row: Record<string, unknown>, hasComputed: boolean): void {
+  const dot = Number(row.dot)
+  if (!dot || row.category_inputs_ready !== true
+    || SIGNAL_KEYS.some(key => row[`category_pool_${key}`] == null)) return
+  const pool = mapCategoryStops(Object.fromEntries(SIGNAL_KEYS.map(key => [key, row[`category_pool_${key}`]])))
+  if (pool.stops < 1) return
+  const stops = row.cat_stops == null ? null : mapCategoryStops(Object.fromEntries(SIGNAL_KEYS.map(key => [key, row[`cat_${key}`]])))
+  const numberOrNull = (value: unknown) => value == null ? null : Number(value)
+  const computed = hasComputed && row.category_filing_present === true ? {
+    powerUnits: numberOrNull(row.category_power_units), vehicleInsp: numberOrNull(row.category_vehicle_insp),
+    inspTotal: numberOrNull(row.category_insp_total), crashTotal: numberOrNull(row.category_crash_total),
+    crashRate: numberOrNull(row.category_crash_rate),
+    gaps: Object.fromEntries(GAP_KEYS.map(key => [key, numberOrNull(row[`gap_${key}`])])) as NonNullable<PublishedCategoryInputs['computed']>['gaps'],
+  } : undefined
+  out.set(dot, { stops, pool, vinSeen: row.vin_seen == null ? 0 : Number(row.vin_seen), computed })
 }
 
 /** Stop counts for the listed USDOTs. Missing dots are absent from the map. */
@@ -1715,6 +1739,26 @@ export async function getCategoryHits(dots: number[]): Promise<Map<number, Categ
   const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => dot > 0))]
   const out = new Map<number, CategoryStopCounts>()
   if (!ids.length) return out
+  // The query server answers the same columns for the listed USDOTs, so a list of rows
+  // no longer downloads the whole national carrier_signals file.
+  const served = await readCarrierSignalRows(ids)
+  if (served?.signalsPresent) {
+    for (const [dot, row] of served.signals) {
+      // A row with no stops is a carrier with no roadside row: absent, not zero.
+      if (row.cat_stops != null) {
+        out.set(dot, mapCategoryStops({
+          stops: row.cat_stops,
+          unsafe: row.cat_unsafe,
+          hos: row.cat_hos,
+          maint: row.cat_maint,
+          drugs: row.cat_drugs,
+          hazmat: row.cat_hazmat,
+          fitness: row.cat_fitness,
+        }))
+      }
+    }
+    return out
+  }
   // Harvest-computed per-DOT stops first. The roadside fallback scans ~145MB.
   const signals = await signalsSource()
   if (signals) {
@@ -1755,11 +1799,20 @@ export async function getCategoryHits(dots: number[]): Promise<Map<number, Categ
 /** Distinct 17-character unit VINs per USDOT, harvest-computed.
  *  Null when this generation carries no signals file; the caller then falls back. */
 export async function getVinSeenCounts(dots: number[]): Promise<Map<number, number> | null> {
-  const signals = await signalsSource()
-  if (!signals) return null
   const ids = [...new Set(dots.map(dot => Math.floor(Number(dot))).filter(dot => dot > 0))]
   const out = new Map<number, number>()
   if (!ids.length) return out
+  // The query server answers the same column for the listed USDOTs, so a list of rows
+  // no longer downloads the whole national carrier_signals file.
+  const served = await readCarrierSignalRows(ids)
+  if (served?.signalsPresent) {
+    for (const [dot, row] of served.signals) {
+      if (row.vin_seen != null) out.set(dot, Number(row.vin_seen))
+    }
+    return out
+  }
+  const signals = await signalsSource()
+  if (!signals) return null
   const { conn } = await getDuckDB()
   const res = await queryDuckDB(`
     SELECT dot, vin_seen FROM ${signals} WHERE dot IN (${ids.join(',')})

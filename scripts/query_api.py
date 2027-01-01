@@ -9,7 +9,10 @@ this process. Start it beside a directory that already contains the artifacts:
 GET /api/carriers?dot=1000206 returns JSON. Repeat `dot`, or pass `dots` with
 commas or spaces, for several USDOTs. A published column is a query parameter.
 GET /api/carrier-detail?dot=1000206 returns fleet, signal, the newest 25
-inspections, their citations, and the full inspection count for one USDOT.
+inspections, their citations, the most cited section, the roadside units written on
+those first-page reports, and the full inspection count for one USDOT.
+GET /api/carrier-signals?dots=1,2 returns the harvest signal row and trailer counts
+for those USDOTs, so a list of rows reads no national Parquet in the browser.
 GET /api/search runs one browser desk search (q, st.in, power_units.gte, preset,
 avg/gap/run, sort/order, search_field) and returns the same profile rows plus the
 exact match total. GET /api/load and /api/health report the live load level
@@ -170,6 +173,8 @@ CARRIER_DETAIL_FILES = (
     "roadside_units.parquet",
     "vin_decode.parquet",
     "inspection_pulse.parquet",
+    "trailer_seen.parquet",
+    "violations.parquet",
 )
 PINNED_PUBLICATION_FILES = (
     "carriers_details.parquet",
@@ -717,15 +722,33 @@ def carrier_detail(directory: Path, dot: int) -> dict:
                 FROM read_parquet(?) WHERE dot = ? AND inspection_id IN (SELECT unnest(?))
                 ORDER BY ymd DESC NULLS LAST, inspection_id, seq_no, violation_id
             """, ids) if ids else []
+        # The section with the most citation rows for this carrier. The browser used to
+        # read the whole national citation file for this single line, so the card pulled
+        # ~55MB to print one phrase. The section text is not on the citation-line file.
+        cited_section = None
+        cited_present = (directory / "violations.parquet").is_file()
+        if cited_present and {"section_desc", "dot"} <= file_columns(con, directory / "violations.parquet"):
+            result = con.execute('''
+                SELECT section_desc, count(*)::INTEGER AS n
+                FROM read_parquet(?)
+                WHERE dot = ? AND section_desc IS NOT NULL AND section_desc <> ''
+                GROUP BY section_desc ORDER BY n DESC, section_desc LIMIT 1
+            ''', [str(directory / "violations.parquet"), dot])
+            row = result.fetchone()
+            if row and str(row[0]).strip() and int(row[1]) > 0:
+                cited_section = {"section": str(row[0]).strip(), "cites": int(row[1])}
+        elif cited_present:
+            cited_present = False
         page_equipment = page_equipment_for(
             con, directory, dot, [(row.get("st"), row.get("report_no")) for row in page]
         ) if page else None
     return {"dot": dot, "fleet": fleet[0] if fleet else None, "signal": signal[0] if signal else None,
             "history": {"rows": page, "total": total, "states": [r['state'] for r in states]}, "violations": violations,
-            "pageEquipment": page_equipment,
+            "pageEquipment": page_equipment, "citedSection": cited_section,
             "sections": {"fleet": (directory / "carrier_fleet_summary.parquet").is_file(),
                          "signal": (directory / "carrier_signals.parquet").is_file(),
-                         "violations": (directory / "inspection_violations.parquet").is_file()}}
+                         "violations": (directory / "inspection_violations.parquet").is_file(),
+                         "citedSection": cited_present}}
 
 
 def page_equipment_for(con, directory: Path, dot: int, page_reports: list[tuple]) -> dict | None:
@@ -774,6 +797,44 @@ def page_equipment_for(con, directory: Path, dot: int, page_reports: list[tuple]
         names = [col[0] for col in result.description]
         decoded = [dict(zip(names, row)) for row in result.fetchall()]
     return {'dot': dot, 'cutoff': cutoff, 'columns': columns, 'rows': rows, 'decoded': decoded}
+
+
+def carrier_signal_rows(directory: Path, dots: list[int]) -> dict:
+    """Per-DOT signal row and trailer counts for the listed USDOTs, in one narrow read.
+
+    The list rows print gap cells, VIN counts and trailer counts from the harvest's
+    signal columns. That used to mean every search pulled the whole national
+    carrier_signals file; the same columns answered here are the ones the browser
+    already reads. A generation without either file answers null for that section,
+    so the browser keeps its local path instead of reading a missing file as zero.
+    """
+    out: dict = {"signals": None, "trailers": None, "sections": {"signals": False, "trailers": False}}
+    with duckdb.connect() as con:
+        signals = directory / "carrier_signals.parquet"
+        if signals.is_file():
+            result = con.execute(
+                "SELECT * FROM read_parquet(?) WHERE dot IN (SELECT unnest(?)) ORDER BY dot",
+                [str(signals), dots],
+            )
+            names = [column[0] for column in result.description]
+            rows = {}
+            for row in result.fetchall():
+                record = {name: json_ready(value) for name, value in zip(names, row)}
+                rows[str(record["dot"])] = record
+            out["signals"] = rows
+            out["sections"]["signals"] = True
+        trailers = directory / "trailer_seen.parquet"
+        if trailers.is_file():
+            result = con.execute(
+                "SELECT dot, trailers, shared FROM read_parquet(?) WHERE dot IN (SELECT unnest(?)) ORDER BY dot",
+                [str(trailers), dots],
+            )
+            out["trailers"] = {
+                str(int(dot)): {"trailers": json_ready(count), "shared": json_ready(shared)}
+                for dot, count, shared in result.fetchall()
+            }
+            out["sections"]["trailers"] = True
+    return out
 
 
 def carrier_pulse(directory: Path, dots: list[int]) -> dict:
@@ -1176,7 +1237,7 @@ class Handler(BaseHTTPRequestHandler):
                 "load": load_state(),
             })
             return
-        if route in ("/api/pulse", "/api/run-lengths"):
+        if route in ("/api/pulse", "/api/run-lengths", "/api/carrier-signals"):
             try:
                 check_rate_limit(self.client_key())
                 values = query.get("dots", [])
@@ -1192,37 +1253,10 @@ class Handler(BaseHTTPRequestHandler):
                     status = 200
                     if route == "/api/pulse":
                         payload = carrier_pulse(data_dir(), dots)
+                    elif route == "/api/carrier-signals":
+                        payload = carrier_signal_rows(data_dir(), dots)
                     else:
                         payload = carrier_run_lengths(data_dir(), dots)
-                    payload = {**payload, "publication": pinned_identity()}
-            except RateLimited as exc:
-                self._send(429, {"error": str(exc), "load": load_state()})
-                return
-            except Busy as exc:
-                self._send(503, {"error": str(exc), "load": load_state()})
-                return
-            except ValueError as exc:
-                self._send(400, {"error": str(exc)})
-                return
-            except Exception as exc:
-                self._send(500, {"error": type(exc).__name__})
-                return
-            self._send(status, payload)
-            return
-
-            try:
-                check_rate_limit(self.client_key())
-                values = query.get("dots", [])
-                if len(values) != 1:
-                    raise ValueError("dots must be one comma-separated value")
-                parts = [part.strip() for part in values[0].split(",") if part.strip()]
-                if not parts or len(parts) > 50 or any(not re.fullmatch(r"[0-9]{1,10}", part) for part in parts):
-                    raise ValueError("dots must contain 1 to 50 positive integers")
-                dots = sorted({int(part) for part in parts})
-                if any(not 0 < dot <= 0xFFFFFFFF for dot in dots):
-                    raise ValueError("dot outside unsigned 32-bit carrier range")
-                with slot(self.client_key()):
-                    status, payload = 200, carrier_pulse(data_dir(), dots)
                     payload = {**payload, "publication": pinned_identity()}
             except RateLimited as exc:
                 self._send(429, {"error": str(exc), "load": load_state()})
@@ -1273,7 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(status, payload)
             return
         if name not in RESOURCES and name != "carrier-detail":
-            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/carrier-detail", "/api/health", "/api/load"]})
+            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/carrier-detail", "/api/carrier-signals", "/api/health", "/api/load"]})
             return
         try:
             check_rate_limit(self.client_key())
