@@ -240,7 +240,7 @@ const censusUrl = computed(() =>
     </span>
     <span ref="pulseHost" class="row-pulse" @click.stop>
       <CategoryGapChips size="compact" :carrier="carrier" :market="market" />
-      <InspectionPulse v-if="pulseSeen && detailsEnabled !== false" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
+      <InspectionPulse v-if="pulseSeen" compact :tall="caps" :dot="carrier.dot" :last-insp="carrier.last_insp_date" :last-crash="carrier.last_crash_date" @open-event="openPulseEvent" @activate="emit('toggle')" />
     </span>
     <div class="row-tools" @click.stop>
       <div class="row-tools-left">
