@@ -16,7 +16,6 @@ const emit = defineEmits<{
   (e: 'open-shipper', name: string): void
   (e: 'load-details'): void
 }>()
-const root = ref<HTMLElement | null>(null)
 const inspections = ref<InspectionRecord[]>([])
 const inspectionLoading = ref(true)
 const inspectionError = ref<string | null>(null)
@@ -37,7 +36,6 @@ const fleetLoaded = ref(false)
 const fleetError = ref<string | null>(null)
 const fleetDetailsLoading = ref(false)
 const fleetDetailsLoaded = ref(false)
-let observer: IntersectionObserver | undefined
 let started = false
 const secondaryStarted = ref(false)
 let inspectionRequest = 0
@@ -84,8 +82,7 @@ async function loadFleet() {
   try {
     const result = await fetchCarrierFleetDNA(dot)
     if (request !== fleetRequest || props.carrier.dot !== dot) return
-    const summary = fleet.value
-    fleet.value = result && summary ? { ...result, roadsideTypes: summary.roadsideTypes, decodedVehicleTypes: summary.decodedVehicleTypes, decodedBodyClasses: summary.decodedBodyClasses } : result
+    fleet.value = result
     fleetUnavailable.value = false
     fleetLoaded.value = true
     fleetDetailsLoaded.value = true
@@ -163,19 +160,24 @@ function startSummary() {
   void loadFleetSummary()
 }
 async function start() {
-  if (started) return
-  // A server-served single match opens this row before the visitor asks for
-  // details; reading the fleet summary or docket Parquet then pulls large
-  // files for data that was not requested.
-  if (!props.detailsEnabled) return
-  startSummary()
+  if (started) {
+    if (props.detailsEnabled) {
+      startSummary()
+      await startSecondary()
+    }
+    return
+  }
   started = true
   const generation = carrierGeneration
-  // Queue the summary first; DuckDB work remains serialized on the shared connection.
   try {
+    // The first 25 inspection rows are part of the opened record. Do not make
+    // them wait for the optional fleet summary or the visitor's secondary details.
     await loadInspections(null, 1)
     if (generation !== carrierGeneration) return
-    await startSecondary()
+    if (props.detailsEnabled) {
+      startSummary()
+      await startSecondary()
+    }
   }
   catch (error) { if (generation === carrierGeneration) inspectionError.value = error instanceof Error ? error.message : String(error) }
 }
@@ -239,22 +241,15 @@ watch(() => props.carrier.dot, () => {
   void start()
 })
 
-onMounted(() => {
-  if (typeof IntersectionObserver === 'undefined') { void start(); return }
-  observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) { observer?.disconnect(); void start() }
-  }, { rootMargin: '300px' })
-  if (root.value) observer.observe(root.value)
-})
+onMounted(() => { void start() })
 onUnmounted(() => {
   carrierGeneration++
   inspectionRequest++
   fleetRequest++
-  observer?.disconnect()
 })
 </script>
 <template>
-  <div ref="root" class="main-carrier-record">
+  <div class="main-carrier-record">
     <button v-if="!detailsEnabled" type="button" @click="emit('load-details')">Load full record details</button>
     <p v-if="cleanStreakError" role="alert">Clean streak could not be read. {{ cleanStreakError }}</p>
     <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading || fleetDetailsLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :fleet-summary-note="fleetUnavailableReason" :vintage="vintage || null" :market="market" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="DOCKET_PAGE_SIZE" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" :load-secondary="detailsEnabled && secondaryStarted" @load-fleet="emit('load-details'); loadFleet()" @select-window="onSelectWindow" @docket-page="onDocketPage" @docket-query="onDocketQuery" @docket-filters="onDocketFilters" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
