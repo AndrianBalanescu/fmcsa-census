@@ -950,8 +950,8 @@ const CENSUS_JSON_URL = computed(() =>
     </div>
 
     <CategoryGapChips size="expanded" :carrier="carrier" :market="market" />
-    <InspectionPulse v-if="loadSecondary" :dot="carrier.dot" @select-window="onPulseWindow">
-      <template #lead>
+    <InspectionPulse :dot="carrier.dot" :places="loadSecondary" @select-window="onPulseWindow">
+      <template v-if="loadSecondary" #lead>
         <button
           type="button"
           class="scr-groups-btn"

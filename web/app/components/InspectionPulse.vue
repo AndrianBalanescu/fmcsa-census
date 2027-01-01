@@ -3,7 +3,7 @@ import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
 import { getCarrierInspectionPulse, type InspectionPulseDay } from '~/composables/useInspectionPulse'
 import { getClearRunPlaces, getHistoryRunLengths, historyRunsReady, whenHistoryRunsReady, type HistoryOosRun, type HistoryRunSpan, type RunPlace } from '~/composables/useDuckDB'
 import { formatDate } from '~/composables/useCarrierPresentation'
-const props = defineProps<{ dot: number; compact?: boolean; tall?: boolean; lastInsp?: string | null; lastCrash?: string | null }>()
+const props = defineProps<{ dot: number; compact?: boolean; tall?: boolean; lastInsp?: string | null; lastCrash?: string | null; places?: boolean }>()
 const emit = defineEmits<{
   (e: 'select-window', range: { start: number; end: number } | null): void
   (e: 'open-event', kind: 'inspection' | 'crash'): void
@@ -322,10 +322,11 @@ async function load() {
     vehicleNow.value = v.vehicleClearNow
     driverNow.value = v.driverClearNow
   })
-  // Clear-run places are only rendered by the expanded chart. A compact row
-  // (including the single-match record panel) never shows them, so reading
-  // them would pull the carrier file for nothing.
-  if (!props.compact) void loadPlaces()
+  // Clear-run places are only rendered by the expanded chart, and their lookup
+  // reads the national carrier file. A compact row, and an opened record whose
+  // secondary details were not requested, skip it: the run itself still comes
+  // from the batched server request, and an absent place prints no rank.
+  if (!props.compact && props.places !== false) void loadPlaces()
 }
 async function loadPlaces() {
   if (!historyRunsReady()) return
@@ -336,9 +337,13 @@ async function loadPlaces() {
   placeState.value = 'ready'
 }
 const stopRunWatch = whenHistoryRunsReady(() => {
-  if (!props.compact && placeState.value !== 'ready') void loadPlaces()
+  if (!props.compact && props.places !== false && placeState.value !== 'ready') void loadPlaces()
 })
 onBeforeUnmount(() => stopRunWatch())
+watch(() => props.places, (allowed) => {
+  if (allowed === false || props.compact || placeState.value === 'ready') return
+  void loadPlaces()
+})
 watch(() => props.dot, () => { void load() }, { immediate: true })
 </script>
 <template>
