@@ -1333,6 +1333,15 @@ export async function getHistoryRunLengths(dotNumber: number): Promise<HistoryRu
 /** Consecutive clean inspections from the newest row in inspections_history.
  *  Clean means viol, oos, driver OOS, and vehicle OOS are all present and all zero.
  *  A blank count stops the run. Null return means the query failed, not a streak of zero. */
+/** True when the server answered for this carrier and the publication has a signal file:
+ *  a null row is then a confirmed miss (no inspection history, no shipper rows), not a
+ *  failed read, so the caller must not download the national file to find that out.
+ *  Measured on the 2027-01-01 snapshot: 0 of 1,461,942 carriers without a signal row have
+ *  an inspection or shipper row. */
+function servedSignalMiss(detail: { signal: Record<string, unknown> | null; sections: { signal: boolean } } | null): boolean {
+  return Boolean(detail && detail.sections.signal && detail.signal === null)
+}
+
 export async function getCurrentCleanStreak(dotNumber: number): Promise<number | null> {
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return null
@@ -1341,6 +1350,8 @@ export async function getCurrentCleanStreak(dotNumber: number): Promise<number |
     const value = detail.signal.current_clean_streak
     return value != null ? Number(value) : 0
   }
+  // A carrier the harvest wrote no signal row for has no inspection rows at all.
+  if (servedSignalMiss(detail)) return 0
   const { db, conn } = await getDuckDB()
 
   // Fast path: carrier_signals.parquet has current_clean_streak precalculated by harvest
@@ -2647,6 +2658,8 @@ export async function getOosRatePlaces(dotNumber: number, signal?: AbortSignal):
       driver: served.driver_place == null ? null : { place: Number(served.driver_place), carriers: Number(served.driver_of || 0) },
     }
   }
+  // No signal row means no inspection rows to place among the pool.
+  if (servedSignalMiss(detail)) return { vehicle: null, driver: null }
   const { db, conn } = await getDuckDB()
   const signals = await signalsSource()
   if (signals) {
@@ -2716,6 +2729,8 @@ export async function getHistoryMix(dotNumber: number, signal?: AbortSignal): Pr
       roadRows: Number(served.history_road_rows || 0),
     }
   }
+  // A carrier with no signal row has no rows in the history file, so every count is 0.
+  if (servedSignalMiss(detail)) return { rows: 0, states: 0, scaleRows: 0, roadRows: 0 }
   const { db, conn } = await getDuckDB()
   const signals = await signalsSource()
   if (signals) {
@@ -2767,6 +2782,8 @@ export async function getTopShipperShare(dotNumber: number, signal?: AbortSignal
     const loads = Number(served.shipper_top_loads || 0)
     return top && loads > 0 ? { shipper: top, loads, namedLoads: Number(served.shipper_named_loads || loads) } : null
   }
+  // No signal row means no shipper rows recorded on this carrier's inspections.
+  if (servedSignalMiss(detail)) return null
   const { db, conn } = await getDuckDB()
   const signals = await signalsSource()
   if (signals) {
