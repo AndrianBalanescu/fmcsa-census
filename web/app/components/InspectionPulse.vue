@@ -336,12 +336,19 @@ async function loadPlaces() {
   driverPlace.value = places.driver
   placeState.value = 'ready'
 }
-const stopRunWatch = whenHistoryRunsReady(() => {
-  if (!props.compact && props.places !== false && placeState.value !== 'ready') void loadPlaces()
+// The ready probe starts the national carrier_signals file. Only a pulse that may
+// print a rank asks for it, so a compact list row never pulls that file.
+let stopRunWatch = props.compact ? undefined : whenHistoryRunsReady(() => {
+  if (props.places !== false && placeState.value !== 'ready') void loadPlaces()
 })
-onBeforeUnmount(() => stopRunWatch())
+function stopRunProbe() {
+  stopRunWatch?.()
+  stopRunWatch = undefined
+}
+onBeforeUnmount(stopRunProbe)
 watch(() => props.places, (allowed) => {
   if (allowed === false || props.compact || placeState.value === 'ready') return
+  if (!stopRunWatch) stopRunWatch = whenHistoryRunsReady(() => { void loadPlaces() })
   void loadPlaces()
 })
 watch(() => props.dot, () => { void load() }, { immediate: true })
