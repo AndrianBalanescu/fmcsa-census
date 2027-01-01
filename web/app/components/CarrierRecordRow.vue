@@ -82,7 +82,8 @@ async function loadFleet() {
   try {
     const result = await fetchCarrierFleetDNA(dot)
     if (request !== fleetRequest || props.carrier.dot !== dot) return
-    fleet.value = result
+    const summary = fleet.value
+    fleet.value = result && summary ? { ...result, roadsideTypes: summary.roadsideTypes, decodedVehicleTypes: summary.decodedVehicleTypes, decodedBodyClasses: summary.decodedBodyClasses } : result
     fleetUnavailable.value = false
     fleetLoaded.value = true
     fleetDetailsLoaded.value = true
