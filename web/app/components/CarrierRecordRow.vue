@@ -48,7 +48,9 @@ async function loadFleetSummary() {
   fleetLoading.value = true
   fleetError.value = null
   try {
-    const result = await fetchCarrierFleetSummary(dot)
+    // An automatic open reads the summary only from the record's own verified
+    // server answer; an explicit "Load full record details" may use the local file.
+    const result = await fetchCarrierFleetSummary(dot, !props.detailsEnabled)
     if (request !== fleetRequest || props.carrier.dot !== dot) return
     if (result.kind === 'summary') {
       fleet.value = result.data
@@ -157,28 +159,30 @@ let summaryStarted = false
 function startSummary() {
   if (summaryStarted) return
   summaryStarted = true
-  // Resolve the summary only after the visitor requests details.
+  // The summary is read from the record's own verified server answer.
   void loadFleetSummary()
 }
 async function start() {
   if (started) {
     if (props.detailsEnabled) {
-      startSummary()
+      // The visitor asked for full details after the server gave no summary.
+      if (fleetUnavailableReason.value === 'server' && !fleetLoaded.value) {
+        summaryStarted = false
+        startSummary()
+      }
       await startSecondary()
     }
     return
   }
   started = true
   const generation = carrierGeneration
+  // The verified summary travels with the record itself, so the fleet block
+  // renders from the first response instead of waiting behind a control.
+  startSummary()
   try {
-    // The first 25 inspection rows are part of the opened record. Do not make
-    // them wait for the optional fleet summary or the visitor's secondary details.
     await loadInspections(null, 1)
     if (generation !== carrierGeneration) return
-    if (props.detailsEnabled) {
-      startSummary()
-      await startSecondary()
-    }
+    if (props.detailsEnabled) await startSecondary()
   }
   catch (error) { if (generation === carrierGeneration) inspectionError.value = error instanceof Error ? error.message : String(error) }
 }
@@ -253,7 +257,7 @@ onUnmounted(() => {
   <div class="main-carrier-record">
     <button v-if="!detailsEnabled" type="button" @click="emit('load-details')">Load full record details</button>
     <p v-if="cleanStreakError" role="alert">Clean streak could not be read. {{ cleanStreakError }}</p>
-    <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading || fleetDetailsLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :fleet-summary-note="fleetUnavailableReason" :vintage="vintage || null" :market="market" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="DOCKET_PAGE_SIZE" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" :load-secondary="detailsEnabled && secondaryStarted" @load-fleet="emit('load-details'); loadFleet()" @select-window="onSelectWindow" @docket-page="onDocketPage" @docket-query="onDocketQuery" @docket-filters="onDocketFilters" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
+    <SemanticCarrierRow :carrier="carrier" :fleet="fleet" :fleet-loading="fleetLoading || fleetDetailsLoading" :fleet-loaded="fleetLoaded" :fleet-error="fleetError" :fleet-summary-note="fleetUnavailableReason" :vintage="vintage || null" :market="market" :inspections="inspections" :inspections-loading="inspectionLoading" :inspections-error="inspectionError" :inspection-total="inspectionTotal" :inspection-page="inspectionPage" :inspection-page-size="DOCKET_PAGE_SIZE" :inspection-query="inspectionQuery" :inspection-filters="inspectionFilters" :inspection-states="inspectionStates" :inspection-states-error="inspectionStatesError" :clean-streak="cleanStreak" :focus-query="focusQuery" :headless="headless" :panel="panel" :jump="jump" :load-secondary="detailsEnabled && secondaryStarted" @load-fleet="loadFleet()" @select-window="onSelectWindow" @docket-page="onDocketPage" @docket-query="onDocketQuery" @docket-filters="onDocketFilters" @open-group="emit('open-group', $event)" @open-shipper="emit('open-shipper', $event)">
       <template #watch><slot name="watch" /></template>
       <template #tools><slot name="tools" /></template>
     </SemanticCarrierRow>

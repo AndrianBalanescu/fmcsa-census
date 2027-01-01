@@ -717,11 +717,63 @@ def carrier_detail(directory: Path, dot: int) -> dict:
                 FROM read_parquet(?) WHERE dot = ? AND inspection_id IN (SELECT unnest(?))
                 ORDER BY ymd DESC NULLS LAST, inspection_id, seq_no, violation_id
             """, ids) if ids else []
+        page_equipment = page_equipment_for(
+            con, directory, dot, [(row.get("st"), row.get("report_no")) for row in page]
+        ) if page else None
     return {"dot": dot, "fleet": fleet[0] if fleet else None, "signal": signal[0] if signal else None,
             "history": {"rows": page, "total": total, "states": [r['state'] for r in states]}, "violations": violations,
+            "pageEquipment": page_equipment,
             "sections": {"fleet": (directory / "carrier_fleet_summary.parquet").is_file(),
                          "signal": (directory / "carrier_signals.parquet").is_file(),
                          "violations": (directory / "inspection_violations.parquet").is_file()}}
+
+
+def page_equipment_for(con, directory: Path, dot: int, page_reports: list[tuple]) -> dict | None:
+    """Roadside units written on the reports of the returned first page.
+
+    Joins on this USDOT plus the report number inside its report state, so it never
+    returns units from another stop. The roadside file's own ``ymd`` can lag the
+    history date for the same report, so the date is not part of the key. Null when
+    the roadside or decode file is absent: that is unavailable, not "no units". An
+    empty row list is a confirmed miss for those reports in the window.
+    """
+    roadside = directory / "roadside_units.parquet"
+    decode = directory / "vin_decode.parquet"
+    if not (roadside.is_file() and decode.is_file()):
+        return None
+    cutoff = (date.fromisoformat(snapshot_label(directory)).year - 2) * 10000 + 101
+    # A report number inside its report state is the stop's key. The roadside
+    # file's own ymd can lag the history file's date for the same report, so the
+    # join does not use the date.
+    keys = {((report or "").strip().upper(), (state or "").strip().upper())
+            for state, report in page_reports if report and state}
+    wanted = sorted({report for report, _state in keys})
+    if not wanted:
+        probe = con.execute('SELECT * FROM read_parquet(?) LIMIT 0', [str(roadside)])
+        columns = [col[0] for col in probe.description]
+        return {'dot': dot, 'cutoff': cutoff, 'columns': columns, 'rows': [], 'decoded': []}
+    result = con.execute('''
+        SELECT * FROM read_parquet(?)
+        WHERE dot = ? AND ymd >= ? AND upper(trim(report_number)) IN (SELECT unnest(?))
+        ORDER BY ymd DESC, report_state, report_number, vin, vin2
+    ''', [str(roadside), dot, cutoff, wanted])
+    columns = [col[0] for col in result.description]
+    state_index, report_index = (columns.index(name) for name in ('report_state', 'report_number'))
+    rows = [row for row in result.fetchall()
+            if ((row[report_index] or '').strip().upper(), (row[state_index] or '').strip().upper()) in keys]
+    slots = [columns.index(key) for key in ('vin', 'vin2')]
+    patterns = {vin[:8] + vin[9] for row in rows for slot in slots
+                if len(vin := (row[slot] or '').strip().upper()) == 17}
+    decoded = []
+    if patterns:
+        result = con.execute('''
+            SELECT pattern, make, model, model_year, engine_model, trailer_body,
+                   trailer_type, vehicle_type, body_class FROM read_parquet(?)
+            WHERE pattern IN (SELECT unnest(?)) ORDER BY pattern
+        ''', [str(decode), sorted(patterns)])
+        names = [col[0] for col in result.description]
+        decoded = [dict(zip(names, row)) for row in result.fetchall()]
+    return {'dot': dot, 'cutoff': cutoff, 'columns': columns, 'rows': rows, 'decoded': decoded}
 
 
 def carrier_pulse(directory: Path, dots: list[int]) -> dict:

@@ -25,6 +25,8 @@ export interface CarrierDetail {
   history: CarrierDetailHistory
   /** Citation lines for the returned history rows only. */
   violations: Array<Record<string, unknown>> | null
+  /** Roadside units attached to the returned first page. Null when the server could not supply them. */
+  pageEquipment?: CarrierEquipment | null
   sections: { fleet: boolean; signal: boolean; violations: boolean }
 }
 
@@ -79,6 +81,15 @@ function isPrimitiveRow(value: unknown): value is Record<string, unknown> {
 
 function sameDot(row: Record<string, unknown>, dot: number): boolean {
   return row.dot === undefined || row.dot === dot
+}
+
+function validEquipment(body: unknown): body is CarrierEquipment {
+  if (!isRecord(body) || !Number.isSafeInteger(body.cutoff) || !Array.isArray(body.columns)
+    || !body.columns.every(column => typeof column === 'string') || !Array.isArray(body.rows)
+    || !Array.isArray(body.decoded) || !body.decoded.every(isPrimitiveRow)) return false
+  const columns = body.columns as string[]
+  return columns.includes('vin') && columns.includes('vin2') && columns.includes('dot')
+    && (body.rows as unknown[]).every(row => Array.isArray(row) && row.length === columns.length)
 }
 
 /** Read generation.json, then accept the receipt only when its exact bytes match the selector hash. */
@@ -148,6 +159,7 @@ function validDetail(body: unknown, dot: number, selected: PublicationIdentity):
   if (!Array.isArray(history.rows) || history.rows.length !== Math.min(PAGE_ROWS, total)) return false
   if (!Array.isArray(history.states) || !history.states.every(state => typeof state === 'string'
     && /^[A-Z]{2}$/.test(state))) return false
+  if (body.pageEquipment != null && !validEquipment(body.pageEquipment)) return false
   const covered = new Set<string>()
   for (const row of history.rows) {
     if (!isPrimitiveRow(row) || !sameDot(row, dot) || !Number.isSafeInteger(row.date)
@@ -237,14 +249,8 @@ export async function readCarrierEquipment(dot: number): Promise<CarrierEquipmen
   const key = `${context.selected.generation}|${context.selected.manifestSha256}|${dot}`
   let task = equipmentCache.get(key)
   if (!task) {
-    task = verifiedRequest('&equipment=1', dot, (body): body is Record<string, unknown> & CarrierEquipment => {
-      if (!Number.isSafeInteger(body.cutoff) || !Array.isArray(body.columns)
-        || !body.columns.every(column => typeof column === 'string') || !Array.isArray(body.rows)
-        || !Array.isArray(body.decoded) || !body.decoded.every(isPrimitiveRow)) return false
-      const columns = body.columns as string[]
-      return columns.includes('vin') && columns.includes('vin2') && columns.includes('dot')
-        && (body.rows as unknown[]).every(row => Array.isArray(row) && row.length === columns.length)
-    }).then(body => body as CarrierEquipment | null)
+    task = verifiedRequest('&equipment=1', dot, (body): body is Record<string, unknown> & CarrierEquipment => validEquipment(body))
+      .then(body => body as CarrierEquipment | null)
     equipmentCache.set(key, task)
     if (equipmentCache.size > MAX_CACHE_ENTRIES) equipmentCache.delete(equipmentCache.keys().next().value!)
   }

@@ -3,7 +3,7 @@
  * from rbkj-cgst. A card reads one USDOT from it.
  */
 import { reactive } from 'vue'
-import { readCarrierDetail, readCarrierEquipment } from './useCarrierDetail'
+import { readCarrierDetail, readCarrierEquipment, type CarrierEquipment } from './useCarrierDetail'
 import { availableColumns, getDuckDB } from './useDuckDB'
 import { useCarrierRecordStore } from '~/stores/carrierRecord'
 import { probeRemoteParquet, remoteParquetAvailable, resolveDataSource } from './useDatasetCache'
@@ -118,7 +118,10 @@ export type CarrierFleetSummary = Omit<CarrierFleetDNA, 'records' | 'units' | 's
 export type CarrierFleetSummaryResult =
   | { kind: 'summary'; data: CarrierFleetSummary }
   | { kind: 'empty' }
-  | { kind: 'unavailable'; reason: 'missing' | 'stale' | 'capped' | 'unverified' }
+  /** `server` means the shared query server gave no verified answer for the selected
+   *  publication, so the summary was not read from a national file on its own. It is
+   *  not the same as this generation lacking a summary file. */
+  | { kind: 'unavailable'; reason: 'missing' | 'server' | 'stale' | 'capped' | 'unverified' }
 
 interface PublishedManifestEntry {
   sha256?: unknown
@@ -484,6 +487,28 @@ export async function fetchTractorsForDates(dotNumber: number, ymdDates: string[
   return rows.map((row: any) => mapFleetRow(row, hits))
 }
 
+export type PageUnitsResult =
+  /** The response carried the units written on the returned page's reports. */
+  | { state: 'ready'; rows: RoadsideTractorRecord[] }
+  /** The server answered and this generation publishes no roadside unit file. */
+  | { state: 'absent' }
+  /** No verified server answer (or a server that predates the field); the
+   *  caller keeps its explicit local read rather than calling this "none". */
+  | { state: 'unavailable' }
+
+/** Roadside units carried by the detail response for the returned first page.
+ *  This never reads the national roadside file, and it never calls an empty
+ *  answer "no units": a missing server answer stays `unavailable`. */
+export async function fetchPageTractors(dotNumber: number): Promise<PageUnitsResult> {
+  const detail = await readCarrierDetail(Math.floor(Number(dotNumber)))
+  if (!detail || detail.pageEquipment === undefined) return { state: 'unavailable' }
+  const equipment = detail.pageEquipment
+  if (equipment === null) return { state: 'absent' }
+  if (!equipment.rows.length) return { state: 'ready', rows: [] }
+  const data = equipment.rows.map(row => Object.fromEntries(equipment.columns.map((name, i) => [name, row[i]])))
+  return { state: 'ready', rows: data.map(row => mapFleetRow(row, hitsFromEquipment(equipment.decoded))) }
+}
+
 /** Roadside units for one USDOT, optionally inside an inclusive YYYYMMDD span.
  *  Docket search uses this so a make token can match the decoded VIN make. */
 export async function fetchRoadsideUnitsForSearch(dotNumber: number, start?: number | null, end?: number | null): Promise<RoadsideTractorRecord[]> {
@@ -678,15 +703,15 @@ export async function carriersForVinSeries(series: string): Promise<SeriesCarrie
   })).filter((row: SeriesCarrierHit) => Number.isSafeInteger(row.dot) && row.dot > 0 && Number.isFinite(row.sightings))
 }
 
-export async function fetchCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetSummaryResult> {
+export async function fetchCarrierFleetSummary(dotNumber: number, serverOnly = false): Promise<CarrierFleetSummaryResult> {
   const started = clockMs()
-  const result = await readCarrierFleetSummary(dotNumber)
+  const result = await readCarrierFleetSummary(dotNumber, serverOnly)
   fleetProbeState.summaryMs = Math.round(clockMs() - started)
   if (result.kind === 'unavailable') noteFleetUnavailable(result.reason)
   return result
 }
 
-async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetSummaryResult> {
+async function readCarrierFleetSummary(dotNumber: number, serverOnly = false): Promise<CarrierFleetSummaryResult> {
   const dot = Math.floor(Number(dotNumber))
   if (!Number.isSafeInteger(dot) || dot <= 0) return { kind: 'empty' }
   const cutoff = await fleetYearCutoff()
@@ -704,6 +729,7 @@ async function readCarrierFleetSummary(dotNumber: number): Promise<CarrierFleetS
       return parseSummary(row, await readFleetPublicationManifest())
     }, 32)
   }
+  if (serverOnly) return { kind: 'unavailable', reason: 'server' }
   const { db, conn } = await getDuckDB()
   const url = await resolveDataSource(db, 'carrier_fleet_summary.parquet')
   const state = await probeRemoteParquet(url)

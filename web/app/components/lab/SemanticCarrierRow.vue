@@ -728,44 +728,37 @@ const CENSUS_JSON_URL = computed(() =>
           </p>
         </div>
         <div v-if="fleet" class="scr-sightings">
-
-          <div v-if="fleet.makes.length" class="scr-makes">
-            <div class="scr-makes-bar">
+          <div v-if="fleet.makes.length || fleet.models.length" class="scr-rank-cols" :title="`${PROVENANCE.fleet} — ranked by distinct 17-character VINs, then roadside sightings. A count is stops, not trucks held.`">
+            <div class="scr-rank-col">
+              <span class="scr-rank-head">Makes</span>
               <div
-                v-for="m in fleet.makes"
-                :key="m.make"
-                class="scr-makes-seg"
-                :style="{ width: m.percent + '%', backgroundColor: m.color }"
-                :title="`${m.make}: ${m.vins} distinct VINs, ${m.count} sightings of ${fleet.totalUnitsInspected} (${m.percent}%). Same VIN counted at each stop.`"
-              />
-            </div>
-            <div class="scr-makes-legend">
-              <span
-                v-for="m in fleet.makes.slice(0, 4)"
-                :key="'lg-' + m.make"
-                class="scr-makes-item"
+                v-for="m in fleet.makes.slice(0, 5)"
+                :key="'mk-' + m.make"
+                class="scr-rank-row"
                 :title="m.vins == null ? `${m.make}: ${m.count} roadside sightings` : `${m.make}: ${m.vins} distinct VIN${m.vins === 1 ? '' : 's'} across ${m.count} roadside sighting${m.count === 1 ? '' : 's'}. Same VIN counted at each stop.`"
               >
-                <i :style="{ backgroundColor: m.color }" />
-                {{ m.make }} <b>{{ m.vins ?? m.count }}</b><small v-if="m.vins != null && m.count !== m.vins"> · {{ m.count }}×</small><small v-else-if="m.vins == null"> sightings</small>
-              </span>
+                <span class="scr-rank-label">{{ m.make }}</span>
+                <b class="scr-mono">{{ m.vins ?? m.count }}<small v-if="m.vins != null && m.count !== m.vins"> · {{ m.count }}×</small><small v-else-if="m.vins == null"> sightings</small></b>
+              </div>
+            </div>
+            <div class="scr-rank-col">
+              <span class="scr-rank-head">Models</span>
+              <div
+                v-for="m in fleet.models.slice(0, 5)"
+                :key="'md-' + m.make + '::' + m.model"
+                class="scr-rank-row"
+                :title="m.vins == null ? `${m.make} ${m.model}: ${m.count} roadside sightings` : `${m.make} ${m.model}: ${m.vins} distinct VIN${m.vins === 1 ? '' : 's'} across ${m.count} roadside sighting${m.count === 1 ? '' : 's'}. Same VIN counted at each stop.`"
+              >
+                <span class="scr-rank-label">{{ m.make }} {{ m.model }}</span>
+                <b class="scr-mono">{{ m.vins ?? m.count }}<small v-if="m.vins != null && m.count !== m.vins"> · {{ m.count }}×</small><small v-else-if="m.vins == null"> sightings</small></b>
+              </div>
             </div>
           </div>
         </div>
         </div>
 
         <div class="scr-fleet">
-          <button
-            v-if="!fleet && !fleetLoading && !fleetLoaded"
-            type="button"
-            class="scr-fleet-btn"
-            :title="`${PROVENANCE.fleet} — fetch historical roadside unit records for USDOT ${carrier.dot}`"
-            @click="emit('load-fleet')"
-          >
-            <RefreshCw class="w-3 h-3" />
-            <span>Load historical equipment ({{ PROVENANCE.fleet.split(' ')[0] }})</span>
-          </button>
-          <span v-else-if="fleetLoading" class="scr-fleet-loading">
+          <span v-if="fleetLoading" class="scr-fleet-loading">
             <RefreshCw class="w-3 h-3 scr-spin" />
             <span>Loading…</span>
           </span>
@@ -776,22 +769,15 @@ const CENSUS_JSON_URL = computed(() =>
           </div>
 
           <template v-if="fleet">
-            <div class="scr-fleet-types" title="Distinct 17-character VINs, then unit-slot sightings where they differ. Roadside is the federal recorded field; NHTSA body class is the VIN decode. NHTSA vehicle type is the coarse parent of body class (TRUCK/TRAILER) and stays in the equipment drawer. Blanks are omitted.">
-              <div class="scr-ft-row"><span>Roadside</span><b>{{ typeLine(fleet.roadsideTypes) }}</b></div>
-              <div class="scr-ft-row"><span>NHTSA body</span><b>{{ typeLine(fleet.decodedBodyClasses) }}</b></div>
-            </div>
             <button
               type="button"
               class="scr-fleet-btn"
               title="Roadside sightings in the loaded window. A count is stops, not trucks held, and it is not the 24-month inspection total or the filed fleet. The list opens beside the card."
-              @click="listDrawer = 'models'; if (fleet.units === null) emit('load-fleet')"
+              @click="listDrawer = 'models'"
             >
-              Equipment
-              <b class="scr-mono">{{ fleet.models.length }}</b> models
-              <template v-if="fleet.units !== null && fleet.seconds !== null"> ·
-                <b class="scr-mono">{{ fleet.units.length }}</b> power units ·
-                <b class="scr-mono">{{ fleet.seconds.length }}</b> second units
-              </template>
+              Equipment details
+              <b class="scr-mono">{{ fleet.models.length }}</b> model<template v-if="fleet.models.length !== 1">s</template>
+              <template v-if="fleet.units !== null"> · <b class="scr-mono">{{ fleet.units.length }}</b> power unit<template v-if="fleet.units.length !== 1">s</template></template>
             </button>
           <button v-if="sharedHits.length" type="button" class="scr-fleet-btn" title="The same equipment string on an inspection under another USDOT. The list opens beside the card. A shared string is not a link between the companies." @click="listDrawer = 'shared'">
             Same VIN elsewhere <b class="scr-mono">{{ sharedHits.length }}</b>
@@ -800,12 +786,21 @@ const CENSUS_JSON_URL = computed(() =>
           <div v-else-if="fleetLoaded && !fleet && !fleetError" class="scr-fleet-note scr-fleet-note--ok">
             No historical unit records returned for this window.
           </div>
-          <div v-else-if="!fleetLoading && !fleet && !fleetLoaded && !fleetError" class="scr-fleet-note scr-absent">
+          <div v-else-if="fleetSummaryNote && !fleetLoading && !fleet && !fleetLoaded && !fleetError" class="scr-fleet-note scr-absent">
             <template v-if="fleetSummaryNote === 'capped'">Fleet summary unavailable: this carrier has more roadside sightings than the summary window caps. Load historical equipment to read its units.</template>
             <template v-else-if="fleetSummaryNote === 'stale'">Fleet summary unavailable: the summary was built for a different window. Load historical equipment to read its units.</template>
             <template v-else-if="fleetSummaryNote === 'unverified'">Fleet summary unavailable: its provenance receipt does not match this generation. Load historical equipment to read its units.</template>
             <template v-else-if="fleetSummaryNote === 'missing'">Fleet summary unavailable: this generation has no summary file. Load historical equipment to read its units.</template>
-            <template v-else>Live historical equipment not loaded.</template>
+            <template v-else-if="fleetSummaryNote === 'server'">Fleet summary not read: the shared server gave no verified answer for this record. Load historical equipment to read its units.</template>
+            <button
+              type="button"
+              class="scr-fleet-btn"
+              :title="`${PROVENANCE.fleet} — read historical roadside unit records for USDOT ${carrier.dot}`"
+              @click="emit('load-fleet')"
+            >
+              <RefreshCw class="w-3 h-3" />
+              <span>Load historical equipment</span>
+            </button>
           </div>
         </div>
       </section>
@@ -1515,17 +1510,22 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-unit { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border: 1px solid var(--omc-line, var(--omc-line)); border-radius: 8px; background: var(--omc-surface); font-size: 11px; line-height: 1.3; }
 .scr-unit b { font-size: 12px; color: var(--omc-ink, var(--omc-ink)); }
 .scr-unit span { color: var(--omc-muted, var(--omc-muted)); }
-.scr-makes { display: flex; flex-direction: column; gap: 3px; }
-.scr-makes-bar { display: flex; height: 7px; border-radius: 999px; overflow: hidden; }
-.scr-makes-seg { height: 100%; }
-.scr-makes-legend { display: flex; gap: 8px; flex-wrap: wrap; }
-.scr-makes-item {
-  display: inline-flex; align-items: center; gap: 3px;
-  font-size: 11px; color: var(--scr-muted);
+.scr-rank-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+.scr-rank-col { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.scr-rank-head {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--scr-faint);
 }
-.scr-makes-item i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
-.scr-makes-item b { color: var(--scr-text); }
-.scr-makes-item small { font-size: 10px; color: var(--scr-faint); font-variant-numeric: tabular-nums; }
+.scr-rank-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 11px; line-height: 1.35; min-width: 0;
+}
+.scr-rank-label {
+  color: var(--scr-muted); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.scr-rank-row b { color: var(--scr-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scr-rank-row small { font-size: 10px; color: var(--scr-faint); font-variant-numeric: tabular-nums; }
 .scr-fleet-types {
   display: flex; flex-direction: column; gap: 2px;
   font-size: 11px; line-height: 1.3; color: var(--scr-muted);
@@ -1629,7 +1629,7 @@ const CENSUS_JSON_URL = computed(() =>
 .scr-ins-sheet th,.scr-ins-sheet td{padding:6px 8px;text-align:left;border-bottom:1px solid #e7eef2;white-space:nowrap}
 .scr-ins-sheet th{font-size:10px;letter-spacing:.03em;text-transform:uppercase;color:var(--omc-slate-500)}
 .scr-insp{padding:4px 6px;border-radius:5px;gap:3px}.scr-insp-head b{font-size:14px}.scr-oos-count{font-size:12px}.scr-oos-rate{font-size:11px;color:#52616f}
-.scr-makes-bar{height:4px}.scr-makes-legend{gap:4px 8px}.scr-models-title{font-size:11px;text-transform:none;letter-spacing:0;font-weight:400}.scr-model-tag{font-size:11px;padding:1px 5px}.scr-models-list{gap:3px}
+.scr-models-title{font-size:11px;text-transform:none;letter-spacing:0;font-weight:400}.scr-model-tag{font-size:11px;padding:1px 5px}.scr-models-list{gap:3px}
 .scr-fleet-note{font-size:11px;display:flex;gap:4px;align-items:center;color:#7a8793}.scr-fleet-meta{font-size:11px}.scr-fleet-meta b{font-size:12px}
 .scr-header{padding:6px 8px;align-items:center;flex-wrap:nowrap}.scr-contact-line{padding:5px 2px 3px;gap:6px 12px;font-size:13.5px;color:#243744}.scr-header-side{flex-wrap:wrap;margin-left:auto}.scr-name{flex:0 1 auto;white-space:normal;font-size:18px;line-height:1.2;max-width:none;letter-spacing:-.02em;font-weight:750;padding:0}.scr-vintage{display:none}
 .scr-address-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:1px 2px 0}
@@ -1794,7 +1794,6 @@ const CENSUS_JSON_URL = computed(() =>
 }
 .scr-split.is-solo { grid-template-columns: minmax(0, 1fr); }
 .scr-sightings { grid-column: 1 / -1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.scr-makes-item { white-space: nowrap; }
 .scr-event-cols {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
@@ -1847,7 +1846,7 @@ const CENSUS_JSON_URL = computed(() =>
   .scr-split, .scr-event-cols { grid-template-columns: minmax(0, 1fr); }
   .scr-insp-head { flex-wrap: wrap; }
   .scr-insp-head b, .scr-event-cols .scr-stat > b { font-size: 13px; }
-  .scr-subcount, .scr-fleet-note, .scr-makes-item { white-space: normal; }
+  .scr-subcount, .scr-fleet-note { white-space: normal; }
 }
 @container scr (max-width: 700px) {
   .scr-body,

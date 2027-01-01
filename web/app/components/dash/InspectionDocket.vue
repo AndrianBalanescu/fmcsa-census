@@ -968,7 +968,7 @@ defineExpose({ resetLocal })
     <p v-else-if="unitsState === 'missing'" class="docket-status">This generation has no roadside unit file, so unit and plate details are unavailable.</p>
     <p v-else-if="unitsState === 'loading'" class="docket-status">Loading roadside unit details…</p>
     <p v-else-if="!unitsLoaded && inspections.length" class="docket-status">
-      Unit and plate details come from the roadside unit file and are not loaded.
+      Unit and plate details are not loaded for these rows.
       <button type="button" class="docket-dates-apply" @click="emit('load-units')">Load unit details</button>
     </p>
     <div v-if="loading" class="docket-status">
