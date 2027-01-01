@@ -13,6 +13,9 @@ inspections, their citations, the most cited section, the roadside units written
 those first-page reports, and the full inspection count for one USDOT.
 GET /api/carrier-signals?dots=1,2 returns the harvest signal row and trailer counts
 for those USDOTs, so a list of rows reads no national Parquet in the browser.
+GET /api/carrier-detail?dot=1000206&changes=1 returns that USDOT's filing-ledger
+rows with its legal name, so the record prints its filing changes without reading
+the national ledger or the national profile file.
 GET /api/search runs one browser desk search (q, st.in, power_units.gte, preset,
 avg/gap/run, sort/order, search_field) and returns the same profile rows plus the
 exact match total. GET /api/load and /api/health report the live load level
@@ -983,6 +986,63 @@ def carrier_equipment(directory: Path, dot: int) -> dict:
     return {'dot': dot, 'cutoff': cutoff, 'columns': columns, 'rows': rows, 'decoded': decoded}
 
 
+# The filing categories the record's "Filing changes" block prints. The browser used to
+# read the whole national ledger and then the whole national profile file for one name.
+FILING_CHANGE_CATEGORIES = (
+    "carrier_status", "authority", "insurance", "fleet", "safety_rating",
+    "operations", "registration", "identity", "contact",
+)
+
+
+def carrier_changes(directory: Path, dot: int, limit: int) -> dict:
+    """Filing-ledger rows for one USDOT, newest first, with the legal name attached.
+
+    The timezone columns come back as epoch milliseconds: DuckDB's Python conversion of
+    ``TIMESTAMP WITH TIME ZONE`` needs pytz, and this service runs without it. A
+    generation whose ledger has no filing column answers null, so the browser keeps its
+    local read instead of reading a missing file as an empty ledger. An empty row list
+    is a confirmed miss for this USDOT.
+    """
+    path = directory / "changes.parquet"
+    if not path.is_file():
+        return {"dot": dot, "rows": None, "sections": {"changes": False}}
+    with duckdb.connect() as con:
+        present = file_columns(con, path)
+        if not {"dot", "category", "change_id"} <= present:
+            return {"dot": dot, "rows": None, "sections": {"changes": False}}
+        result = con.execute("""
+            SELECT change_id, dot, category, change_type, title, description, st,
+              CAST(epoch_ms(source_updated_at) AS BIGINT) AS source_updated_at,
+              CAST(epoch_ms(event_date) AS BIGINT) AS event_date,
+              old_value, new_value,
+              CAST(epoch_ms(first_observed_at) AS BIGINT) AS first_observed_at,
+              source_dataset
+            FROM read_parquet(?)
+            WHERE dot = ? AND category IN (SELECT unnest(?))
+            ORDER BY coalesce(source_updated_at, first_observed_at) DESC NULLS LAST,
+              first_observed_at DESC NULLS LAST, change_id ASC
+            LIMIT ?
+        """, [str(path), dot, list(FILING_CHANGE_CATEGORIES), limit])
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, map(json_ready, row))) for row in result.fetchall()]
+        # One profile row per USDOT, so the name lookup cannot multiply the ledger.
+        name = None
+        state = None
+        if (directory / "carriers_details.parquet").is_file():
+            profile = con.execute(
+                "SELECT name, st FROM read_parquet(?) WHERE dot = ? LIMIT 1",
+                [str(directory / "carriers_details.parquet"), dot],
+            ).fetchone()
+            if profile:
+                name, state = profile[0], profile[1]
+    for row in rows:
+        row["carrier_name"] = str(name).strip() if name and str(name).strip() else "(Carrier name unavailable)"
+        # coalesce(ch.st, c.st): only a null ledger state falls back to the profile state.
+        if row.get("st") is None and state is not None:
+            row["st"] = str(state)
+    return {"dot": dot, "rows": rows, "sections": {"changes": True}}
+
+
 def _query_detail(query: dict[str, list[str]]) -> tuple[int, dict]:
     values = query.get("dot", [])
     if len(values) != 1 or not re.fullmatch(r"[0-9]{1,10}", values[0]):
@@ -1010,6 +1070,11 @@ def _query_detail(query: dict[str, list[str]]) -> tuple[int, dict]:
             names = [column[0] for column in result.description]
             violations = [dict(zip(names, map(json_ready, row))) for row in result.fetchall()]
         return 200, {'dot': dot, 'violations': violations, 'sections': {'violations': True}}
+    if 'changes' in query:
+        if query['changes'] != ['1']:
+            raise ValueError('changes must be 1')
+        limit = parse_int_param(query.get('limit', []), 'limit', 500, 500)
+        return 200, carrier_changes(directory, dot, limit)
     if 'equipment' in query:
         if query['equipment'] != ['1']:
             raise ValueError('equipment must be 1')

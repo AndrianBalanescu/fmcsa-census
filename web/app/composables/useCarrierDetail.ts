@@ -618,3 +618,54 @@ export async function readCarrierDetail(dotNumber: number): Promise<CarrierDetai
   if (!detail && detailCache.get(key) === task) detailCache.delete(key)
   return current() ? detail : null
 }
+
+export interface CarrierChangePage {
+  /** Filing-ledger rows for this USDOT, newest first. Null when the file is absent. */
+  rows: Array<Record<string, unknown>> | null
+  /** False when the selected publication carries no ledger file. */
+  changesPresent: boolean
+}
+
+const changePageCache = new Map<string, Promise<CarrierChangePage | null>>()
+
+/**
+ * Filing-ledger rows for one USDOT from the shared query server.
+ *
+ * The record's "Filing changes" block used to read the whole national ledger and then
+ * the whole national profile file (about 9 MB and 202 MB) to print a name beside each
+ * change; this answers both from one small response. Null means the server cannot
+ * answer, so the caller keeps its local read; an empty list with `changesPresent` is a
+ * confirmed miss for this USDOT.
+ */
+export async function readCarrierChanges(dotNumber: number, limit: number): Promise<CarrierChangePage | null> {
+  if (import.meta.server) return null
+  const dot = dotNumber
+  if (!Number.isSafeInteger(dot) || dot <= 0 || dot > 0xffffffff) return null
+  const rows = Math.max(1, Math.min(500, Math.floor(limit) || 500))
+  const context = await selectedServer()
+  if (!context) return null
+  const key = `${context.selected.generation}|${context.selected.manifestSha256}|${dot}|${rows}`
+  let task = changePageCache.get(key)
+  if (!task) {
+    task = verifiedRequest(`&changes=1&limit=${rows}`, dot, (body): body is Record<string, unknown> & { rows: Array<Record<string, unknown>> | null; sections: { changes: boolean } } => {
+      if (!isRecord(body.sections) || typeof body.sections.changes !== 'boolean') return false
+      if (!body.sections.changes) return body.rows === null
+      if (!Array.isArray(body.rows) || body.rows.length > rows) return false
+      return body.rows.every(row => isPrimitiveRow(row) && row.dot === dot
+        && typeof row.change_id === 'string' && typeof row.category === 'string'
+        && typeof row.change_type === 'string' && typeof row.title === 'string'
+        && typeof row.description === 'string' && typeof row.source_dataset === 'string'
+        && typeof row.carrier_name === 'string'
+        && (row.st === null || typeof row.st === 'string')
+        && (row.old_value === null || typeof row.old_value === 'string')
+        && (row.new_value === null || typeof row.new_value === 'string')
+        && ['source_updated_at', 'event_date', 'first_observed_at'].every(field =>
+          row[field] === null || (Number.isSafeInteger(row[field]) && (row[field] as number) >= 0)))
+    }).then(body => body
+      ? { rows: body.rows as Array<Record<string, unknown>> | null, changesPresent: body.sections.changes }
+      : null)
+    changePageCache.set(key, task)
+    if (changePageCache.size > MAX_CACHE_ENTRIES) changePageCache.delete(changePageCache.keys().next().value!)
+  }
+  return task
+}

@@ -5,6 +5,7 @@ import { availableColumns } from './datasetSchema'
 import { sqlLiteral } from '../carrierSql'
 import { siteUrl } from '../useSiteUrl'
 import { resolveDataSource, withDatasetCacheFallback } from '../useDatasetCache'
+import { readCarrierChanges } from '../useCarrierDetail'
 import { CENSUS_COMPANY_CHANGE_TYPES } from '../useCensusCompanyFields'
 
 export interface CarrierChange {
@@ -76,6 +77,34 @@ async function getCarrierChangesInner(options: {
   }
   if (options.offset !== undefined && (!Number.isSafeInteger(options.offset) || options.offset < 0 || options.offset > 9007199254740991)) {
     throw new Error('Invalid change-feed offset')
+  }
+  // The record's "Filing changes" block asks for one USDOT with no window, no category
+  // filter and no offset. The shared query server answers those rows together with the
+  // legal name, so the card no longer downloads the national ledger (9 MB) and the
+  // national profile file (202 MB) it joined for that name. Anything else, a server
+  // that cannot answer and a generation without the file keep the local read.
+  const unfiltered = options.category === undefined || options.category === 'all'
+  if (options.dot !== undefined && options.windowDays == null && unfiltered &&
+      (options.offset ?? 0) === 0 && (options.limit ?? 500) <= 500) {
+    const page = await readCarrierChanges(options.dot, options.limit ?? 500)
+    if (page?.changesPresent && page.rows) {
+      return page.rows.map(row => ({
+        change_id: String(row.change_id),
+        dot: Number(row.dot),
+        category: String(row.category),
+        change_type: String(row.change_type),
+        title: String(row.title ?? ''),
+        description: String(row.description ?? ''),
+        source_updated_at: row.source_updated_at == null ? null : normalizeChangeTimestamp(row.source_updated_at),
+        event_date: row.event_date == null ? null : normalizeChangeTimestamp(row.event_date),
+        old_value: row.old_value == null ? null : String(row.old_value),
+        new_value: row.new_value == null ? null : String(row.new_value),
+        first_observed_at: row.first_observed_at == null ? null : normalizeChangeTimestamp(row.first_observed_at),
+        source_dataset: String(row.source_dataset ?? ''),
+        carrier_name: String(row.carrier_name || '(Carrier name unavailable)'),
+        st: row.st == null ? null : String(row.st),
+      }))
+    }
   }
   if (options.dot !== undefined && (!Number.isSafeInteger(options.dot) || options.dot <= 0 || options.dot > 4294967295)) {
     throw new Error('Invalid carrier USDOT')
