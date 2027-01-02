@@ -669,3 +669,105 @@ export async function readCarrierChanges(dotNumber: number, limit: number): Prom
   }
   return task
 }
+
+export interface CarrierShipperPage {
+  /** Shipper rows recorded on this USDOT's inspections, ranked as the browser read ranks them. */
+  rows: Array<{ dot: number; shipper: string; loads: number; last_date: number }> | null
+  /** False when the selected publication carries no shipper file. */
+  shippersPresent: boolean
+}
+
+const shipperPageCache = new Map<string, Promise<CarrierShipperPage | null>>()
+
+/**
+ * Shipper rows for one USDOT from the shared query server.
+ *
+ * The opened card asked for these by reading the whole 30 MB national shipper file.
+ * The server answers the same rows by USDOT; the caller still canonicalizes and
+ * re-ranks them exactly as its local read does, so the labels and counts are
+ * unchanged. Null means the server cannot answer and the caller keeps its local read.
+ */
+export async function readCarrierShippers(dotNumber: number, limit: number): Promise<CarrierShipperPage | null> {
+  if (import.meta.server) return null
+  const dot = dotNumber
+  if (!Number.isSafeInteger(dot) || dot <= 0 || dot > 0xffffffff) return null
+  const rows = Math.max(1, Math.min(400, Math.floor(limit) || 40))
+  const context = await selectedServer()
+  if (!context) return null
+  const key = `${context.selected.generation}|${context.selected.manifestSha256}|${dot}|${rows}`
+  let task = shipperPageCache.get(key)
+  if (!task) {
+    task = verifiedRequest(`&shippers=1&limit=${rows}`, dot, (body): body is Record<string, unknown> & { rows: Array<Record<string, unknown>> | null; sections: { shippers: boolean } } => {
+      if (!isRecord(body.sections) || typeof body.sections.shippers !== 'boolean') return false
+      if (!body.sections.shippers) return body.rows === null
+      if (!Array.isArray(body.rows) || body.rows.length > rows) return false
+      return body.rows.every(row => isPrimitiveRow(row) && row.dot === dot
+        && typeof row.shipper === 'string'
+        && Number.isSafeInteger(row.loads) && (row.loads as number) >= 0
+        && Number.isSafeInteger(row.last_date) && (row.last_date as number) >= 0)
+    }).then(body => body
+      ? {
+          rows: (body.rows as Array<Record<string, unknown>> | null)?.map(row => ({
+            dot: Number(row.dot),
+            shipper: String(row.shipper ?? ''),
+            loads: Number(row.loads ?? 0),
+            last_date: Number(row.last_date ?? 0),
+          })) ?? null,
+          shippersPresent: body.sections.shippers,
+        }
+      : null)
+    shipperPageCache.set(key, task)
+    if (shipperPageCache.size > MAX_CACHE_ENTRIES) shipperPageCache.delete(shipperPageCache.keys().next().value!)
+  }
+  return task
+}
+
+const nameCache = new Map<string, Promise<Map<number, string> | null>>()
+
+/**
+ * Legal names for a list of USDOTs from the shared query server.
+ *
+ * The opened card read the whole 202 MB profile file just to name the other carriers
+ * that recorded the same VIN. Null means the server cannot answer, so the caller keeps
+ * its local read; an empty map from an answered request is a confirmed miss.
+ */
+export async function readCarrierNames(dots: number[]): Promise<Map<number, string> | null> {
+  if (import.meta.server) return null
+  const clean = [...new Set(dots.filter(dot => Number.isSafeInteger(dot) && dot > 0 && dot <= 0xffffffff))].sort((a, b) => a - b)
+  if (!clean.length || clean.length > 50) return null
+  const context = await selectedServer()
+  if (!context) return null
+  const key = `${context.selected.generation}|${context.selected.manifestSha256}|${clean.join(',')}`
+  let task = nameCache.get(key)
+  if (!task) {
+    task = (async () => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
+      try {
+        const response = await fetch(`${context.base}/api/carrier-names?dots=${clean.join(',')}`, { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) return null
+        const body: unknown = await response.json()
+        if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
+        if (!isRecord(body.sections) || typeof body.sections.names !== 'boolean') return null
+        if (!body.sections.names) return null
+        if (!isRecord(body.names)) return null
+        const names = new Map<number, string>()
+        for (const dot of clean) {
+          const value = body.names[String(dot)]
+          if (typeof value !== 'string' || !value.trim()) continue
+          names.set(dot, value.trim())
+        }
+        const latest = await currentPublication(controller.signal)
+        if (!latest || !samePublication(latest, context.selected) || !context.current()) return null
+        return names
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
+    })()
+    nameCache.set(key, task)
+    if (nameCache.size > MAX_CACHE_ENTRIES) nameCache.delete(nameCache.keys().next().value!)
+  }
+  return task
+}

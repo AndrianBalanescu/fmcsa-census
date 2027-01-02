@@ -2,7 +2,7 @@ import type * as DuckDB from '@duckdb/duckdb-wasm'
 import { getDuckDB, queryDuckDB } from './duckdb/connection'
 import { availableColumns, colExpr } from './duckdb/datasetSchema'
 import { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere, pulseSource, runOrder, runOrderNewestFirst, type InspectionRecord } from './duckdb/inspectionHistory'
-import { readCarrierDetail, readCarrierRunLengthsBatch, readCarrierSignalRows } from './useCarrierDetail'
+import { readCarrierDetail, readCarrierRunLengthsBatch, readCarrierShippers, readCarrierSignalRows } from './useCarrierDetail'
 export { availableColumns } from './duckdb/datasetSchema'
 export { getCarrierInspectionsBetween, getCarrierInspectionsOnDate, getCarrierInspectionHistory, queryCarrierInspectionsWhere } from './duckdb/inspectionHistory'
 export type { InspectionRecord } from './duckdb/inspectionHistory'
@@ -725,31 +725,50 @@ export async function getCarrierShippers(dotNumber: number, limit = 20): Promise
   const cleanDot = Math.floor(Number(dotNumber))
   if (!cleanDot || cleanDot <= 0) return []
 
-  const { db, conn } = await getDuckDB()
-  const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
-  const shippersSource = `'${shippersUrl}'`
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
+  const fetchCap = Math.min(400, Math.max(safeLimit * 2, 40))
+  // The opened card used to read the whole 30 MB national shipper file for one USDOT.
+  // The shared query server answers the same rows; the local read stays for a
+  // generation without the file or a server that does not answer.
+  const served = await readCarrierShippers(cleanDot, fetchCap)
+  let rawRows: Array<{ dot: number; shipper: string; loads: number; lastDate: number }>
+  if (served?.shippersPresent && served.rows) {
+    rawRows = served.rows.map(row => ({
+      dot: row.dot,
+      shipper: row.shipper,
+      loads: row.loads,
+      lastDate: row.last_date,
+    }))
+  } else {
+    const { db, conn } = await getDuckDB()
+    const shippersUrl = await resolveDataSource(db, 'carrier_shippers.parquet')
+    const shippersSource = `'${shippersUrl}'`
+    try {
+      const sql = `
+        SELECT 
+          dot::BIGINT as dot,
+          shipper,
+          loads::INTEGER as loads,
+          last_date::INTEGER as last_date
+        FROM ${shippersSource}
+        WHERE dot = ${cleanDot}
+        ORDER BY loads DESC, last_date DESC
+        LIMIT ${fetchCap}
+      `
+      const res = await conn.query(sql)
+      rawRows = res.toArray().map((r: any) => ({
+        dot: Number(r.dot),
+        shipper: String(r.shipper || ''),
+        loads: Number(r.loads || 0),
+        lastDate: Number(r.last_date || 0)
+      }))
+    } catch (err) {
+      console.warn(`Could not query shipper network for DOT ${cleanDot}:`, err)
+      return []
+    }
+  }
 
   try {
-    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
-    const fetchCap = Math.min(400, Math.max(safeLimit * 2, 40))
-    const sql = `
-      SELECT 
-        dot::BIGINT as dot,
-        shipper,
-        loads::INTEGER as loads,
-        last_date::INTEGER as last_date
-      FROM ${shippersSource}
-      WHERE dot = ${cleanDot}
-      ORDER BY loads DESC, last_date DESC
-      LIMIT ${fetchCap}
-    `
-    const res = await conn.query(sql)
-    const rawRows = res.toArray().map((r: any) => ({
-      dot: Number(r.dot),
-      shipper: String(r.shipper || ''),
-      loads: Number(r.loads || 0),
-      lastDate: Number(r.last_date || 0)
-    }))
 
     // Deduplicate and canonicalize variants (e.g. XPO, XPO LOGISTICS, XPOLOGISTICS -> XPO LOGISTICS)
     const grouped = new Map<string, { dot: number; shipper: string; loads: number; lastDate: number }>()

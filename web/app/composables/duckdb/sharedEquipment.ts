@@ -4,6 +4,7 @@ import { availableColumns } from './datasetSchema'
 import { sqlLiteral } from '../carrierSql'
 import { ddMonYyToDateSql } from '../federalDates'
 import { resolveDataSource } from '../useDatasetCache'
+import { readCarrierNames } from '../useCarrierDetail'
 
 export interface SharedEquipmentHit {
   vin: string
@@ -85,10 +86,19 @@ export async function getSharedEquipment(dot: number, vins: string[], signal?: A
   const dots = [...new Set(raw.map(r => Number(r.dot)).filter(n => Number.isSafeInteger(n) && n > 0))]
   const names = new Map<number, string>()
   if (dots.length) {
-    const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
-    const details = sqlLiteral(detailsUrl)
-    const named = await queryDuckDB(`SELECT dot, name FROM '${details}' WHERE dot IN (${dots.join(',')})`, { signal })
-    for (const row of named.toArray() as Array<Record<string, unknown>>) names.set(Number(row.dot), String(row.name || ''))
+    // The opened card used to read the whole 202 MB national profile file just to
+    // name the other carriers that recorded the same VIN. The shared query server
+    // answers the same names; the local read stays for a generation without the
+    // file or a server that does not answer.
+    const served = await readCarrierNames(dots)
+    if (served) {
+      for (const [dot, name] of served) names.set(dot, name)
+    } else {
+      const detailsUrl = await resolveDataSource(db, 'carriers_details.parquet')
+      const details = sqlLiteral(detailsUrl)
+      const named = await queryDuckDB(`SELECT dot, name FROM '${details}' WHERE dot IN (${dots.join(',')})`, { signal })
+      for (const row of named.toArray() as Array<Record<string, unknown>>) names.set(Number(row.dot), String(row.name || ''))
+    }
   }
   return raw.map(row => ({
     vin: String(row.vin_norm || ''),

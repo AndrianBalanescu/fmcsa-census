@@ -994,6 +994,56 @@ FILING_CHANGE_CATEGORIES = (
 )
 
 
+def carrier_names(directory: Path, dots: list[int]) -> dict:
+    """Legal name for each requested USDOT from the profile file.
+
+    The card used to read the whole 202MB profile file for the names of the other
+    carriers sharing a VIN. One small response answers the same lookup, and a
+    generation without the file answers ``names: null`` so the browser keeps its
+    local read instead of reading a missing file as unnamed carriers.
+    """
+    path = directory / "carriers_details.parquet"
+    if not path.is_file():
+        return {"names": None, "sections": {"names": False}}
+    with duckdb.connect() as con:
+        present = file_columns(con, path)
+        if not {"dot", "name"} <= present:
+            return {"names": None, "sections": {"names": False}}
+        result = con.execute(
+            "SELECT dot, name FROM read_parquet(?) WHERE dot IN (SELECT unnest(?))",
+            [str(path), list(dots)],
+        )
+        names = {int(d): str(n).strip() for d, n in result.fetchall()
+                 if d is not None and n is not None and str(n).strip()}
+    return {"names": names, "sections": {"names": True}}
+
+
+def carrier_shippers(directory: Path, dot: int, limit: int) -> dict:
+    """Shipper rows recorded on this USDOT's inspections, ranked like the browser read.
+
+    ``limit`` is the raw row cap the browser fetches before it canonicalizes and
+    re-ranks, so the browser can group the rows exactly as its local read does. A
+    generation without the file answers ``rows: null``, never an empty list.
+    """
+    path = directory / "carrier_shippers.parquet"
+    if not path.is_file():
+        return {"dot": dot, "rows": None, "sections": {"shippers": False}}
+    with duckdb.connect() as con:
+        present = file_columns(con, path)
+        if not {"dot", "shipper", "loads", "last_date"} <= present:
+            return {"dot": dot, "rows": None, "sections": {"shippers": False}}
+        result = con.execute("""
+            SELECT dot, shipper, loads::INTEGER AS loads, last_date::INTEGER AS last_date
+            FROM read_parquet(?)
+            WHERE dot = ?
+            ORDER BY loads DESC, last_date DESC
+            LIMIT ?
+        """, [str(path), dot, limit])
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, map(json_ready, row))) for row in result.fetchall()]
+    return {"dot": dot, "rows": rows, "sections": {"shippers": True}}
+
+
 def carrier_changes(directory: Path, dot: int, limit: int) -> dict:
     """Filing-ledger rows for one USDOT, newest first, with the legal name attached.
 
@@ -1075,6 +1125,11 @@ def _query_detail(query: dict[str, list[str]]) -> tuple[int, dict]:
             raise ValueError('changes must be 1')
         limit = parse_int_param(query.get('limit', []), 'limit', 500, 500)
         return 200, carrier_changes(directory, dot, limit)
+    if 'shippers' in query:
+        if query['shippers'] != ['1']:
+            raise ValueError('shippers must be 1')
+        limit = parse_int_param(query.get('limit', []), 'limit', 40, 400)
+        return 200, carrier_shippers(directory, dot, limit)
     if 'equipment' in query:
         if query['equipment'] != ['1']:
             raise ValueError('equipment must be 1')
@@ -1302,7 +1357,7 @@ class Handler(BaseHTTPRequestHandler):
                 "load": load_state(),
             })
             return
-        if route in ("/api/pulse", "/api/run-lengths", "/api/carrier-signals"):
+        if route in ("/api/pulse", "/api/run-lengths", "/api/carrier-signals", "/api/carrier-names"):
             try:
                 check_rate_limit(self.client_key())
                 values = query.get("dots", [])
@@ -1320,6 +1375,8 @@ class Handler(BaseHTTPRequestHandler):
                         payload = carrier_pulse(data_dir(), dots)
                     elif route == "/api/carrier-signals":
                         payload = carrier_signal_rows(data_dir(), dots)
+                    elif route == "/api/carrier-names":
+                        payload = carrier_names(data_dir(), dots)
                     else:
                         payload = carrier_run_lengths(data_dir(), dots)
                     payload = {**payload, "publication": pinned_identity()}
@@ -1372,7 +1429,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(status, payload)
             return
         if name not in RESOURCES and name != "carrier-detail":
-            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/carrier-detail", "/api/carrier-signals", "/api/health", "/api/load"]})
+            self._send(404, {"error": "unknown route", "routes": [f"/api/{item}" for item in RESOURCES] + ["/api/search", "/api/carrier-detail", "/api/carrier-signals", "/api/carrier-names", "/api/health", "/api/load"]})
             return
         try:
             check_rate_limit(self.client_key())
