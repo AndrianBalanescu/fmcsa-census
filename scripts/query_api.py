@@ -811,7 +811,8 @@ def carrier_signal_rows(directory: Path, dots: list[int]) -> dict:
     already reads. A generation without either file answers null for that section,
     so the browser keeps its local path instead of reading a missing file as zero.
     """
-    out: dict = {"signals": None, "trailers": None, "sections": {"signals": False, "trailers": False}}
+    out: dict = {"signals": None, "trailers": None, "runPlaces": None,
+                 "sections": {"signals": False, "trailers": False, "runPlaces": False}}
     with duckdb.connect() as con:
         signals = directory / "carrier_signals.parquet"
         if signals.is_file():
@@ -826,6 +827,33 @@ def carrier_signal_rows(directory: Path, dots: list[int]) -> dict:
                 rows[str(record["dot"])] = record
             out["signals"] = rows
             out["sections"]["signals"] = True
+            # The rank of each requested USDOT's longest vehicle- and driver-clear run
+            # among the carriers that have one. The browser used to read the whole
+            # 18MB national signal file to compute this one rank. The pool is scanned
+            # once here, so a card open costs one narrow response instead.
+            placed = con.execute("""
+                WITH v AS (
+                  SELECT dot, rank() OVER (ORDER BY run_vclear DESC)::INTEGER AS place,
+                    count(*) OVER ()::INTEGER AS carriers
+                  FROM read_parquet(?) WHERE run_vclear IS NOT NULL
+                ),
+                d AS (
+                  SELECT dot, rank() OVER (ORDER BY run_dclear DESC)::INTEGER AS place,
+                    count(*) OVER ()::INTEGER AS carriers
+                  FROM read_parquet(?) WHERE run_dclear IS NOT NULL
+                )
+                SELECT x.dot, v.place AS v_place, v.carriers AS v_carriers,
+                  d.place AS d_place, d.carriers AS d_carriers
+                FROM (SELECT unnest(?) AS dot) x
+                LEFT JOIN v ON v.dot = x.dot
+                LEFT JOIN d ON d.dot = x.dot
+            """, [str(signals), str(signals), dots])
+            place_names = [column[0] for column in placed.description]
+            out["runPlaces"] = {
+                str(record.pop("dot")): record
+                for record in (dict(zip(place_names, map(json_ready, row))) for row in placed.fetchall())
+            }
+            out["sections"]["runPlaces"] = True
         trailers = directory / "trailer_seen.parquet"
         if trailers.is_file():
             result = con.execute(

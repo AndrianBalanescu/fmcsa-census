@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, ref, watch } from 'vue'
 import { getCarrierInspectionPulse, type InspectionPulseDay } from '~/composables/useInspectionPulse'
-import { getClearRunPlaces, getHistoryRunLengths, historyRunsReady, whenHistoryRunsReady, type HistoryOosRun, type HistoryRunSpan, type RunPlace } from '~/composables/useDuckDB'
+import { getClearRunPlaces, getHistoryRunLengths, type HistoryOosRun, type HistoryRunSpan, type RunPlace } from '~/composables/useDuckDB'
 import { formatDate } from '~/composables/useCarrierPresentation'
 const props = defineProps<{ dot: number; compact?: boolean; tall?: boolean; lastInsp?: string | null; lastCrash?: string | null; places?: boolean }>()
 const emit = defineEmits<{
@@ -329,26 +329,17 @@ async function load() {
   if (!props.compact && props.places !== false) void loadPlaces()
 }
 async function loadPlaces() {
-  if (!historyRunsReady()) return
   placeState.value = 'loading'
   const places = await getClearRunPlaces(props.dot)
   vehiclePlace.value = places.vehicle
   driverPlace.value = places.driver
   placeState.value = 'ready'
 }
-// The ready probe starts the national carrier_signals file. Only a pulse that may
-// print a rank asks for it, so a compact list row never pulls that file.
-let stopRunWatch = props.compact ? undefined : whenHistoryRunsReady(() => {
-  if (props.places !== false && placeState.value !== 'ready') void loadPlaces()
-})
-function stopRunProbe() {
-  stopRunWatch?.()
-  stopRunWatch = undefined
-}
-onBeforeUnmount(stopRunProbe)
+// No readiness probe here: it started the national carrier_signals file. The place
+// lookup asks the shared query server first, and the local scan runs only when that
+// answer is unavailable.
 watch(() => props.places, (allowed) => {
   if (allowed === false || props.compact || placeState.value === 'ready') return
-  if (!stopRunWatch) stopRunWatch = whenHistoryRunsReady(() => { void loadPlaces() })
   void loadPlaces()
 })
 watch(() => props.dot, () => { void load() }, { immediate: true })

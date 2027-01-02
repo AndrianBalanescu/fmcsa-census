@@ -1996,6 +1996,17 @@ function mapClearRunPlaces(rows: Array<Record<string, unknown>>, dots: number[])
  *  Place 1 is the longest run in the history file; ties share the place.
  *  Null per kind means the run data is not available or this USDOT has no such run. */
 async function readClearRunPlaces(dots: number[]): Promise<Map<number, ClearRunPlaces>> {
+  // The rank is a count over the whole carrier pool, so the browser used to read the
+  // whole 18MB national signal file for one card. The shared query server answers the
+  // same rank; the local scan stays for a generation without that answer.
+  const served = await readCarrierSignalRows(dots)
+  if (served?.runPlacesPresent && served.runPlaces) {
+    const out = new Map<number, ClearRunPlaces>()
+    for (const dot of dots) {
+      out.set(dot, served.runPlaces.get(dot) ?? { vehicle: null, driver: null })
+    }
+    return out
+  }
   const signals = await signalsSource()
   if (signals) {
     const { conn } = await getDuckDB()

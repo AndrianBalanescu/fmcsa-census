@@ -270,10 +270,20 @@ export interface CarrierSignalBatch {
   /** False when that file is absent from the selected publication. */
   signalsPresent: boolean
   trailersPresent: boolean
+  /** Rank of each USDOT's longest vehicle- and driver-clear run among carriers that have one.
+   *  An explicit null is a USDOT the server answered with no run data. */
+  runPlaces: Map<number, { vehicle: RunPlace | null; driver: RunPlace | null } | null> | null
+  runPlacesPresent: boolean
+}
+
+export interface RunPlace {
+  place: number
+  carriers: number
 }
 
 const signalRowCache = new Map<string, Record<string, unknown> | null>()
 const trailerRowCache = new Map<string, { trailers: number; shared: number } | null>()
+const runPlaceRowCache = new Map<string, { vehicle: RunPlace | null; driver: RunPlace | null } | null>()
 const signalWaiters = new Map<number, { promise: Promise<void>; settle: () => void }>()
 let signalQueue: number[] = []
 let signalFlush: Promise<void> | null = null
@@ -303,20 +313,24 @@ export async function readCarrierSignalRows(dots: number[]): Promise<CarrierSign
   if (signalServerOk !== true) return null
   const signals = new Map<number, Record<string, unknown>>()
   const trailers = new Map<number, { trailers: number; shared: number }>()
+  const runPlaces = new Map<number, { vehicle: RunPlace | null; driver: RunPlace | null } | null>()
   for (const dot of clean) {
     const row = signalRowCache.get(`${prefix}|${dot}`)
     if (row) signals.set(dot, row)
     const trailer = trailerRowCache.get(`${prefix}|${dot}`)
     if (trailer) trailers.set(dot, trailer)
+    const place = runPlaceRowCache.get(`${prefix}|${dot}`)
+    if (place !== undefined) runPlaces.set(dot, place)
   }
   return {
-    signals, trailers,
+    signals, trailers, runPlaces,
     signalsPresent: signalSections?.signals ?? true,
     trailersPresent: signalSections?.trailers ?? true,
+    runPlacesPresent: signalSections?.runPlaces ?? false,
   }
 }
 
-let signalSections: { signals: boolean; trailers: boolean } | null = null
+let signalSections: { signals: boolean; trailers: boolean; runPlaces?: boolean } | null = null
 /** Epoch ms before which a failed server answer is not tried again, so one rejection
  *  does not turn every later caller into another request. */
 let signalCooldownUntil = 0
@@ -367,6 +381,14 @@ async function fetchSignalRows(dots: number[]): Promise<void> {
   signalCooldownUntil = Date.now() + 5000
 }
 
+/** A rank is a count over the whole carrier pool; a missing one is not rank zero. */
+function runPlaceOf(row: Record<string, unknown>, placeKey: string, carriersKey: string): RunPlace | null {
+  const place = row[placeKey]
+  const carriers = row[carriersKey]
+  if (!Number.isSafeInteger(place) || !Number.isSafeInteger(carriers)) return null
+  return { place: place as number, carriers: carriers as number }
+}
+
 type SignalFetchOutcome = 'ok' | 'rate-limited' | 'unavailable'
 
 async function attemptSignalRows(
@@ -384,20 +406,28 @@ async function attemptSignalRows(
       || !isRecord(body.sections) || typeof body.sections.signals !== 'boolean'
       || typeof body.sections.trailers !== 'boolean'
       || (body.signals != null && !isRecord(body.signals))
-      || (body.trailers != null && !isRecord(body.trailers))) return 'unavailable'
+      || (body.trailers != null && !isRecord(body.trailers))
+      || (body.runPlaces != null && !isRecord(body.runPlaces))
+      || (body.sections.runPlaces !== undefined && typeof body.sections.runPlaces !== 'boolean')) return 'unavailable'
     const latest = await currentPublication(controller.signal)
     if (!latest || !samePublication(latest, context.selected) || !context.current()) return 'unavailable'
     const prefix = `${context.selected.generation}|${context.selected.manifestSha256}`
     const signals = body.signals as Record<string, unknown> | null
     const trailers = body.trailers as Record<string, unknown> | null
+    const runPlaces = body.runPlaces as Record<string, unknown> | null
     for (const dot of dots) {
       const key = `${prefix}|${dot}`
       const row = signals?.[String(dot)]
       signalRowCache.set(key, isRecord(row) ? row : null)
       const trailer = trailers?.[String(dot)]
       trailerRowCache.set(key, isRecord(trailer) ? { trailers: Number(trailer.trailers || 0), shared: Number(trailer.shared || 0) } : null)
+      const place = runPlaces?.[String(dot)]
+      runPlaceRowCache.set(key, isRecord(place) ? {
+        vehicle: runPlaceOf(place, 'v_place', 'v_carriers'),
+        driver: runPlaceOf(place, 'd_place', 'd_carriers'),
+      } : null)
     }
-    signalSections = { signals: body.sections.signals as boolean, trailers: body.sections.trailers as boolean }
+    signalSections = { signals: body.sections.signals as boolean, trailers: body.sections.trailers as boolean, runPlaces: body.sections.runPlaces === true }
     return 'ok'
   } catch {
     return 'unavailable'
@@ -429,6 +459,29 @@ const pulseBatchCache = new Map<string, Promise<Map<number, PulseDay[]> | null>>
  * Daily pulse for several USDOTs in one server request. Callers that ask in the same tick share it,
  * so a list of rows costs one request instead of one per row. Null means use the local path.
  */
+/** Epoch ms before which a rate-limited endpoint is not asked again. Per endpoint, so a
+ *  rejected pulse does not silence run-lengths. */
+const batchCooldown = new Map<string, number>()
+
+/**
+ * One rejected batch is this browser's own burst, so it is worth one short retry;
+ * a second rejection cools that endpoint down for five seconds, so a 429 does not
+ * become the national file on every later caller.
+ */
+async function withRateLimitRetry<T>(key: string, run: () => Promise<T | 'rate-limited' | null>): Promise<T | null> {
+  if (Date.now() < (batchCooldown.get(key) ?? 0)) return null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 800))
+    const outcome = await run()
+    if (outcome === 'rate-limited') continue
+    if (outcome === null) { batchCooldown.set(key, Date.now() + 5000); return null }
+    batchCooldown.delete(key)
+    return outcome
+  }
+  batchCooldown.set(key, Date.now() + 5000)
+  return null
+}
+
 export async function readCarrierPulseBatch(dots: number[]): Promise<Map<number, PulseDay[]> | null> {
   const clean = [...new Set(dots.filter(dot => Number.isSafeInteger(dot) && dot > 0 && dot <= 0xffffffff))].sort((a, b) => a - b)
   if (!clean.length) return null
@@ -442,7 +495,7 @@ export async function readCarrierPulseBatch(dots: number[]): Promise<Map<number,
     const key = `${context.selected.generation}|${context.selected.manifestSha256}|${chunk.join(',')}`
     let task = pulseBatchCache.get(key)
     if (!task) {
-      task = verifiedBatch(chunk, context).then(body => {
+      task = withRateLimitRetry('pulse', () => verifiedBatch(chunk, context)).then(body => {
         if (!body) return null
         const found = new Map<number, PulseDay[]>()
         for (const dot of chunk) {
@@ -465,11 +518,12 @@ export async function readCarrierPulseBatch(dots: number[]): Promise<Map<number,
   return out
 }
 
-async function verifiedBatch(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Array<Record<string, unknown>>> | null> {
+async function verifiedBatch(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Array<Record<string, unknown>>> | 'rate-limited' | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
     const response = await fetch(`${context.base}/api/pulse?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (response.status === 429) return 'rate-limited'
     if (!response.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
@@ -522,7 +576,7 @@ export async function readCarrierRunLengthsBatch(dots: number[]): Promise<Map<nu
     const key = `${context.selected.generation}|${context.selected.manifestSha256}|${chunk.join(',')}`
     let task = runLengthCache.get(key)
     if (!task) {
-      task = verifiedRunLengths(chunk, context).then(body => {
+      task = withRateLimitRetry('run-lengths', () => verifiedRunLengths(chunk, context)).then(body => {
         if (!body) return null
         const found = new Map<number, Record<string, unknown>>()
         for (const dot of chunk) {
@@ -545,11 +599,12 @@ export async function readCarrierRunLengthsBatch(dots: number[]): Promise<Map<nu
   return out
 }
 
-async function verifiedRunLengths(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Record<string, unknown>> | null> {
+async function verifiedRunLengths(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Record<string, unknown>> | 'rate-limited' | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
     const response = await fetch(`${context.base}/api/run-lengths?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (response.status === 429) return 'rate-limited'
     if (!response.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
