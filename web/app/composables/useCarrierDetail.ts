@@ -207,14 +207,51 @@ async function selectedServer(): Promise<{ base: string; selected: PublicationId
   }
 }
 
+/** The server allows two concurrent requests per address (QUERY_MAX_PER_IP, default 2),
+ *  and one card open fires four reads at once (detail, signals, pulse, run-lengths), so
+ *  two got 429 and their callers fell back to the 30 MB shipper and 18 MB signal files.
+ *  This gate keeps at most two in flight from this page and retries one 429 after 800 ms. */
+const SERVER_CONCURRENCY = 2
+let serverActive = 0
+const serverWaiters: Array<() => void> = []
+
+function takeServerSlot(): Promise<void> {
+  if (serverActive < SERVER_CONCURRENCY) {
+    serverActive += 1
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => { serverWaiters.push(resolve) })
+}
+
+function releaseServerSlot(): void {
+  const next = serverWaiters.shift()
+  if (next) next()
+  else serverActive = Math.max(0, serverActive - 1)
+}
+
+/** Fetch through the two-slot gate, retrying one 429 the way the batches already do. */
+async function serverFetch(url: string, init: RequestInit): Promise<Response | null> {
+  await takeServerSlot()
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 800))
+      const response = await fetch(url, init)
+      if (response.status !== 429) return response
+    }
+    return null
+  } finally {
+    releaseServerSlot()
+  }
+}
+
 async function verifiedRequest<T>(url: string, dot: number, isPayload: (body: Record<string, unknown>) => body is Record<string, unknown> & T): Promise<T | null> {
   const context = await selectedServer()
   if (!context) return null
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await fetch(`${context.base}/api/carrier-detail?dot=${dot}${url}`, { cache: 'no-store', signal: controller.signal })
-    if (!response.ok) return null
+    const response = await serverFetch(`${context.base}/api/carrier-detail?dot=${dot}${url}`, { cache: 'no-store', signal: controller.signal })
+    if (!response?.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.dot !== dot || !answersSelectedPublication(body, context.selected)
       || !isPayload(body)) return null
@@ -365,17 +402,13 @@ async function flushSignalQueue(): Promise<void> {
 async function fetchSignalRows(dots: number[]): Promise<void> {
   const context = signalContext
   if (!context) return
-  // A rate limit is this client's own burst, so it is worth one short wait; anything
-  // else marks the answer unavailable for a few seconds instead of repeating it.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await new Promise(resolve => setTimeout(resolve, 800))
-    const outcome = await attemptSignalRows(context, dots)
-    if (outcome === 'ok') {
-      signalCooldownUntil = 0
-      signalServerOk = true
-      return
-    }
-    if (outcome !== 'rate-limited') break
+  // serverFetch already retried one 429; a remaining failure marks the answer
+  // unavailable for a few seconds instead of repeating it.
+  const outcome = await attemptSignalRows(context, dots)
+  if (outcome === 'ok') {
+    signalCooldownUntil = 0
+    signalServerOk = true
+    return
   }
   signalServerOk = false
   signalCooldownUntil = Date.now() + 5000
@@ -389,7 +422,7 @@ function runPlaceOf(row: Record<string, unknown>, placeKey: string, carriersKey:
   return { place: place as number, carriers: carriers as number }
 }
 
-type SignalFetchOutcome = 'ok' | 'rate-limited' | 'unavailable'
+type SignalFetchOutcome = 'ok' | 'unavailable'
 
 async function attemptSignalRows(
   context: { base: string; selected: PublicationIdentity; current: () => boolean },
@@ -398,9 +431,8 @@ async function attemptSignalRows(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await fetch(`${context.base}/api/carrier-signals?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
-    if (response.status === 429) return 'rate-limited'
-    if (!response.ok) return 'unavailable'
+    const response = await serverFetch(`${context.base}/api/carrier-signals?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response?.ok) return 'unavailable'
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)
       || !isRecord(body.sections) || typeof body.sections.signals !== 'boolean'
@@ -440,8 +472,8 @@ async function requestDetail(base: string, dot: number, selected: PublicationIde
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const res = await fetch(`${base}/api/carrier-detail?dot=${dot}`, { cache: 'no-store', signal: controller.signal })
-    if (!res.ok) return null
+    const res = await serverFetch(`${base}/api/carrier-detail?dot=${dot}`, { cache: 'no-store', signal: controller.signal })
+    if (!res?.ok) return null
     const body: unknown = await res.json()
     return validDetail(body, dot, selected) ? body : null
   } catch {
@@ -459,27 +491,18 @@ const pulseBatchCache = new Map<string, Promise<Map<number, PulseDay[]> | null>>
  * Daily pulse for several USDOTs in one server request. Callers that ask in the same tick share it,
  * so a list of rows costs one request instead of one per row. Null means use the local path.
  */
-/** Epoch ms before which a rate-limited endpoint is not asked again. Per endpoint, so a
+/** Epoch ms before which a rejected endpoint is not asked again. Per endpoint, so a
  *  rejected pulse does not silence run-lengths. */
 const batchCooldown = new Map<string, number>()
 
-/**
- * One rejected batch is this browser's own burst, so it is worth one short retry;
- * a second rejection cools that endpoint down for five seconds, so a 429 does not
- * become the national file on every later caller.
- */
-async function withRateLimitRetry<T>(key: string, run: () => Promise<T | 'rate-limited' | null>): Promise<T | null> {
+/** One gate: a rejected batch cools that endpoint down for five seconds instead of
+ *  turning every later caller into another request (and a national file read). */
+async function withRateLimitRetry<T>(key: string, run: () => Promise<T | null>): Promise<T | null> {
   if (Date.now() < (batchCooldown.get(key) ?? 0)) return null
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await new Promise(resolve => setTimeout(resolve, 800))
-    const outcome = await run()
-    if (outcome === 'rate-limited') continue
-    if (outcome === null) { batchCooldown.set(key, Date.now() + 5000); return null }
-    batchCooldown.delete(key)
-    return outcome
-  }
-  batchCooldown.set(key, Date.now() + 5000)
-  return null
+  const outcome = await run()
+  if (outcome === null) { batchCooldown.set(key, Date.now() + 5000); return null }
+  batchCooldown.delete(key)
+  return outcome
 }
 
 export async function readCarrierPulseBatch(dots: number[]): Promise<Map<number, PulseDay[]> | null> {
@@ -518,13 +541,12 @@ export async function readCarrierPulseBatch(dots: number[]): Promise<Map<number,
   return out
 }
 
-async function verifiedBatch(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Array<Record<string, unknown>>> | 'rate-limited' | null> {
+async function verifiedBatch(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Array<Record<string, unknown>>> | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await fetch(`${context.base}/api/pulse?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
-    if (response.status === 429) return 'rate-limited'
-    if (!response.ok) return null
+    const response = await serverFetch(`${context.base}/api/pulse?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response?.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
     if (!isRecord(body.pulse)) return null
@@ -599,13 +621,12 @@ export async function readCarrierRunLengthsBatch(dots: number[]): Promise<Map<nu
   return out
 }
 
-async function verifiedRunLengths(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Record<string, unknown>> | 'rate-limited' | null> {
+async function verifiedRunLengths(dots: number[], context: { base: string; selected: PublicationIdentity; current: () => boolean }): Promise<Map<string, Record<string, unknown>> | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await fetch(`${context.base}/api/run-lengths?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
-    if (response.status === 429) return 'rate-limited'
-    if (!response.ok) return null
+    const response = await serverFetch(`${context.base}/api/run-lengths?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response?.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
     if (!isRecord(body.runLengths)) return null
@@ -799,8 +820,8 @@ export async function readCarrierNames(dots: number[]): Promise<Map<number, stri
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
       try {
-        const response = await fetch(`${context.base}/api/carrier-names?dots=${clean.join(',')}`, { cache: 'no-store', signal: controller.signal })
-        if (!response.ok) return null
+        const response = await serverFetch(`${context.base}/api/carrier-names?dots=${clean.join(',')}`, { cache: 'no-store', signal: controller.signal })
+        if (!response?.ok) return null
         const body: unknown = await response.json()
         if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
         if (!isRecord(body.sections) || typeof body.sections.names !== 'boolean') return null
