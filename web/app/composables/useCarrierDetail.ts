@@ -230,7 +230,7 @@ function releaseServerSlot(): void {
 }
 
 /** Fetch through the two-slot gate, retrying one 429 the way the batches already do. */
-async function serverFetch(url: string, init: RequestInit): Promise<Response | null> {
+export async function fetchQueryServer(url: string, init: RequestInit): Promise<Response | null> {
   await takeServerSlot()
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -250,7 +250,7 @@ async function verifiedRequest<T>(url: string, dot: number, isPayload: (body: Re
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await serverFetch(`${context.base}/api/carrier-detail?dot=${dot}${url}`, { cache: 'no-store', signal: controller.signal })
+    const response = await fetchQueryServer(`${context.base}/api/carrier-detail?dot=${dot}${url}`, { cache: 'no-store', signal: controller.signal })
     if (!response?.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.dot !== dot || !answersSelectedPublication(body, context.selected)
@@ -431,7 +431,7 @@ async function attemptSignalRows(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await serverFetch(`${context.base}/api/carrier-signals?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    const response = await fetchQueryServer(`${context.base}/api/carrier-signals?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
     if (!response?.ok) return 'unavailable'
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)
@@ -472,7 +472,7 @@ async function requestDetail(base: string, dot: number, selected: PublicationIde
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const res = await serverFetch(`${base}/api/carrier-detail?dot=${dot}`, { cache: 'no-store', signal: controller.signal })
+    const res = await fetchQueryServer(`${base}/api/carrier-detail?dot=${dot}`, { cache: 'no-store', signal: controller.signal })
     if (!res?.ok) return null
     const body: unknown = await res.json()
     return validDetail(body, dot, selected) ? body : null
@@ -545,7 +545,7 @@ async function verifiedBatch(dots: number[], context: { base: string; selected: 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await serverFetch(`${context.base}/api/pulse?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    const response = await fetchQueryServer(`${context.base}/api/pulse?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
     if (!response?.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
@@ -625,7 +625,7 @@ async function verifiedRunLengths(dots: number[], context: { base: string; selec
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
   try {
-    const response = await serverFetch(`${context.base}/api/run-lengths?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    const response = await fetchQueryServer(`${context.base}/api/run-lengths?dots=${dots.join(',')}`, { cache: 'no-store', signal: controller.signal })
     if (!response?.ok) return null
     const body: unknown = await response.json()
     if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null
@@ -820,7 +820,7 @@ export async function readCarrierNames(dots: number[]): Promise<Map<number, stri
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS)
       try {
-        const response = await serverFetch(`${context.base}/api/carrier-names?dots=${clean.join(',')}`, { cache: 'no-store', signal: controller.signal })
+        const response = await fetchQueryServer(`${context.base}/api/carrier-names?dots=${clean.join(',')}`, { cache: 'no-store', signal: controller.signal })
         if (!response?.ok) return null
         const body: unknown = await response.json()
         if (!isRecord(body) || body.error || !answersSelectedPublication(body, context.selected)) return null

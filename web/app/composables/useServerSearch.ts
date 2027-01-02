@@ -9,6 +9,7 @@ import { ref } from 'vue'
 import { useRuntimeConfig } from '#imports'
 import { siteUrl } from './useSiteUrl'
 import { encodeDeskQuery, type CarrierPredicate, type DeskSort } from './useCarrierFilters'
+import { fetchQueryServer } from './useCarrierDetail'
 import { boardStepQuery, type BoardStep } from './useBoardStep'
 import type { SearchFilters } from './useDuckDB'
 
@@ -211,9 +212,9 @@ export function fetchServerLoad(force = false): Promise<ServerLoad | null> {
   if (!force && serverLoad.value && Date.now() - loadFetchedAt < 10_000) return Promise.resolve(serverLoad.value)
   if (!force && loadTask) return loadTask
   const base = baseUrl()
-  loadTask = fetch(`${base}/api/load`, { cache: 'no-store' })
+  loadTask = fetchQueryServer(`${base}/api/load`, { cache: 'no-store' })
     .then(async (res) => {
-      if (!res.ok) return null
+      if (!res?.ok) return null
       const body = await res.json() as ServerLoad
       if (!body || !['low', 'medium', 'high'].includes(body.level)) return null
       serverLoad.value = body
@@ -303,12 +304,12 @@ export async function searchServerFirst(args: ServerSearchArgs): Promise<Carrier
   if (args.signal) signals.push(args.signal)
   const merged = typeof AbortSignal.any === 'function' ? AbortSignal.any(signals) : timeout.signal
   try {
-    const res = await fetch(url, { signal: merged, cache: 'no-store' })
-    if (res.status === 503 || res.status === 429) {
+    const res = await fetchQueryServer(url, { signal: merged, cache: 'no-store' })
+    if (res?.status === 503 || res?.status === 429 || !res) {
       cooledUntil = Date.now() + COOLDOWN_MS
       serverFallbackReason.value = 'Shared server is busy or unreachable — this search ran in your browser.'
       try {
-        const body = await res.json() as { load?: ServerLoad }
+        const body = await res?.json() as { load?: ServerLoad } | undefined
         if (body?.load) {
           serverLoad.value = body.load
           loadFetchedAt = Date.now()
