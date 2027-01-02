@@ -32,6 +32,7 @@ const FilingAuthorityModal = defineAsyncComponent(() => import('~/components/Fil
 const DeskDex = defineAsyncComponent(() => import('~/components/DeskDex.vue'))
 const StatExplainModal = defineAsyncComponent(() => import('~/components/StatExplainModal.vue'))
 import { openStatExplain, statExplainDot, statExplainOpen } from '~/composables/useStatExplain'
+import { topLayerOwnsEscape } from '~/composables/useEscapeLayer'
 const TopFilePoints = defineAsyncComponent(() => import('~/components/TopFilePoints.vue'))
 import CarrierRecordPanel from '~/components/CarrierRecordPanel.vue'
 import CompactCarrierRow from '~/components/CompactCarrierRow.vue'
@@ -907,8 +908,6 @@ onMounted(() => {
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      // A native dialog or an open side drawer closes first; the record behind it stays open.
-      if (document.querySelector('dialog[open], .side-list-root')) return
       if (filingCarrier.value) {
         filingCarrier.value = null
         return
@@ -917,6 +916,8 @@ onMounted(() => {
         changeCarrier.value = null
         return
       }
+      const pageSheetOpen = showSharedGroupModal.value || showBulkModal.value || showHistoryModal.value
+        || showShipperModal.value || showFieldMenu.value || shareMenuDot.value !== null
       closeSharedGroupModal()
       showBulkModal.value = false
       showHistoryModal.value = false
@@ -924,6 +925,7 @@ onMounted(() => {
       cancelAddList()
       showFieldMenu.value = false
       shareMenuDot.value = null
+      if (pageSheetOpen || topLayerOwnsEscape()) return
       expandedDot.value = null
       recordUserOpened.value = false
       document.querySelector('.workspace-tools')?.removeAttribute('open')

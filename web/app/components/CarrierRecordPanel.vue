@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
+import { topLayerOwnsEscape } from '~/composables/useEscapeLayer'
 import CarrierRecordRow from '~/components/CarrierRecordRow.vue'
 import CompactCarrierRow from '~/components/CompactCarrierRow.vue'
 import type { CarrierSearchResult, MeanFilePointPlace, SnapshotOosMarket } from '~/composables/useDuckDB'
@@ -108,8 +109,8 @@ function queueFit() {
 
 function onKey(event: KeyboardEvent) {
   if (event.key !== 'Escape' || props.split) return
-  // A native dialog or an open side drawer closes first; the record stays open.
-  if (document.querySelector('dialog[open], .side-list-root')) return
+  // A dialog, side drawer or sheet above the record closes first; the record stays open.
+  if (topLayerOwnsEscape()) return
   emit('close')
 }
 
