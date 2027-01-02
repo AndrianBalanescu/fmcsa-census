@@ -907,6 +907,8 @@ onMounted(() => {
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      // A native dialog or an open side drawer closes first; the record behind it stays open.
+      if (document.querySelector('dialog[open], .side-list-root')) return
       if (filingCarrier.value) {
         filingCarrier.value = null
         return

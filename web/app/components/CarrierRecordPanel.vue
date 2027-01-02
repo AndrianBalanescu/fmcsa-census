@@ -107,7 +107,10 @@ function queueFit() {
 }
 
 function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !props.split) emit('close')
+  if (event.key !== 'Escape' || props.split) return
+  // A native dialog or an open side drawer closes first; the record stays open.
+  if (document.querySelector('dialog[open], .side-list-root')) return
+  emit('close')
 }
 
 onMounted(() => {
